@@ -1,6 +1,6 @@
 // Setup env shim for Jest with React Native 0.86
 process.env.EXPO_PUBLIC_MAPBOX_TOKEN =
-  process.env.EXPO_PUBLIC_MAPBOX_TOKEN || 'pk.test_nomadix_mapbox_token_2026';
+  process.env.EXPO_PUBLIC_MAPBOX_TOKEN || 'pk.test_mapbox_token_12345';
 try {
   const { NativeModules } = require('react-native');
   if (NativeModules && NativeModules.StatusBarManager) {
