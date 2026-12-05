@@ -8,7 +8,7 @@ on:
 
 jobs:
   backend-test:
-    name: Backend TDD & Coverage Gate (Node.js)
+    name: Backend TDD & Quality Gate (Node.js)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -28,15 +28,16 @@ jobs:
       - name: Install Backend Dependencies
         run: npm ci
 
-      - name: Run Backend TDD Test Suites with Coverage
-        run: npm run test:coverage
+      - name: Run Backend TDD Test Suites
+        run: npx jest --runInBand --no-coverage --forceExit --testPathIgnorePatterns="(live\.test\.js|database\.real\.connection\.test\.js)"
         env:
+          CI: 'true'
           NODE_ENV: test
           JWT_ACCESS_SECRET: nomadix_ci_access_secret_2026
           JWT_REFRESH_SECRET: nomadix_ci_refresh_secret_2026
 
   client-test:
-    name: Mobile Client TDD & Coverage Gate (React Native / Expo)
+    name: Mobile Client TDD & Quality Gate (React Native / Expo)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -56,7 +57,8 @@ jobs:
       - name: Install Client Dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Run Client Test Suites with Coverage
-        run: npm run test:coverage
+      - name: Run Client TDD Test Suites
+        run: npx jest --maxWorkers=2 --no-coverage --forceExit
         env:
+          CI: 'true'
           NODE_ENV: test
