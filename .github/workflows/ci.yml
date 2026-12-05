@@ -35,6 +35,9 @@ jobs:
           NODE_ENV: test
           JWT_ACCESS_SECRET: nomadix_ci_access_secret_2026
           JWT_REFRESH_SECRET: nomadix_ci_refresh_secret_2026
+          DUFFEL_API_TOKEN: duffel_ci_mock_token_2026
+          DUFFEL_STAYS_API_TOKEN: stay_ci_mock_token_2026
+          STAYINGAPI_KEY: stay_ci_mock_key_2026
 
   client-test:
     name: Mobile Client TDD & Quality Gate (React Native / Expo)
