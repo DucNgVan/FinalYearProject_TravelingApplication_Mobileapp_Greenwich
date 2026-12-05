@@ -1,5 +1,7 @@
 const PlacesProvider = require('../providers/places.provider');
 const cacheService = require('./cache.service');
+const placeUgcRepository = require('../repositories/placeUgc.repository');
+const gamificationService = require('./gamification.service');
 const { calculateHaversineDistance } = require('../utils/geo.util');
 
 class PlacesService {
@@ -54,6 +56,101 @@ class PlacesService {
     }
 
     return places;
+  }
+
+  /**
+   * 3-Tier OnDetour Places Search Engine:
+   * Priority 1: Curated Local Vietnam DB (0ms, zero API cost, includes Dish tags)
+   * Priority 2: Community UGC Crowdsourced Check-in DB (ranked by popularity)
+   * Priority 3: Previously On-Demand Cached External Places
+   * Priority 4: External Places API (only on complete miss, auto-cached for reuse)
+   */
+  async searchPlacesTiered({ city = 'Da Nang', category = 'all', query = '' } = {}) {
+    const curatedHits = placeUgcRepository.searchCurated({ city, category, query });
+    const ugcHits = placeUgcRepository.searchUgc({ city, category, query });
+    const cachedExternalHits = placeUgcRepository.searchCachedExternal({ city, category, query });
+
+    const localCombined = [...curatedHits, ...ugcHits, ...cachedExternalHits];
+
+    if (localCombined.length > 0) {
+      const primaryTier =
+        curatedHits.length > 0
+          ? 'CURATED_LOCAL_DB'
+          : ugcHits.length > 0
+          ? 'COMMUNITY_UGC'
+          : 'ON_DEMAND_CACHED';
+      return {
+        places: localCombined,
+        meta: {
+          tierUsed: primaryTier,
+          externalApiCalled: false,
+          counts: {
+            curated: curatedHits.length,
+            ugc: ugcHits.length,
+            cachedExternal: cachedExternalHits.length,
+            external: 0,
+          },
+        },
+      };
+    }
+
+    // Complete local miss -> Tier 2 On-Demand External Provider + Auto-cache
+    const externalResults = await this.searchPlaces({ city, category, query });
+    const tagged = (externalResults || []).map((p) =>
+      placeUgcRepository.cacheExternalPlace({
+        ...p,
+        city: p.city || city,
+      })
+    );
+
+    return {
+      places: tagged,
+      meta: {
+        tierUsed: 'EXTERNAL_ON_DEMAND',
+        externalApiCalled: true,
+        counts: {
+          curated: 0,
+          ugc: 0,
+          cachedExternal: 0,
+          external: tagged.length,
+        },
+      },
+    };
+  }
+
+  createUgcPlace(payload) {
+    if (!payload?.name || !String(payload.name).trim()) {
+      const err = new Error('Place name is required');
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+    const created = placeUgcRepository.createUgcPlace(payload);
+    if (payload.createdBy) {
+      gamificationService.awardSocialXp(payload.createdBy, 'UGC_PLACE_CONTRIBUTED').catch(() => {});
+    }
+    return { ...created, xpAwarded: 150 };
+  }
+
+  checkInPlace(placeId) {
+    const updated = placeUgcRepository.incrementCheckIn(placeId);
+    if (!updated) {
+      const err = new Error('Place not found');
+      err.code = 'NOT_FOUND';
+      err.statusCode = 404;
+      throw err;
+    }
+    return updated;
+  }
+
+  cacheSelectedExternalPlace(payload) {
+    if (!payload?.name || !String(payload.name).trim()) {
+      const err = new Error('Place name is required');
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+    return placeUgcRepository.cacheExternalPlace(payload);
   }
 
   /**

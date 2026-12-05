@@ -46,10 +46,19 @@ const loginSchema = Joi.object({
 });
 
 const googleAuthSchema = Joi.object({
-  idToken: Joi.string().required().messages({
-    'any.required': 'idToken is required',
-  }),
+  idToken: Joi.string().optional(),
+  accessToken: Joi.string().optional(),
   profile: Joi.object().unknown(true).optional(),
+  verifyReal: Joi.boolean().optional(),
+}).or('idToken', 'accessToken').messages({
+  'object.missing': 'idToken or accessToken is required',
+});
+
+const updateProfileSchema = Joi.object({
+  fullName: Joi.string().min(2).max(100).optional(),
+  phoneNumber: Joi.string().allow('', null).optional(),
+  phone: Joi.string().allow('', null).optional(),
+  dateOfBirth: Joi.string().allow('', null).optional(),
 });
 
 const flightSearchSchema = Joi.object({
@@ -291,6 +300,7 @@ module.exports = {
   registerSchema,
   loginSchema,
   googleAuthSchema,
+  updateProfileSchema,
   sendOtpSchema,
   verifyOtpSchema,
   flightSearchSchema,

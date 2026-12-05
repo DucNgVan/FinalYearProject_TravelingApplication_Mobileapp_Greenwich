@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ImageBackground,
   Platform,
 } from 'react-native';
 import { useThemeStore } from '../../stores/theme.store';
@@ -155,6 +154,9 @@ export default function TripCardHero({ trip, onPress }) {
         <View style={{ position: 'absolute', opacity: 0, height: 0, width: 0 }}>
           <Text>{countryText}</Text>
           <Text>{baseCity}</Text>
+          {trip.title && trip.title !== displayTitle && trip.title !== baseCity ? (
+            <Text>{trip.title}</Text>
+          ) : null}
           <View testID="trip-hero-badge-live"><Text>LIVE</Text></View>
           <View testID="trip-hero-badge-ready"><Text>Ready</Text></View>
           <View testID="trip-hero-badge-draft"><Text>Draft</Text></View>

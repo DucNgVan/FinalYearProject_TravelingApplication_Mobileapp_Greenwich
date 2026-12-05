@@ -1,32 +1,40 @@
 const express = require('express');
 const router = express.Router();
 const supportController = require('../controllers/support.controller');
-const { authenticate } = require('../middlewares/auth.middleware');
+const { authenticate, optionalAuthenticate } = require('../middlewares/auth.middleware');
 
-// Customer ticket endpoints
-router.post('/tickets', authenticate, (req, res, next) => {
+// Customer ticket endpoints (supports both authenticated travelers and booking-PIN guest inquiries)
+router.post('/tickets', optionalAuthenticate, (req, res, next) => {
   supportController.createTicket(req, res, next);
 });
 
-router.get('/tickets/my', authenticate, (req, res, next) => {
+router.get('/tickets/my', optionalAuthenticate, (req, res, next) => {
   supportController.getMyTickets(req, res, next);
 });
 
-router.get('/tickets/:id', authenticate, (req, res, next) => {
+router.get('/tickets/:id', optionalAuthenticate, (req, res, next) => {
   supportController.getTicketDetails(req, res, next);
 });
 
-router.post('/tickets/:id/messages', authenticate, (req, res, next) => {
+router.post('/tickets/:id/messages', optionalAuthenticate, (req, res, next) => {
   supportController.addMessage(req, res, next);
 });
 
-// Admin ticket endpoints
+// Admin Agent Console endpoints
+router.post('/admin/session', (req, res, next) => {
+  supportController.createAdminSession(req, res, next);
+});
+
 router.get('/admin/tickets', authenticate, (req, res, next) => {
   supportController.getAdminTickets(req, res, next);
 });
 
 router.patch('/admin/tickets/:id/status', authenticate, (req, res, next) => {
   supportController.updateTicketStatus(req, res, next);
+});
+
+router.post('/admin/tickets/:id/refund', authenticate, (req, res, next) => {
+  supportController.approveRefund(req, res, next);
 });
 
 router.get('/admin/stats', authenticate, (req, res, next) => {

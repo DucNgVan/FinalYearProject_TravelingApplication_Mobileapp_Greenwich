@@ -4,6 +4,10 @@ const { validateQuery, flightSearchSchema } = require('../middlewares/validate.m
 
 const router = express.Router();
 
+router.get('/discovery', (req, res, next) => {
+  flightController.discovery(req, res, next);
+});
+
 router.get('/', validateQuery(flightSearchSchema), (req, res, next) => {
   flightController.search(req, res, next);
 });

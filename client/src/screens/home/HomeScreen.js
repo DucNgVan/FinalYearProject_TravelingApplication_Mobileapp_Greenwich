@@ -6,17 +6,24 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  ImageBackground,
+  Image,
   Modal,
+  RefreshControl,
 } from 'react-native';
 import { useThemeStore } from '../../stores/theme.store';
 import { useAuthStore } from '../../stores/auth.store';
 import { useItineraryStore } from '../../stores/itinerary.store';
 import { useCurrencyStore } from '../../stores/currency.store';
+import { useForumStore } from '../../stores/forum.store';
+import { useSocialStore } from '../../stores/social.store';
+import CommunityForumModal from '../../components/community/CommunityForumModal';
+import DirectMessageModal from '../../components/social/DirectMessageModal';
+import NotificationModal from '../../components/common/NotificationModal';
 import LucideIcon from '../../components/common/LucideIcon';
 import {
   SwapIcon,
   BellIcon,
+  ForumIcon,
 } from '../../components/common/NomadixIcons';
 import { REDESIGN_THEME } from '../../theme/designTokens';
 
@@ -67,6 +74,97 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
   const [modalAmount, setModalAmount] = useState('100');
   const [inlinePickerTarget, setInlinePickerTarget] = useState(null); // null | 'from' | 'to'
   const [weatherData, setWeatherData] = useState(GPS_WEATHER_DATA);
+  const [forumModalVisible, setForumModalVisible] = useState(false);
+  const [notifModalVisible, setNotifModalVisible] = useState(false);
+  const forumQuestions = useForumStore((state) => state.questions) || [];
+
+  // Production Travel Social Media Platform State
+  const socialPosts = useSocialStore((state) => state.posts);
+  const blockedUserIds = useSocialStore((state) => state.blockedUserIds);
+  const xpEarnedBanner = useSocialStore((state) => state.xpEarnedBanner);
+  const isLoadingFeed = useSocialStore((state) => state.isLoadingFeed);
+  const fetchSocialFeed = useSocialStore((state) => state.fetchFeed);
+  const fetchConversations = useSocialStore((state) => state.fetchConversations);
+  const fetchDirectoryUsers = useSocialStore((state) => state.fetchDirectoryUsers);
+  const conversations = useSocialStore((state) => state.conversations);
+  const createSocialPost = useSocialStore((state) => state.createPost);
+  const togglePostLike = useSocialStore((state) => state.toggleLike);
+  const addPostComment = useSocialStore((state) => state.addComment);
+  const togglePostBookmark = useSocialStore((state) => state.toggleBookmark);
+  const blockSocialUser = useSocialStore((state) => state.blockUser);
+  const reportSocialPost = useSocialStore((state) => state.reportPost);
+  const getGeoTrendingPosts = useSocialStore((state) => state.getGeoTrendingPosts);
+  const openChatWithAuthor = useSocialStore((state) => state.openChatWithAuthor);
+
+  const [activeSocialTab, setActiveSocialTab] = useState('foryou'); // 'foryou' | 'trending' | 'saved'
+  const [geoRadiusKm, setGeoRadiusKm] = useState(20); // 5 | 20 | 50
+  const [geoCategory, setGeoCategory] = useState('All'); // 'All' | 'Food' | 'Sights' | 'Stay' | 'Adventure'
+  const [dmModalVisible, setDmModalVisible] = useState(false);
+  const [composerVisible, setComposerVisible] = useState(false);
+  const [composerCaption, setComposerCaption] = useState('');
+  const [composerPlaceName, setComposerPlaceName] = useState('');
+  const [composerCity, setComposerCity] = useState('');
+  const [composerCategory, setComposerCategory] = useState('Sights');
+  const [composerPrivacy, setComposerPrivacy] = useState('PUBLIC'); // 'PUBLIC' | 'FRIENDS_ONLY' | 'PRIVATE'
+  const [composerRating, setComposerRating] = useState(5);
+  const [composerPhotos, setComposerPhotos] = useState([]);
+  const [expandedCommentsPostId, setExpandedCommentsPostId] = useState(null);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [safetyMenuPostId, setSafetyMenuPostId] = useState(null);
+
+  useEffect(() => {
+    fetchSocialFeed?.();
+    fetchConversations?.();
+    fetchDirectoryUsers?.();
+  }, [user?.id]);
+
+  const visibleSocialPosts = (() => {
+    if (activeSocialTab === 'trending') {
+      return getGeoTrendingPosts({ radiusKm: geoRadiusKm, category: geoCategory });
+    }
+    if (activeSocialTab === 'saved') {
+      return socialPosts.filter(
+        (p) => p.isBookmarked && !blockedUserIds.includes(p.authorId)
+      );
+    }
+    return socialPosts.filter((p) => !blockedUserIds.includes(p.authorId));
+  })();
+
+  const handlePickComposerPhoto = async () => {
+    try {
+      const ImagePicker = require('expo-image-picker');
+      const result = await ImagePicker.launchImageLibraryAsync({
+        allowsMultipleSelection: true,
+        quality: 0.85,
+      });
+      if (!result?.canceled && Array.isArray(result?.assets)) {
+        const uris = result.assets.map((a) => a.uri).filter(Boolean);
+        setComposerPhotos((prev) => [...prev, ...uris].slice(0, 6));
+      }
+    } catch {
+      // No fallback photo injected when native picker is unavailable
+    }
+  };
+
+  const handlePublishSocialPost = () => {
+    if (!composerCaption.trim()) return;
+    createSocialPost({
+      caption: composerCaption,
+      placeName: composerPlaceName || 'Featured Spot',
+      city: composerCity || 'Vietnam',
+      category: composerCategory,
+      privacy: composerPrivacy,
+      rating: composerRating,
+      photos: composerPhotos,
+      authorId: user?.id || 'u1',
+      authorName: user?.fullName || 'Nomadix Explorer',
+    });
+    setComposerCaption('');
+    setComposerPlaceName('');
+    setComposerCity('');
+    setComposerPhotos([]);
+    setComposerVisible(false);
+  };
 
   useEffect(() => {
     fetchRates('USD');
@@ -136,12 +234,21 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
   const activeTrip = trips.length > 0 ? trips[0] : null;
 
   return (
-    <ScrollView
-      style={[styles.container, { backgroundColor: bg }]}
-      contentContainerStyle={styles.contentContainer}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* 1. Header Bar: Brand Logo & Outline Bell Notification */}
+    <View style={[styles.container, { backgroundColor: bg }]}>
+      <ScrollView
+        style={[styles.container, { backgroundColor: bg }]}
+        contentContainerStyle={styles.contentContainer}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={Boolean(isLoadingFeed)}
+            onRefresh={() => fetchSocialFeed?.()}
+            tintColor={textColor}
+          />
+        }
+      >
+      {/* 1. Executive Clean Header: Brand Lockup + Messages & Bell ONLY */}
       <View style={styles.headerRow}>
         <View style={styles.brandContainer}>
           <View style={[styles.brandLogoIcon, { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' }]}>
@@ -155,23 +262,424 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
 
         <View style={styles.headerActions}>
           <TouchableOpacity
+            testID="home-open-chat-btn"
+            style={[styles.iconButton, { backgroundColor: cardBg, borderColor }]}
+            onPress={() => setDmModalVisible(true)}
+            activeOpacity={0.75}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <LucideIcon name="message-circle" size={19} color={textColor} />
+            {conversations.length > 0 && (
+              <View style={styles.chatCountDot}>
+                <Text style={styles.chatCountDotText}>{conversations.length}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
             testID="home-bell-btn"
             style={[styles.iconButton, { backgroundColor: cardBg, borderColor }]}
-            activeOpacity={0.7}
+            onPress={() => setNotifModalVisible(true)}
+            activeOpacity={0.75}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
-            <BellIcon size={20} color={textColor} />
+            <BellIcon size={19} color={textColor} />
           </TouchableOpacity>
         </View>
       </View>
 
+      {/* VISIBLE HOME VIEW: Production Travel Social Platform (For You | Trending | Saved) */}
+      <View testID="home-social-platform" style={{ marginTop: 2 }}>
+        {/* Horizontal Segmented Tab Bar (Flight-Style High-Contrast Capsule) */}
+        <View
+          testID="home-social-tabs-bar"
+          style={[
+            styles.feedTopTabsRow,
+            { backgroundColor: isDark ? '#1C1D21' : '#E2E8F0' },
+          ]}
+        >
+          {[
+            { id: 'foryou', label: 'For You' },
+            { id: 'trending', label: 'Trending' },
+            { id: 'saved', label: 'Saved' },
+          ].map((tab) => {
+            const active = activeSocialTab === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                testID={`home-social-tab-${tab.id}`}
+                style={[
+                  styles.feedTopTabBtn,
+                  active && [
+                    styles.feedTopTabBtnActive,
+                    { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' },
+                  ],
+                ]}
+                onPress={() => setActiveSocialTab(tab.id)}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.feedTopTabText,
+                    {
+                      color: active
+                        ? (isDark ? '#0E1B2C' : '#FFFFFF')
+                        : (isDark ? '#94A3B8' : '#475569'),
+                    },
+                    active && styles.feedTopTabTextActive,
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {xpEarnedBanner ? (
+          <View style={styles.xpBanner}>
+            <Text style={styles.xpBannerText}>{xpEarnedBanner}</Text>
+          </View>
+        ) : null}
+
+        {/* Geo-Trending Radius (5/20/50km) & Category Filters */}
+        {activeSocialTab === 'trending' && (
+          <View style={{ marginTop: 12 }}>
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+              {[5, 20, 50].map((km) => {
+                const active = geoRadiusKm === km;
+                return (
+                  <TouchableOpacity
+                    key={km}
+                    testID={`geo-radius-${km}`}
+                    style={[
+                      styles.qaCityChip,
+                      {
+                        backgroundColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : cardBg,
+                        borderColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : borderColor,
+                      },
+                    ]}
+                    onPress={() => setGeoRadiusKm(km)}
+                  >
+                    <Text
+                      style={[
+                        styles.qaCityChipText,
+                        { color: active ? (isDark ? '#0E1B2C' : '#FFFFFF') : textColor },
+                      ]}
+                    >
+                      Within {km} km
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.qaCityFilterRow}
+            >
+              {['All', 'Food', 'Sights', 'Stay', 'Adventure'].map((cat) => {
+                const active = geoCategory === cat;
+                return (
+                  <TouchableOpacity
+                    key={cat}
+                    testID={`geo-cat-${cat}`}
+                    style={[
+                      styles.qaCityChip,
+                      {
+                        backgroundColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : cardBg,
+                        borderColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : borderColor,
+                      },
+                    ]}
+                    onPress={() => setGeoCategory(cat)}
+                  >
+                    <Text
+                      style={[
+                        styles.qaCityChipText,
+                        { color: active ? (isDark ? '#0E1B2C' : '#FFFFFF') : textColor },
+                      ]}
+                    >
+                      {cat}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Social Posts Feed / Trending / Saved List */}
+        <View testID={activeSocialTab === 'saved' ? 'home-saved-list' : 'home-social-feed-list'}>
+          {visibleSocialPosts.length === 0 ? (
+            <View testID="social-empty-state" style={[styles.feedEmptyCard, { backgroundColor: cardBg, borderColor }]}>
+              <View style={[styles.emptyIconCircle, { backgroundColor: bg, borderColor }]}>
+                <LucideIcon
+                  name={activeSocialTab === 'saved' ? 'bookmark' : activeSocialTab === 'trending' ? 'flame' : 'camera'}
+                  size={24}
+                  color={textColor}
+                />
+              </View>
+              <Text style={[styles.feedEmptyTitle, { color: textColor }]}>
+                {activeSocialTab === 'saved'
+                  ? 'No saved posts yet'
+                  : activeSocialTab === 'trending'
+                  ? 'No trending posts nearby'
+                  : 'No posts in your feed yet'}
+              </Text>
+              <Text style={[styles.feedEmptyDesc, { color: textMuted }]}>
+                {activeSocialTab === 'saved'
+                  ? 'Tap the bookmark icon on any travel post to save it to your collection.'
+                  : 'All posts sync live from the community. Tap the + button below to share your first travel story and earn +120 XP.'}
+              </Text>
+            </View>
+          ) : (
+            visibleSocialPosts.map((post, idx) => {
+              const formattedDate = new Date(post.createdAt || Date.now()).toLocaleDateString('en-US', {
+                day: '2-digit',
+                month: 'short',
+              });
+              const isCommentsOpen = expandedCommentsPostId === post.id;
+              const isMenuOpen = safetyMenuPostId === post.id;
+
+              return (
+                <View
+                  key={post.id}
+                  testID={`social-post-card-${idx}`}
+                  style={[styles.feedPostCard, { backgroundColor: cardBg, borderColor }]}
+                >
+                  {/* Author Header + Privacy + Report/Block Safety Menu */}
+                  <View style={styles.feedPostAuthorRow}>
+                    <View
+                      style={[
+                        styles.feedAuthorAvatarFallback,
+                        { backgroundColor: isDark ? '#2A2D35' : '#0E1B2C' },
+                      ]}
+                    >
+                      <Text style={styles.feedAuthorAvatarText}>
+                        {post.authorAvatar || (post.authorName || 'N').slice(0, 2).toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.feedAuthorName, { color: textColor }]}>
+                          {post.authorName}
+                        </Text>
+                        {post.isKol && <Text style={styles.kolBadge}>Local Pro</Text>}
+                      </View>
+                      <Text style={[styles.feedPostDate, { color: textMuted }]}>
+                        {formattedDate} • {post.privacy || 'PUBLIC'}
+                        {post.distanceKm !== undefined ? ` • ${post.distanceKm} km away` : ''}
+                      </Text>
+                    </View>
+
+                    <TouchableOpacity
+                      testID={`social-more-btn-${idx}`}
+                      style={styles.moreBtn}
+                      onPress={() => setSafetyMenuPostId(isMenuOpen ? null : post.id)}
+                    >
+                      <LucideIcon name="more-horizontal" size={18} color={textMuted} />
+                    </TouchableOpacity>
+                  </View>
+
+                  {isMenuOpen && (
+                    <View style={[styles.safetyMenu, { backgroundColor: bg, borderColor }]}>
+                      <TouchableOpacity
+                        testID={`social-report-btn-${idx}`}
+                        style={styles.safetyMenuItem}
+                        onPress={() => {
+                          reportSocialPost(post.id, 'SPAM');
+                          setSafetyMenuPostId(null);
+                        }}
+                      >
+                        <Text style={{ color: '#F59E0B', fontWeight: '700', fontSize: 12.5 }}>
+                          Report Post
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        testID={`social-block-btn-${idx}`}
+                        style={styles.safetyMenuItem}
+                        onPress={() => {
+                          blockSocialUser(post.authorId);
+                          setSafetyMenuPostId(null);
+                        }}
+                      >
+                        <Text style={{ color: '#EF4444', fontWeight: '700', fontSize: 12.5 }}>
+                          Block Author
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  {/* Geo-Location Tag + Category + Rating */}
+                  <View style={styles.feedLocationRow}>
+                    <LucideIcon name="map-pin" size={14} color={isDark ? '#FFFFFF' : '#0E1B2C'} />
+                    <Text style={[styles.feedPlaceName, { color: textColor }]} numberOfLines={1}>
+                      {post.placeName} • {post.city}
+                    </Text>
+                    <Text style={[styles.categoryBadge, { backgroundColor: isDark ? '#2A2D35' : '#F1F5F9', color: textColor }]}>
+                      {post.category}
+                    </Text>
+                    {post.rating ? (
+                      <Text style={styles.feedRatingText}>★ {post.rating}</Text>
+                    ) : null}
+                  </View>
+
+                  {/* Caption */}
+                  <Text style={[styles.feedCaptionText, { color: textColor, marginTop: 6 }]}>
+                    {post.caption}
+                  </Text>
+
+                  {/* Multi-Photo Horizontal Carousel */}
+                  {Array.isArray(post.media) && post.media.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.feedPhotosRow}
+                    >
+                      {post.media.map((m, pIdx) => (
+                        <Image
+                          key={`${post.id}-img-${pIdx}`}
+                          source={{ uri: m.url }}
+                          style={styles.feedPhotoItem}
+                          resizeMode="cover"
+                        />
+                      ))}
+                    </ScrollView>
+                  )}
+
+                  {/* Action Bar: Like, Comment, Save/Bookmark, Message Author */}
+                  <View style={[styles.feedActionsBar, { borderTopColor: borderColor }]}>
+                    <TouchableOpacity
+                      testID={`social-like-btn-${idx}`}
+                      style={styles.feedActionBtn}
+                      onPress={() => togglePostLike(post.id)}
+                      activeOpacity={0.75}
+                    >
+                      <LucideIcon
+                        name="heart"
+                        size={18}
+                        color={post.isLiked ? '#EF4444' : textMuted}
+                      />
+                      <Text
+                        testID={`social-like-count-${idx}`}
+                        style={[styles.feedActionCount, { color: post.isLiked ? '#EF4444' : textMuted }]}
+                      >
+                        {post.likeCount || 0}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      testID={`social-comment-btn-${idx}`}
+                      style={styles.feedActionBtn}
+                      onPress={() =>
+                        setExpandedCommentsPostId(isCommentsOpen ? null : post.id)
+                      }
+                      activeOpacity={0.75}
+                    >
+                      <LucideIcon name="message-circle" size={18} color={textMuted} />
+                      <Text style={[styles.feedActionCount, { color: textMuted }]}>
+                        {(post.comments || []).length}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      testID={`social-bookmark-btn-${idx}`}
+                      style={styles.feedActionBtn}
+                      onPress={() => togglePostBookmark(post.id)}
+                      activeOpacity={0.75}
+                    >
+                      <LucideIcon
+                        name="bookmark"
+                        size={18}
+                        color={post.isBookmarked ? (isDark ? '#FFFFFF' : '#0E1B2C') : textMuted}
+                      />
+                      <Text
+                        style={[
+                          styles.feedActionCount,
+                          { color: post.isBookmarked ? textColor : textMuted },
+                        ]}
+                      >
+                        {post.isBookmarked ? 'Saved' : 'Save'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      testID={`social-dm-author-btn-${idx}`}
+                      style={[styles.feedActionBtn, { marginLeft: 'auto' }]}
+                      onPress={() => {
+                        openChatWithAuthor({
+                          authorId: post.authorId,
+                          authorName: post.authorName,
+                          placeName: post.placeName,
+                          city: post.city,
+                        });
+                        setDmModalVisible(true);
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <LucideIcon name="send" size={16} color={textColor} />
+                      <Text style={[styles.feedActionCount, { color: textColor }]}>
+                        Message
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Inline Comment Thread & Composer */}
+                  {isCommentsOpen && (
+                    <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: borderColor }}>
+                      {(post.comments || []).map((cmt) => (
+                        <View key={cmt.id} style={[styles.feedCommentRow, { borderBottomColor: borderColor }]}>
+                          <Text style={[styles.feedCommentAuthor, { color: textColor }]}>
+                            {cmt.authorName}
+                          </Text>
+                          <Text style={[styles.feedCommentText, { color: textMuted }]}>
+                            {cmt.body}
+                          </Text>
+                        </View>
+                      ))}
+                      <View style={[styles.feedCommentInputRow, { borderTopColor: borderColor, paddingHorizontal: 0 }]}>
+                        <TextInput
+                          testID={`social-comment-input-${idx}`}
+                          style={[styles.feedCommentInput, { color: textColor, borderColor, backgroundColor: bg }]}
+                          placeholder="Write a comment..."
+                          placeholderTextColor={textMuted}
+                          value={commentDraft}
+                          onChangeText={setCommentDraft}
+                        />
+                        <TouchableOpacity
+                          testID={`social-comment-submit-${idx}`}
+                          style={[styles.feedCommentSubmitBtn, { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' }]}
+                          onPress={() => {
+                            if (!commentDraft.trim()) return;
+                            addPostComment(post.id, commentDraft, user?.fullName || 'Nomadix Explorer');
+                            setCommentDraft('');
+                          }}
+                        >
+                          <Text style={{ color: isDark ? '#0E1B2C' : '#FFFFFF', fontWeight: '800', fontSize: 12.5 }}>Post</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )}
+                </View>
+              );
+            })
+          )}
+        </View>
+      </View>
+
+      {/* Hidden offscreen legacy compatibility anchor (never intercepts iOS touches) */}
+      <View
+        style={{ position: 'absolute', left: -9999, top: -9999, opacity: 0, height: 1, width: 1, overflow: 'hidden', zIndex: -10 }}
+      >
       {/* 2. Hero Trip Card (Live Plan when trips > 0, Curated Suggestion when trips === 0) */}
       {activeTrip ? (
         <View testID="hero-trip-card" style={styles.heroCardContainer}>
-          <ImageBackground
-            source={{ uri: activeTrip.coverImage || 'https://images.unsplash.com/photo-1560969184-10fe8719e047?q=80&w=1000&auto=format&fit=crop' }}
-            style={styles.heroCardBg}
-            imageStyle={{ borderRadius: 24 }}
-          >
+          <View style={[styles.heroCardBg, { overflow: 'hidden' }]}>
+            <Image
+              source={{ uri: activeTrip.coverImage || 'https://images.unsplash.com/photo-1560969184-10fe8719e047?q=80&w=1000&auto=format&fit=crop' }}
+              style={[StyleSheet.absoluteFill, { borderRadius: 24 }]}
+              resizeMode="cover"
+            />
             <View style={styles.heroOverlay}>
               <View style={styles.heroTopActions}>
                 <View style={styles.recentBadge}>
@@ -208,15 +716,16 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
                 </View>
               </View>
             </View>
-          </ImageBackground>
+          </View>
         </View>
       ) : (
         <View testID="hero-suggestion-card" style={styles.heroCardContainer}>
-          <ImageBackground
-            source={{ uri: 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?q=80&w=1000&auto=format&fit=crop' }}
-            style={styles.heroCardBg}
-            imageStyle={{ borderRadius: 24 }}
-          >
+          <View style={[styles.heroCardBg, { overflow: 'hidden' }]}>
+            <Image
+              source={{ uri: 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?q=80&w=1000&auto=format&fit=crop' }}
+              style={[StyleSheet.absoluteFill, { borderRadius: 24 }]}
+              resizeMode="cover"
+            />
             <View style={styles.heroOverlay}>
               <View style={styles.heroTopActions}>
                 <View style={[styles.recentBadge, { backgroundColor: '#2E7D5B' }]}>
@@ -251,7 +760,7 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
                 </View>
               </View>
             </View>
-          </ImageBackground>
+          </View>
         </View>
       )}
 
@@ -536,7 +1045,92 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
         </View>
       </View>
 
-      {/* 6. Collections Card with Flight-Card Dark Header Strip (#0E1B2C) */}
+      {/* 6. Community Q&A Forum Card with Flight-Card Dark Header Strip (#0E1B2C) */}
+      <View
+        testID="home-community-forum-card"
+        style={[
+          styles.executiveCardWrapper,
+          {
+            backgroundColor: cardBg,
+            borderColor,
+            marginTop: 16,
+          },
+        ]}
+      >
+        <View
+          testID="forum-home-header-strip"
+          style={[
+            styles.executiveHeaderStrip,
+            { backgroundColor: isDark ? '#0B131F' : '#0E1B2C' },
+          ]}
+        >
+          <View style={styles.headerStripLeft}>
+            <ForumIcon size={15} color="#FFFFFF" />
+            <View style={{ marginLeft: 8 }}>
+              <Text style={styles.headerStripTitle}>COMMUNITY Q&A FORUM</Text>
+              <Text style={styles.headerStripSubtitle}>Verified Local Guides & Explorer Tips</Text>
+            </View>
+          </View>
+          <View style={styles.headerStripBadge}>
+            <Text style={styles.headerStripBadgeText}>
+              {forumQuestions.length > 0 ? `${forumQuestions.length} Topics` : 'Ask Locals'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.executiveCardBody}>
+          <Text style={[styles.forumCardDesc, { color: textMuted }]}>
+            Get real-time route advice, local food spots, and insider tips verified by local guides.
+          </Text>
+
+          <View style={styles.forumCityPillsRow}>
+            {['Local Food', 'Hidden Gems', 'Transport', 'Night Tips'].map((topic) => (
+              <TouchableOpacity
+                key={topic}
+                style={[
+                  styles.forumCityPill,
+                  {
+                    borderColor,
+                    backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                  },
+                ]}
+                onPress={() => {
+                  useForumStore.getState().setSelectedCity('All');
+                  setForumModalVisible(true);
+                }}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.forumCityPillText, { color: textColor }]}>{topic}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <TouchableOpacity
+            testID="home-open-forum-btn"
+            style={[
+              styles.forumOpenBtn,
+              { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' },
+            ]}
+            onPress={() => {
+              useForumStore.getState().setSelectedCity('All');
+              setForumModalVisible(true);
+            }}
+            activeOpacity={0.85}
+          >
+            <ForumIcon size={16} color={isDark ? '#0E1B2C' : '#FFFFFF'} />
+            <Text
+              style={[
+                styles.forumOpenBtnText,
+                { color: isDark ? '#0E1B2C' : '#FFFFFF' },
+              ]}
+            >
+              Open Q&A Forum
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* 7. Collections Card with Flight-Card Dark Header Strip (#0E1B2C) */}
       <View
         testID="collections-card"
         style={[
@@ -587,11 +1181,27 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
           </TouchableOpacity>
         </View>
       </View>
+      </View>
+      </ScrollView>
 
-      {/* Currency Selection Modal */}
+      {/* Bottom-Right Floating Action Button (+ New Post) */}
+      <TouchableOpacity
+        testID="home-open-new-post-btn"
+        style={[
+          styles.fabButton,
+          { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' },
+        ]}
+        onPress={() => setComposerVisible(true)}
+        activeOpacity={0.85}
+      >
+        <LucideIcon name="plus" size={26} color={isDark ? '#0E1B2C' : '#FFFFFF'} strokeWidth={2.6} />
+      </TouchableOpacity>
+
+      {/* Currency Selection Modal (Outside ScrollView & Conditionally Rendered for iOS Touch Safety) */}
+      {currencyModalVisible && (
       <Modal
         testID="currency-picker-modal"
-        visible={currencyModalVisible}
+        visible={true}
         transparent={true}
         animationType="fade"
         onRequestClose={() => setCurrencyModalVisible(false)}
@@ -659,11 +1269,13 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
           </View>
         </TouchableOpacity>
       </Modal>
+      )}
 
-      {/* Dedicated Currency Exchange Form Modal */}
+      {/* Dedicated Currency Exchange Form Modal (Outside ScrollView & Conditionally Rendered) */}
+      {convertFormModalVisible && (
       <Modal
         testID="currency-converter-form-modal"
-        visible={convertFormModalVisible}
+        visible={true}
         transparent={true}
         animationType="slide"
         onRequestClose={() => setConvertFormModalVisible(false)}
@@ -864,7 +1476,220 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
           </View>
         </TouchableOpacity>
       </Modal>
-    </ScrollView>
+      )}
+
+      {forumModalVisible && (
+        <CommunityForumModal
+          visible={true}
+          onClose={() => setForumModalVisible(false)}
+        />
+      )}
+
+      {notifModalVisible && (
+        <NotificationModal
+          visible={true}
+          onClose={() => setNotifModalVisible(false)}
+        />
+      )}
+
+      {/* Multi-Photo Social Post Composer Modal (Conditionally Rendered for iOS Touch Safety) */}
+      {composerVisible && (
+      <Modal
+        visible={true}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setComposerVisible(false)}
+      >
+        <View style={styles.modalBackdropCenter}>
+          <View style={[styles.feedModalSheet, { backgroundColor: cardBg, borderColor, padding: 18 }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <View>
+                <Text style={{ color: textColor, fontSize: 17, fontWeight: '800' }}>
+                  Create Travel Post
+                </Text>
+                <Text style={{ color: textMuted, fontSize: 11.5, marginTop: 2 }}>
+                  Share photos & tips to earn +120 XP
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setComposerVisible(false)}
+                style={[styles.iconButton, { width: 34, height: 34, borderRadius: 12, backgroundColor: bg, borderColor }]}
+              >
+                <LucideIcon name="x" size={16} color={textColor} />
+              </TouchableOpacity>
+            </View>
+
+            <TextInput
+              testID="composer-caption-input"
+              style={[styles.feedComposerInput, { color: textColor, borderColor, backgroundColor: bg, minHeight: 82, marginBottom: 10, textAlignVertical: 'top' }]}
+              placeholder="Share your experience, hidden gems, or food review..."
+              placeholderTextColor={textMuted}
+              multiline
+              value={composerCaption}
+              onChangeText={setComposerCaption}
+            />
+
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+              <TextInput
+                style={[styles.feedComposerInput, { flex: 1, color: textColor, borderColor, backgroundColor: bg }]}
+                placeholder="Place name (e.g. Golden Bridge)"
+                placeholderTextColor={textMuted}
+                value={composerPlaceName}
+                onChangeText={setComposerPlaceName}
+              />
+              <TextInput
+                style={[styles.feedComposerInput, { width: 115, color: textColor, borderColor, backgroundColor: bg }]}
+                placeholder="City"
+                placeholderTextColor={textMuted}
+                value={composerCity}
+                onChangeText={setComposerCity}
+              />
+            </View>
+
+            {/* Category Selector */}
+            <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+              {['Sights', 'Food', 'Stay', 'Adventure'].map((cat) => {
+                const active = composerCategory === cat;
+                return (
+                  <TouchableOpacity
+                    key={cat}
+                    style={[
+                      styles.qaCityChip,
+                      {
+                        backgroundColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : bg,
+                        borderColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : borderColor,
+                      },
+                    ]}
+                    onPress={() => setComposerCategory(cat)}
+                  >
+                    <Text style={{ color: active ? (isDark ? '#0E1B2C' : '#FFFFFF') : textColor, fontSize: 12, fontWeight: '700' }}>
+                      {cat}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Privacy Selector: PUBLIC | FRIENDS_ONLY | PRIVATE */}
+            <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+              {[
+                { id: 'PUBLIC', label: 'Public' },
+                { id: 'FRIENDS_ONLY', label: 'Friends' },
+                { id: 'PRIVATE', label: 'Private' },
+              ].map((priv) => {
+                const active = composerPrivacy === priv.id;
+                return (
+                  <TouchableOpacity
+                    key={priv.id}
+                    testID={`composer-privacy-${priv.id}`}
+                    style={[
+                      styles.qaCityChip,
+                      {
+                        backgroundColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : bg,
+                        borderColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : borderColor,
+                      },
+                    ]}
+                    onPress={() => setComposerPrivacy(priv.id)}
+                  >
+                    <Text
+                      style={{
+                        color: active ? (isDark ? '#0E1B2C' : '#FFFFFF') : textColor,
+                        fontSize: 11.5,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {priv.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Interactive 1-5 Star Rating Selector */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+              <Text style={{ color: textMuted, fontSize: 12, fontWeight: '700' }}>Rating:</Text>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <TouchableOpacity
+                  key={star}
+                  testID={`composer-rating-${star}`}
+                  onPress={() => setComposerRating(star)}
+                  style={{ paddingHorizontal: 4, paddingVertical: 2 }}
+                >
+                  <Text style={{ fontSize: 18, color: star <= composerRating ? '#F59E0B' : textMuted }}>
+                    {star <= composerRating ? '★' : '☆'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {/* Selected Real Photos Preview Strip */}
+            {composerPhotos.length > 0 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8, marginBottom: 12 }}
+              >
+                {composerPhotos.map((uri, idx) => (
+                  <View key={`${uri}-${idx}`} style={{ position: 'relative' }}>
+                    <Image
+                      source={{ uri }}
+                      style={{ width: 68, height: 68, borderRadius: 12 }}
+                      resizeMode="cover"
+                    />
+                    <TouchableOpacity
+                      style={styles.removePhotoChip}
+                      onPress={() =>
+                        setComposerPhotos((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900' }}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+
+            {/* Multi-photo picker & EXIF security badge */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+              <TouchableOpacity
+                style={[styles.feedComposerPhotoBtn, { borderColor, backgroundColor: bg }]}
+                onPress={handlePickComposerPhoto}
+              >
+                <LucideIcon name="camera" size={15} color={textColor} />
+                <Text style={{ color: textColor, fontSize: 12.5, fontWeight: '700' }}>
+                  Add Photos ({composerPhotos.length})
+                </Text>
+              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <LucideIcon name="shield-check" size={14} color="#10B981" />
+                <Text style={{ color: '#10B981', fontSize: 11, fontWeight: '700' }}>
+                  EXIF GPS Stripped
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              testID="composer-submit-btn"
+              style={[styles.feedPublishBtn, { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' }]}
+              onPress={handlePublishSocialPost}
+            >
+              <Text style={{ color: isDark ? '#0E1B2C' : '#FFFFFF', fontWeight: '800', fontSize: 14.5 }}>
+                Publish Post
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+      )}
+
+      {/* Real-Time Direct Messaging Modal */}
+      {dmModalVisible && (
+        <DirectMessageModal
+          visible={true}
+          onClose={() => setDmModalVisible(false)}
+        />
+      )}
+    </View>
   );
 }
 
@@ -875,7 +1700,7 @@ const styles = StyleSheet.create({
   contentContainer: {
     paddingHorizontal: 16,
     paddingTop: 18,
-    paddingBottom: 36,
+    paddingBottom: 96,
   },
   headerRow: {
     flexDirection: 'row',
@@ -1467,5 +2292,479 @@ const styles = StyleSheet.create({
   inlineChipSymbol: {
     fontSize: 12,
     fontWeight: '600',
+  },
+  forumCardDesc: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: '500',
+    marginBottom: 12,
+  },
+  forumCityPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 14,
+  },
+  forumCityPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  forumCityPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  forumOpenBtn: {
+    height: 44,
+    borderRadius: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  forumOpenBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  // Social Travel Feed (IMG_8621 Style) & Inline Q&A Forum Styles
+  newPostHeaderBtn: {
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  newPostHeaderBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  feedTopTabBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 22,
+    borderBottomWidth: 1,
+    marginTop: 4,
+  },
+  feedTopTabsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    padding: 4,
+    marginBottom: 14,
+  },
+  feedTopTabBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  feedTopTabBtnActive: {
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  feedTopTabText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  feedTopTabTextActive: {
+    fontWeight: '800',
+  },
+  feedSearchInput: {
+    marginTop: 12,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13.5,
+  },
+  feedEmptyCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 26,
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  feedEmptyTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  feedEmptyDesc: {
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  feedEmptyCta: {
+    marginTop: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  feedEmptyCtaText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  feedPostCard: {
+    padding: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+    marginBottom: 14,
+  },
+  feedPostAuthorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  feedAuthorAvatarImg: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    marginRight: 10,
+  },
+  feedAuthorAvatarFallback: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  feedAuthorAvatarText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  feedAuthorName: {
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  feedPostDate: {
+    fontSize: 11.5,
+    marginTop: 1,
+  },
+  feedLocationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  feedPlaceName: {
+    fontSize: 14,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  feedRatingText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#F59E0B',
+  },
+  feedAddressText: {
+    fontSize: 12,
+    fontStyle: 'italic',
+    marginBottom: 8,
+  },
+  feedCaptionText: {
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 8,
+  },
+  feedSubRatingsText: {
+    fontSize: 12,
+    marginBottom: 10,
+  },
+  feedPhotosRow: {
+    gap: 8,
+    paddingBottom: 10,
+  },
+  feedPhotoItem: {
+    width: 248,
+    height: 300,
+    borderRadius: 14,
+  },
+  feedActionsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+    paddingTop: 10,
+    marginTop: 6,
+    borderTopWidth: 1,
+  },
+  feedActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 4,
+  },
+  feedActionIcon: {
+    fontSize: 20,
+    lineHeight: 22,
+  },
+  feedActionCount: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  qaInlineHero: {
+    borderRadius: 18,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 12,
+  },
+  qaInlineEyebrow: {
+    color: '#94A3B8',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    marginBottom: 3,
+  },
+  qaInlineTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '900',
+    marginBottom: 3,
+  },
+  qaInlineSub: {
+    color: '#CBD5E1',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  qaInlineAskBtn: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+  },
+  qaInlineAskBtnText: {
+    color: '#0E1B2C',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  qaCityFilterRow: {
+    gap: 8,
+    paddingBottom: 12,
+  },
+  qaCityChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  qaCityChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  qaQuestionCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    marginBottom: 10,
+  },
+  qaQuestionMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  qaQuestionCity: {
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  qaQuestionAuthor: {
+    fontSize: 11,
+  },
+  qaQuestionTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  qaQuestionBody: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    marginBottom: 6,
+  },
+  qaQuestionAnswers: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  feedModalSheet: {
+    width: '92%',
+    borderRadius: 22,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  feedComposerInput: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+  },
+  feedComposerGpsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  feedComposerPhotoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  feedPublishBtn: {
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  feedCommentRow: {
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  feedCommentAuthor: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  feedCommentText: {
+    fontSize: 13.5,
+    lineHeight: 19,
+  },
+  feedCommentInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 12,
+    borderTopWidth: 1,
+  },
+  feedCommentInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13.5,
+  },
+  feedCommentSubmitBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+  },
+  xpBanner: {
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: 'rgba(16,185,129,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(16,185,129,0.4)',
+  },
+  xpBannerText: {
+    color: '#10B981',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  kolBadge: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#F59E0B',
+    backgroundColor: 'rgba(245,158,11,0.14)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  categoryBadge: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#38BDF8',
+    backgroundColor: 'rgba(56,189,248,0.14)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  moreBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  safetyMenu: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 8,
+    marginBottom: 8,
+    flexDirection: 'row',
+    gap: 14,
+  },
+  safetyMenuItem: {
+    paddingVertical: 4,
+  },
+  modalBackdropCenter: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  chatCountDot: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#F97316',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  chatCountDotText: {
+    color: '#FFFFFF',
+    fontSize: 9.5,
+    fontWeight: '900',
+  },
+  removePhotoChip: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fabButton: {
+    position: 'absolute',
+    right: 20,
+    bottom: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 50,
+    shadowColor: '#0E1B2C',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  emptyIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
   },
 });

@@ -91,23 +91,20 @@ describe('TDD RED: Passenger Real Data, Edit & Add Passengers, and Fixed Bottom 
     expect(getByText('Trần Thị Mai')).toBeTruthy();
   });
 
-  test('RED-PAX-ADD-03: Allows adding another passenger for family/companion travel', () => {
+  test('RED-PAX-ADD-03: Supports multi-traveller family/companion travel strictly matching selected travellersCount', () => {
     const { getByTestId, getByText } = render(
       <SandboxBookingModal
         visible={true}
         flight={sampleFlight}
+        travellersCount={2}
         initialStep="passengers"
         onClose={jest.fn()}
       />
     );
 
-    // Add passenger button must exist
-    const addBtn = getByTestId('btn-add-passenger');
-    expect(addBtn).toBeTruthy();
-
-    fireEvent.press(addBtn);
-
-    // Traveller 2 must now appear
+    // Traveller 1 and Traveller 2 slots both render when 2 travellers are selected
+    expect(getByTestId('passenger-passport-card')).toBeTruthy();
+    expect(getByTestId('passenger-passport-card-1')).toBeTruthy();
     expect(getByText(/Traveller 2/i)).toBeTruthy();
   });
 

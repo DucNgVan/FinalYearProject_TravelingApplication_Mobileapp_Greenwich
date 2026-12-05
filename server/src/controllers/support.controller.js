@@ -1,11 +1,33 @@
 const supportService = require('../services/support.service');
+const tokenService = require('../services/token.service');
 
 class SupportController {
+  async createAdminSession(req, res, next) {
+    try {
+      const agentName = (req.body?.agentName || 'Alex Danvers').trim();
+      const agentEmail = (req.body?.agentEmail || 'support.desk@nomadix.app').trim();
+      const agent = {
+        id: 'agent-desk-01',
+        userId: 'agent-desk-01',
+        fullName: agentName,
+        email: agentEmail,
+        role: 'ADMIN',
+      };
+      const token = tokenService.generateAccessToken(agent);
+      return res.status(200).json({
+        success: true,
+        data: { token, agent },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async createTicket(req, res, next) {
     try {
-      const userId = req.user?.id || req.body.userId || 'anonymous-user';
-      const userName = req.user?.fullName || req.body.userName;
-      const userEmail = req.user?.email || req.body.userEmail;
+      const userId = req.user?.userId || req.user?.id || req.body.userId || 'guest-traveler';
+      const userName = req.body.userName || req.user?.fullName || 'Traveler';
+      const userEmail = req.body.userEmail || req.user?.email || 'traveler@nomadix.app';
 
       const ticket = await supportService.createTicket({
         userId,
@@ -14,6 +36,9 @@ class SupportController {
         subject: req.body.subject,
         category: req.body.category,
         priority: req.body.priority,
+        bookingRef: req.body.bookingRef,
+        bookingSummary: req.body.bookingSummary,
+        refundAmount: req.body.refundAmount,
         message: req.body.message,
       });
 
@@ -28,7 +53,7 @@ class SupportController {
 
   async getMyTickets(req, res, next) {
     try {
-      const userId = req.user?.id;
+      const userId = req.user?.userId || req.user?.id || req.query.userId;
       const tickets = await supportService.getMyTickets(userId);
       return res.status(200).json({
         success: true,
@@ -53,8 +78,15 @@ class SupportController {
 
   async addMessage(req, res, next) {
     try {
-      const senderRole = req.user?.role === 'ADMIN' ? 'ADMIN' : 'USER';
-      const senderName = req.user?.fullName || (senderRole === 'ADMIN' ? 'Support Agent' : 'User');
+      const isAgent =
+        req.user?.role === 'ADMIN' ||
+        req.user?.role === 'admin' ||
+        req.body.senderRole === 'ADMIN';
+      const senderRole = isAgent ? 'ADMIN' : 'USER';
+      const senderName =
+        req.body.senderName ||
+        req.user?.fullName ||
+        (senderRole === 'ADMIN' ? 'Support Specialist' : 'Traveler');
 
       const message = await supportService.addMessage({
         ticketId: req.params.id,
@@ -87,11 +119,29 @@ class SupportController {
 
   async updateTicketStatus(req, res, next) {
     try {
-      const { status, priority, resolutionNotes } = req.body;
+      const { status, priority, assignedAgent, resolutionNotes, refundStatus } = req.body;
       const ticket = await supportService.updateTicketStatus(req.params.id, {
         status,
         priority,
+        assignedAgent,
         resolutionNotes,
+        refundStatus,
+      });
+      return res.status(200).json({
+        success: true,
+        data: ticket,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async approveRefund(req, res, next) {
+    try {
+      const agentName = req.user?.fullName || req.body?.agentName || 'Alex Danvers';
+      const ticket = await supportService.approveRefund(req.params.id, {
+        agentName,
+        refundNote: req.body?.refundNote,
       });
       return res.status(200).json({
         success: true,

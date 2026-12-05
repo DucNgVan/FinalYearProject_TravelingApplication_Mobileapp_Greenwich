@@ -1,6 +1,7 @@
 module.exports = {
   preset: '@react-native/jest-preset',
   moduleNameMapper: {
+    '^react-native/react-private-interface$': '<rootDir>/node_modules/react-native/src/react-private-interface.js',
     '^react-native/setup-env$': '<rootDir>/tests/setupEnv.js',
     '^lucide-react-native$': '<rootDir>/node_modules/lucide-react-native/dist/cjs/lucide-react-native.js',
   },

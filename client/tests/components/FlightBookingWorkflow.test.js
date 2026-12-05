@@ -2,6 +2,7 @@ import React from 'react';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import SandboxBookingModal from '../../src/components/booking/SandboxBookingModal';
 import { useBookingStore } from '../../src/stores/booking.store';
+import { usePaymentStore } from '../../src/stores/payment.store';
 
 describe('Frontend Test: 4-Step Flight Booking Workflow (Fare -> Passengers -> Seats -> Pay)', () => {
   const mockDuffelFlight = {
@@ -28,6 +29,22 @@ describe('Frontend Test: 4-Step Flight Booking Workflow (Fare -> Passengers -> S
 
   beforeEach(() => {
     useBookingStore.setState({ bookedTickets: [] });
+    usePaymentStore.setState({
+      cards: [],
+      selectedCardId: null,
+      processCheckoutPayment: jest.fn().mockResolvedValue({
+        transactionReference: 'NX-PAY-TEST-01',
+        status: 'SUCCESS',
+        cardLast4: '8899',
+      }),
+    });
+    usePaymentStore.getState().addCard({
+      cardNumber: '4532 1111 2222 8899',
+      cardHolder: 'ALEX NOMAD',
+      expiryDate: '12/29',
+      cvv: '123',
+      isDefault: true,
+    });
   });
 
   it('RED-FLT-STEP-01: renders 4-stage stepper (Fare, Passengers, Seats, Pay) with Fare active by default', () => {

@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   TouchableOpacity,
   ScrollView,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Input from '../../components/common/Input';
@@ -18,9 +19,10 @@ import SandboxBookingModal from '../../components/booking/SandboxBookingModal';
 import { FlightTicketSkeletonList } from '../../components/booking/FlightTicketSkeleton';
 import CalendarPickerModal from '../../components/common/CalendarPickerModal';
 import LucideIcon from '../../components/common/LucideIcon';
+import { FlightIcon, SparkleIcon } from '../../components/common/NomadixIcons';
 import { useBookingStore } from '../../stores/booking.store';
 import { useThemeStore } from '../../stores/theme.store';
-import { resolveAirportCode } from '../../utils/airport.util';
+import { resolveAirportCode, searchAirports, getCityNameByIata } from '../../utils/airport.util';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
 
@@ -41,63 +43,23 @@ const CITY_NAMES = {
   NRT: 'Tokyo',
 };
 
-const TRENDING_DEALS = [
-  {
-    id: 'deal-1',
-    city: 'Da Nang',
-    route: 'SGN → DAD',
-    origin: 'SGN',
-    destination: 'DAD',
-    duration: '1h 20m',
-    price: '₫690,000',
-    tag: '-25%',
-    tagColor: '#2E7D5B',
-    emoji: '🏖️',
-  },
-  {
-    id: 'deal-2',
-    city: 'Bangkok',
-    route: 'SGN → BKK',
-    origin: 'SGN',
-    destination: 'BKK',
-    duration: '1h 35m',
-    price: '₫1,250,000',
-    tag: 'Hot Deal',
-    tagColor: '#007AFF',
-    emoji: '🛕',
-  },
-  {
-    id: 'deal-3',
-    city: 'Phu Quoc',
-    route: 'HAN → PQC',
-    origin: 'HAN',
-    destination: 'PQC',
-    duration: '2h 10m',
-    price: '₫890,000',
-    tag: 'Island',
-    tagColor: '#FF9500',
-    emoji: '🏝️',
-  },
-  {
-    id: 'deal-4',
-    city: 'Tokyo',
-    route: 'SGN → NRT',
-    origin: 'SGN',
-    destination: 'NRT',
-    duration: '5h 45m',
-    price: '₫3,420,000',
-    tag: 'Japan',
-    tagColor: '#AF52DE',
-    emoji: '⛩️',
-  },
-];
+const formatDealDuration = (minutes) => {
+  if (!minutes && minutes !== 0) return '1h 30m';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${h}h ${m}m`;
+};
 
-const POPULAR_DIRECT_ROUTES = [
-  { id: 'pdr-1', origin: 'SGN', dest: 'DAD', city: 'Da Nang', price: '₫690,000' },
-  { id: 'pdr-2', origin: 'HAN', dest: 'DAD', city: 'Da Nang', price: '₫780,000' },
-  { id: 'pdr-3', origin: 'SGN', dest: 'PQC', city: 'Phu Quoc', price: '₫820,000' },
-  { id: 'pdr-4', origin: 'HAN', dest: 'SGN', city: 'Ho Chi Minh', price: '₫890,000' },
-];
+const formatDealPrice = (priceObj) => {
+  if (!priceObj && priceObj !== 0) return '—';
+  if (typeof priceObj === 'string') return priceObj;
+  const amount = typeof priceObj === 'number' ? priceObj : (priceObj.amount ?? 0);
+  const currency = typeof priceObj === 'object' ? priceObj?.currency : 'VND';
+  if (currency === 'USD' || (amount < 1000 && currency !== 'VND')) {
+    return `$${amount}`;
+  }
+  return `${Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')} ₫`;
+};
 
 export default function FlightSearchScreen({ navigation }) {
   const { mode, colors: themeColors } = useThemeStore();
@@ -107,6 +69,9 @@ export default function FlightSearchScreen({ navigation }) {
   const [destination, setDestination] = useState('');
   const [departureDate, setDepartureDate] = useState('');
   const [returnDate, setReturnDate] = useState('');
+  const [travellersCount, setTravellersCount] = useState(1);
+  const [isTravellersPickerOpen, setIsTravellersPickerOpen] = useState(false);
+  const [activeAirportField, setActiveAirportField] = useState(null); // 'origin' | 'destination' | null
   const [validationError, setValidationError] = useState('');
   const [isCollapsed, setIsCollapsed] = useState(true);
 
@@ -131,7 +96,26 @@ export default function FlightSearchScreen({ navigation }) {
     maxPrice: 10000000,
   });
 
-  const { flights, isLoadingFlights, flightError, searchFlights, selectFlight } = useBookingStore();
+  const {
+    flights = [],
+    isLoadingFlights = false,
+    flightError = null,
+    searchFlights,
+    selectFlight,
+    trendingDeals = [],
+    popularDirectRoutes = [],
+    isLoadingDiscovery = false,
+    fetchFlightDiscovery,
+  } = useBookingStore();
+
+  useEffect(() => {
+    if (typeof fetchFlightDiscovery === 'function') {
+      try {
+        const p = fetchFlightDiscovery();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    }
+  }, []);
 
   const handleSwap = () => {
     const nextOrigin = destination || 'HAN';
@@ -143,7 +127,7 @@ export default function FlightSearchScreen({ navigation }) {
         origin: resolveAirportCode(nextOrigin),
         destination: resolveAirportCode(nextDest),
         departureDate: departureDate || '2026-11-14',
-        passengers: 1,
+        passengers: travellersCount,
       });
       if (p && typeof p.catch === 'function') p.catch(() => {});
     } catch {
@@ -155,15 +139,15 @@ export default function FlightSearchScreen({ navigation }) {
     setOrigin(route.origin);
     setDestination(route.dest);
     setIsCollapsed(true);
-    const date = departureDate || '2026-11-14';
-    if (!departureDate) setDepartureDate(date);
+    const date = route.departureDate || departureDate || '2026-11-14';
+    if (!departureDate || route.departureDate) setDepartureDate(date);
     setValidationError('');
     try {
       const p = searchFlights?.({
         origin: route.origin,
         destination: route.dest,
         departureDate: date,
-        passengers: 1,
+        passengers: travellersCount,
       });
       if (p && typeof p.catch === 'function') p.catch(() => {});
     } catch {
@@ -171,8 +155,19 @@ export default function FlightSearchScreen({ navigation }) {
     }
   };
 
+  const handleSelectAirportOption = (field, airport) => {
+    if (field === 'origin') {
+      setOrigin(airport.code);
+    } else {
+      setDestination(airport.code);
+    }
+    setActiveAirportField(null);
+    setValidationError('');
+  };
+
   const handleSearch = async () => {
     setValidationError('');
+    setActiveAirportField(null);
 
     const cleanOrigin = resolveAirportCode(origin);
     const cleanDest = resolveAirportCode(destination);
@@ -199,7 +194,7 @@ export default function FlightSearchScreen({ navigation }) {
         destination: cleanDest,
         departureDate: cleanDate,
         returnDate: tripType === 'round_trip' ? returnDate.trim() : undefined,
-        passengers: 1,
+        passengers: travellersCount,
       });
       setIsCollapsed(true);
     } catch {
@@ -216,12 +211,27 @@ export default function FlightSearchScreen({ navigation }) {
   };
 
   const handleSelectTrendingDeal = (deal) => {
+    const destCode = deal.destination || deal.dest;
+    const targetDate =
+      deal.departureDate ||
+      departureDate ||
+      new Date(Date.now() + 14 * 86400 * 1000).toISOString().split('T')[0];
+
     setOrigin(deal.origin);
-    setDestination(deal.destination);
-    if (!departureDate) {
-      setDepartureDate('2026-11-15');
-    }
+    setDestination(destCode);
+    setDepartureDate(targetDate);
+    setIsCollapsed(true);
     setValidationError('');
+
+    try {
+      const p = searchFlights?.({
+        origin: deal.origin,
+        destination: destCode,
+        departureDate: targetDate,
+        passengers: 1,
+      });
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_) {}
   };
 
   // Filter and sort flights
@@ -421,9 +431,9 @@ export default function FlightSearchScreen({ navigation }) {
             <View style={styles.ticketRouteRow}>
               <View>
                 <Text style={[styles.ticketTag, { color: themeColors.textMuted }]}>FROM</Text>
-                <Text style={[styles.ticketCode, { color: themeColors.text }]}>{origin || 'SGN'}</Text>
+                <Text style={[styles.ticketCode, { color: themeColors.text }]}>{resolveAirportCode(origin) || 'SGN'}</Text>
                 <Text style={[styles.ticketCity, { color: themeColors.textMuted }]}>
-                  {CITY_NAMES[origin] || origin || 'Ho Chi Minh'}
+                  {getCityNameByIata(resolveAirportCode(origin) || 'SGN', 'Ho Chi Minh')}
                 </Text>
               </View>
 
@@ -438,9 +448,9 @@ export default function FlightSearchScreen({ navigation }) {
 
               <View style={styles.alignRight}>
                 <Text style={[styles.ticketTag, { color: themeColors.textMuted }]}>TO</Text>
-                <Text style={[styles.ticketCode, { color: themeColors.text }]}>{destination || 'HAN'}</Text>
+                <Text style={[styles.ticketCode, { color: themeColors.text }]}>{resolveAirportCode(destination) || 'HAN'}</Text>
                 <Text style={[styles.ticketCity, { color: themeColors.textMuted }]}>
-                  {CITY_NAMES[destination] || destination || 'Ha Noi'}
+                  {getCityNameByIata(resolveAirportCode(destination) || 'HAN', 'Hanoi')}
                 </Text>
               </View>
             </View>
@@ -458,12 +468,17 @@ export default function FlightSearchScreen({ navigation }) {
                   {departureDate || 'Sat, 14 Nov'}
                 </Text>
               </TouchableOpacity>
-              <View style={styles.ticketBottomItem}>
+              <TouchableOpacity
+                testID="flight-travellers-trigger"
+                onPress={() => setIsTravellersPickerOpen(!isTravellersPickerOpen)}
+                style={styles.ticketBottomItem}
+                activeOpacity={0.7}
+              >
                 <LucideIcon name="users" size={15} color={themeColors.textMuted} strokeWidth={2.2} />
-                <Text style={[styles.ticketBottomText, { color: themeColors.textMuted }]}>
-                  1 traveller
+                <Text style={[styles.ticketBottomText, { color: themeColors.text }]}>
+                  {travellersCount} {travellersCount > 1 ? 'travellers' : 'traveller'}
                 </Text>
-              </View>
+              </TouchableOpacity>
               <TouchableOpacity
                 style={[
                   styles.editBadge,
@@ -474,6 +489,42 @@ export default function FlightSearchScreen({ navigation }) {
                 <Text style={[styles.editText, { color: themeColors.primary }]}>Edit</Text>
               </TouchableOpacity>
             </View>
+
+            {isTravellersPickerOpen && (
+              <View
+                testID="flight-travellers-stepper-bar"
+                style={[
+                  styles.travellerStepperBar,
+                  { backgroundColor: isDark ? '#121316' : '#F8FAFC', borderColor: themeColors.border },
+                ]}
+              >
+                <View>
+                  <Text style={[styles.travellerStepperLabel, { color: themeColors.text }]}>Travellers</Text>
+                  <Text style={[styles.travellerStepperSub, { color: themeColors.textMuted }]}>
+                    Adults (1–9 passengers)
+                  </Text>
+                </View>
+                <View style={styles.travellerStepperControls}>
+                  <TouchableOpacity
+                    testID="flight-travellers-decrement"
+                    style={[styles.stepperCircleBtn, { borderColor: themeColors.border }]}
+                    onPress={() => setTravellersCount((c) => Math.max(1, c - 1))}
+                  >
+                    <Text style={[styles.stepperCircleText, { color: themeColors.text }]}>−</Text>
+                  </TouchableOpacity>
+                  <Text testID="flight-travellers-count-val" style={[styles.stepperCountVal, { color: themeColors.text }]}>
+                    {travellersCount}
+                  </Text>
+                  <TouchableOpacity
+                    testID="flight-travellers-increment"
+                    style={[styles.stepperCircleBtn, { borderColor: themeColors.border }]}
+                    onPress={() => setTravellersCount((c) => Math.min(9, c + 1))}
+                  >
+                    <Text style={[styles.stepperCircleText, { color: themeColors.text }]}>+</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
 
             {/* Hidden fallback text and inputs for existing test selectors */}
             <Text style={{ position: 'absolute', opacity: 0, height: 0, width: 0 }}>
@@ -519,33 +570,136 @@ export default function FlightSearchScreen({ navigation }) {
           </View>
         ) : (
           <View style={[styles.searchBox, { backgroundColor: themeColors.card, borderColor: themeColors.border }]}>
-            {/* Airports: City or IATA */}
+            {/* Airports: City, Airport Name, or IATA with Live Dropdown */}
             <View style={styles.airportsRow}>
               <View style={styles.airportCol}>
                 <Input
+                  testID="input-flight-origin"
                   label="From (Origin)"
-                  placeholder="e.g. SGN (Origin - Ho Chi Minh)"
+                  placeholder="e.g. SGN, Ho Chi Minh (Origin)"
                   value={origin}
+                  onFocus={() => setActiveAirportField('origin')}
                   onChangeText={(text) => {
                     setOrigin(text);
+                    setActiveAirportField('origin');
                     setValidationError('');
                   }}
-                  autoCapitalize="characters"
+                  autoCapitalize="words"
                 />
                 <Text style={{ position: 'absolute', opacity: 0, height: 0 }}>Origin (IATA or City)</Text>
               </View>
               <View style={styles.airportCol}>
                 <Input
+                  testID="input-flight-destination"
                   label="To (Destination)"
-                  placeholder="e.g. HAN (Ha Noi)"
+                  placeholder="e.g. HAN, Hanoi, Tokyo"
                   value={destination}
+                  onFocus={() => setActiveAirportField('destination')}
                   onChangeText={(text) => {
                     setDestination(text);
+                    setActiveAirportField('destination');
                     setValidationError('');
                   }}
-                  autoCapitalize="characters"
+                  autoCapitalize="words"
                 />
                 <Text style={{ position: 'absolute', opacity: 0, height: 0 }}>Destination (IATA or City)</Text>
+              </View>
+            </View>
+
+            {/* Airport Autocomplete Dropdown */}
+            {activeAirportField && (
+              <View
+                testID={`airport-dropdown-${activeAirportField}`}
+                style={[
+                  styles.airportDropdown,
+                  { backgroundColor: isDark ? '#121316' : '#FFFFFF', borderColor: themeColors.border },
+                ]}
+              >
+                <View style={styles.airportDropdownHeader}>
+                  <Text style={[styles.airportDropdownTitle, { color: themeColors.textMuted }]}>
+                    Select {activeAirportField === 'origin' ? 'Origin' : 'Destination'} Airport
+                  </Text>
+                  <TouchableOpacity onPress={() => setActiveAirportField(null)}>
+                    <Text style={[styles.airportDropdownClose, { color: themeColors.textMuted }]}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+                <ScrollView
+                  style={styles.airportDropdownScroll}
+                  keyboardShouldPersistTaps="handled"
+                  nestedScrollEnabled
+                >
+                  {searchAirports(activeAirportField === 'origin' ? origin : destination).length === 0 ? (
+                    <Text style={[styles.airportEmptyText, { color: themeColors.textMuted }]}>
+                      No matching airports found. Try typing city name or 3-letter IATA code.
+                    </Text>
+                  ) : (
+                    searchAirports(activeAirportField === 'origin' ? origin : destination).map((airport) => (
+                      <TouchableOpacity
+                        key={`${activeAirportField}-${airport.code}`}
+                        testID={`airport-option-${activeAirportField}-${airport.code}`}
+                        style={[styles.airportOptionRow, { borderBottomColor: themeColors.border }]}
+                        onPress={() => handleSelectAirportOption(activeAirportField, airport)}
+                        activeOpacity={0.7}
+                      >
+                        <View
+                          style={[
+                            styles.airportCodeBadge,
+                            { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.airportCodeBadgeText,
+                              { color: isDark ? '#0E1B2C' : '#FFFFFF' },
+                            ]}
+                          >
+                            {airport.code}
+                          </Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.airportCityText, { color: themeColors.text }]} numberOfLines={1}>
+                            {airport.city}{airport.country ? `, ${airport.country}` : ''}
+                          </Text>
+                          <Text style={[styles.airportNameText, { color: themeColors.textMuted }]} numberOfLines={1}>
+                            {airport.name}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    ))
+                  )}
+                </ScrollView>
+              </View>
+            )}
+
+            {/* Travellers Stepper Row inside Expanded Form */}
+            <View
+              style={[
+                styles.travellerStepperBar,
+                { backgroundColor: isDark ? '#121316' : '#F8FAFC', borderColor: themeColors.border, marginBottom: 8 },
+              ]}
+            >
+              <View>
+                <Text style={[styles.travellerStepperLabel, { color: themeColors.text }]}>Travellers</Text>
+                <Text style={[styles.travellerStepperSub, { color: themeColors.textMuted }]}>
+                  {travellersCount} {travellersCount > 1 ? 'Adults' : 'Adult'} · Economy
+                </Text>
+              </View>
+              <View style={styles.travellerStepperControls}>
+                <TouchableOpacity
+                  testID="flight-form-travellers-decrement"
+                  style={[styles.stepperCircleBtn, { borderColor: themeColors.border }]}
+                  onPress={() => setTravellersCount((c) => Math.max(1, c - 1))}
+                >
+                  <Text style={[styles.stepperCircleText, { color: themeColors.text }]}>−</Text>
+                </TouchableOpacity>
+                <Text style={[styles.stepperCountVal, { color: themeColors.text }]}>{travellersCount}</Text>
+                <TouchableOpacity
+                  testID="flight-form-travellers-increment"
+                  style={[styles.stepperCircleBtn, { borderColor: themeColors.border }]}
+                  onPress={() => setTravellersCount((c) => Math.min(9, c + 1))}
+                >
+                  <Text style={[styles.stepperCircleText, { color: themeColors.text }]}>+</Text>
+                </TouchableOpacity>
               </View>
             </View>
 
@@ -848,18 +1002,37 @@ export default function FlightSearchScreen({ navigation }) {
                       Enter your route to search for best flight deals, or tap a trending route below:
                     </Text>
 
-                    {/* Trending Flight Deals Section */}
-                    <View style={styles.trendingSection}>
+                    {/* Trending Flight Deals Section (Mini Boarding-Pass Monochrome Concept) */}
+                    <View testID="trending-flight-deals-section" style={styles.trendingSection}>
                       <View style={styles.trendingHeaderRow}>
                         <View style={styles.trendingTitleGroup}>
-                          <Text style={styles.trendingFireIcon}>🔥</Text>
+                          <View
+                            style={[
+                              styles.sectionIconBadge,
+                              { backgroundColor: isDark ? '#1E293B' : '#0E1B2C' },
+                            ]}
+                          >
+                            <FlightIcon size={12} color="#FFFFFF" />
+                          </View>
                           <Text style={[styles.trendingTitle, { color: themeColors.text }]}>
                             Trending Flight Deals
                           </Text>
                         </View>
-                        <Text style={[styles.trendingExploreLink, { color: themeColors.primary }]}>
-                          Explore All ›
-                        </Text>
+                        <TouchableOpacity
+                          onPress={() => fetchFlightDiscovery?.()}
+                          activeOpacity={0.75}
+                          style={[
+                            styles.monochromeMetaPill,
+                            {
+                              backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+                              borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.monochromeMetaPillText, { color: themeColors.text }]}>
+                            LIVE NDC ↻
+                          </Text>
+                        </TouchableOpacity>
                       </View>
 
                       <ScrollView
@@ -868,89 +1041,290 @@ export default function FlightSearchScreen({ navigation }) {
                         style={styles.trendingScroll}
                         contentContainerStyle={styles.trendingScrollContent}
                       >
-                        {TRENDING_DEALS.map((deal) => (
-                          <TouchableOpacity
-                            key={deal.id}
-                            style={[
-                              styles.trendingCard,
-                              {
-                                backgroundColor: themeColors.card,
-                                borderColor: themeColors.border,
-                              },
-                            ]}
-                            activeOpacity={0.8}
-                            onPress={() => handleSelectTrendingDeal(deal)}
-                          >
-                            <View style={styles.trendingCardTop}>
-                              <Text style={[styles.trendingCity, { color: themeColors.text }]}>
-                                {deal.emoji} {deal.city}
-                              </Text>
-                              <View style={[styles.dealTag, { backgroundColor: `${deal.tagColor}20` }]}>
-                                <Text style={[styles.dealTagText, { color: deal.tagColor }]}>
-                                  {deal.tag}
+                        {trendingDeals.length === 0 ? (
+                          [1, 2, 3].map((idx) => (
+                            <View
+                              key={`skel-deal-${idx}`}
+                              style={[
+                                styles.dealBoardingCard,
+                                {
+                                  backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+                                  borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                                },
+                              ]}
+                            >
+                              <View
+                                style={[
+                                  styles.dealHeaderStrip,
+                                  { backgroundColor: isDark ? '#0B131F' : '#0E1B2C' },
+                                ]}
+                              >
+                                <View style={[styles.skelBone, { width: 80, height: 10, backgroundColor: 'rgba(255,255,255,0.22)' }]} />
+                                <View style={[styles.skelBone, { width: 46, height: 14, backgroundColor: 'rgba(255,255,255,0.28)' }]} />
+                              </View>
+                              <View style={styles.dealBodyWrap}>
+                                <View style={[styles.skelBone, { width: 120, height: 18, backgroundColor: isDark ? '#2A2D35' : '#E2E8F0' }]} />
+                                <View style={[styles.skelBone, { width: 90, height: 11, marginTop: 8, backgroundColor: isDark ? '#22252B' : '#F1F5F9' }]} />
+                              </View>
+                              <View style={[styles.dealFooterWrap, { borderTopColor: isDark ? '#2A2D35' : '#E2E8F0' }]}>
+                                <Text style={[styles.trendingPriceLabel, { color: themeColors.textMuted }]}>
+                                  {isLoadingDiscovery ? 'Syncing Duffel...' : 'Live Route'}
                                 </Text>
                               </View>
                             </View>
+                          ))
+                        ) : (
+                          trendingDeals.map((deal) => {
+                            const dealKey = deal.id || `${deal.origin}-${deal.destination}`;
+                            const notchBg = isDark ? '#121316' : '#F8FAFC';
+                            return (
+                              <TouchableOpacity
+                                key={dealKey}
+                                testID={`trending-deal-card-${dealKey}`}
+                                style={[
+                                  styles.dealBoardingCard,
+                                  {
+                                    backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+                                    borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                                  },
+                                ]}
+                                activeOpacity={0.85}
+                                onPress={() => handleSelectTrendingDeal(deal)}
+                              >
+                                {/* 1. Boarding-Pass Dark Header Strip (#0E1B2C) */}
+                                <View
+                                  testID={`trending-deal-header-${dealKey}`}
+                                  style={[
+                                    styles.dealHeaderStrip,
+                                    { backgroundColor: isDark ? '#0B131F' : '#0E1B2C' },
+                                  ]}
+                                >
+                                  <View style={styles.dealCarrierRow}>
+                                    {deal.airlineLogo ? (
+                                      <Image
+                                        source={{ uri: deal.airlineLogo }}
+                                        style={styles.dealAirlineLogo}
+                                        resizeMode="contain"
+                                      />
+                                    ) : (
+                                      <View style={styles.dealCarrierFallback}>
+                                        <Text style={styles.dealCarrierFallbackText}>
+                                          {deal.airlineCode || 'VN'}
+                                        </Text>
+                                      </View>
+                                    )}
+                                    <Text style={styles.dealAirlineName} numberOfLines={1}>
+                                      {deal.airlineName || 'Carrier'}
+                                    </Text>
+                                  </View>
 
-                            <Text style={[styles.trendingRoute, { color: themeColors.textMuted }]}>
-                              {deal.route} • {deal.duration}
-                            </Text>
+                                  <View style={styles.dealMonochromeTag}>
+                                    <Text style={styles.dealMonochromeTagText}>
+                                      {deal.badgeLabel || 'LIVE FARE'}
+                                    </Text>
+                                  </View>
+                                </View>
 
-                            <View style={[styles.trendingCardFooter, { borderTopColor: themeColors.border }]}>
-                              <Text style={[styles.trendingPriceLabel, { color: themeColors.textMuted }]}>From</Text>
-                              <Text style={[styles.trendingPriceValue, { color: themeColors.primary }]}>
-                                {deal.price}
-                              </Text>
-                            </View>
-                          </TouchableOpacity>
-                        ))}
+                                {/* 2. Boarding-Pass Route & Duration Body */}
+                                <View style={styles.dealBodyWrap}>
+                                  <View style={styles.dealIataRow}>
+                                    <Text style={[styles.dealIataCode, { color: isDark ? '#FFFFFF' : '#0E1B2C' }]}>
+                                      {deal.origin}
+                                    </Text>
+                                    <View style={styles.dealTrackWrap}>
+                                      <View
+                                        style={[
+                                          styles.dealTrackLine,
+                                          { borderColor: isDark ? '#334155' : '#CBD5E1' },
+                                        ]}
+                                      />
+                                      <Text style={[styles.dealPlaneGlyph, { color: isDark ? '#FFFFFF' : '#0E1B2C' }]}>
+                                        ✈
+                                      </Text>
+                                    </View>
+                                    <Text style={[styles.dealIataCode, { color: isDark ? '#FFFFFF' : '#0E1B2C' }]}>
+                                      {deal.destination}
+                                    </Text>
+                                  </View>
+
+                                  <Text style={[styles.dealCityMeta, { color: themeColors.textMuted }]} numberOfLines={1}>
+                                    {deal.city} • {formatDealDuration(deal.durationMinutes)} •{' '}
+                                    {deal.stops === 0 ? 'Direct' : `${deal.stops} stop`}
+                                  </Text>
+                                </View>
+
+                                {/* 3. Perforated Ticket Divider with Side Cutouts */}
+                                <View
+                                  testID={`trending-deal-perforation-${dealKey}`}
+                                  style={styles.dealPerforationRow}
+                                >
+                                  <View style={[styles.dealCutoutLeft, { backgroundColor: notchBg }]} />
+                                  <View
+                                    style={[
+                                      styles.dealDashedLine,
+                                      { borderColor: isDark ? '#334155' : '#CBD5E1' },
+                                    ]}
+                                  />
+                                  <View style={[styles.dealCutoutRight, { backgroundColor: notchBg }]} />
+                                </View>
+
+                                {/* 4. Ticket Stub Fare Footer */}
+                                <View style={styles.dealFooterWrap}>
+                                  <View>
+                                    <Text style={[styles.trendingPriceLabel, { color: themeColors.textMuted }]}>
+                                      LOWEST FARE
+                                    </Text>
+                                    <Text style={[styles.dealDateSub, { color: themeColors.textMuted }]}>
+                                      {deal.departureDate || 'Upcoming'}
+                                    </Text>
+                                  </View>
+                                  <Text
+                                    style={[
+                                      styles.trendingPriceValue,
+                                      { color: isDark ? '#FFFFFF' : '#0E1B2C' },
+                                    ]}
+                                  >
+                                    {formatDealPrice(deal.price)}
+                                  </Text>
+                                </View>
+                              </TouchableOpacity>
+                            );
+                          })
+                        )}
                       </ScrollView>
                     </View>
 
-                    {/* Popular Direct Routes Section */}
+                    {/* Popular Direct Routes Section (Monochrome Ticket Matrix) */}
                     <View testID="popular-direct-routes-section" style={styles.directRoutesSection}>
                       <View style={styles.trendingHeaderRow}>
                         <View style={styles.trendingTitleGroup}>
-                          <Text style={styles.trendingFireIcon}>⚡</Text>
+                          <View
+                            style={[
+                              styles.sectionIconBadge,
+                              { backgroundColor: isDark ? '#1E293B' : '#0E1B2C' },
+                            ]}
+                          >
+                            <SparkleIcon size={12} color="#FFFFFF" />
+                          </View>
                           <Text style={[styles.trendingTitle, { color: themeColors.text }]}>
                             Popular Direct Routes
                           </Text>
                         </View>
-                        <Text style={[styles.trendingExploreLink, { color: themeColors.primary }]}>
-                          Instant NDC ›
-                        </Text>
+                        <View
+                          style={[
+                            styles.monochromeMetaPill,
+                            {
+                              backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+                              borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.monochromeMetaPillText, { color: themeColors.textMuted }]}>
+                            NON-STOP
+                          </Text>
+                        </View>
                       </View>
 
                       <View style={styles.directRoutesGrid}>
-                        {POPULAR_DIRECT_ROUTES.map((route) => (
-                          <TouchableOpacity
-                            key={route.id}
-                            style={[
-                              styles.directRouteCard,
-                              {
-                                backgroundColor: themeColors.card,
-                                borderColor: themeColors.border,
-                              },
-                            ]}
-                            activeOpacity={0.8}
-                            onPress={() => handleRouteChipPress(route)}
-                          >
-                            <View style={styles.directRouteTop}>
-                              <Text style={[styles.directRouteCode, { color: themeColors.text }]}>
-                                {route.origin} ⇄ {route.dest}
-                              </Text>
-                              <View style={styles.directRoutePill}>
-                                <Text style={styles.directRoutePillText}>Direct</Text>
-                              </View>
+                        {popularDirectRoutes.length === 0 ? (
+                          [1, 2, 3, 4].map((idx) => (
+                            <View
+                              key={`skel-direct-${idx}`}
+                              style={[
+                                styles.directRouteCard,
+                                {
+                                  backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+                                  borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                                },
+                              ]}
+                            >
+                              <View style={[styles.skelBone, { width: 84, height: 14, backgroundColor: isDark ? '#2A2D35' : '#E2E8F0' }]} />
+                              <View style={[styles.skelBone, { width: 64, height: 10, marginTop: 8, backgroundColor: isDark ? '#22252B' : '#F1F5F9' }]} />
+                              <View style={[styles.skelBone, { width: 96, height: 13, marginTop: 12, backgroundColor: isDark ? '#2A2D35' : '#E2E8F0' }]} />
                             </View>
-                            <Text style={[styles.directRouteName, { color: themeColors.textMuted }]}>
-                              {route.city}
-                            </Text>
-                            <Text style={[styles.directRoutePrice, { color: themeColors.primary }]}>
-                              From {route.price}
-                            </Text>
-                          </TouchableOpacity>
-                        ))}
+                          ))
+                        ) : (
+                          popularDirectRoutes.map((route) => {
+                            const destCode = route.destination || route.dest;
+                            const routeKey = route.id || `direct-${route.origin}-${destCode}`;
+                            return (
+                              <TouchableOpacity
+                                key={routeKey}
+                                testID={`popular-direct-card-${route.origin}-${destCode}`}
+                                style={[
+                                  styles.directRouteCard,
+                                  {
+                                    backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+                                    borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                                  },
+                                ]}
+                                activeOpacity={0.85}
+                                onPress={() =>
+                                  handleRouteChipPress({
+                                    origin: route.origin,
+                                    dest: destCode,
+                                    departureDate: route.departureDate,
+                                  })
+                                }
+                              >
+                                <View style={styles.directRouteTop}>
+                                  <Text
+                                    style={[
+                                      styles.directRouteCode,
+                                      { color: isDark ? '#FFFFFF' : '#0E1B2C' },
+                                    ]}
+                                  >
+                                    {route.origin} ⇄ {destCode}
+                                  </Text>
+                                  <View
+                                    testID={`direct-route-badge-${route.origin}-${destCode}`}
+                                    style={[
+                                      styles.directRoutePill,
+                                      { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' },
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.directRoutePillText,
+                                        { color: isDark ? '#0E1B2C' : '#FFFFFF' },
+                                      ]}
+                                    >
+                                      NON-STOP
+                                    </Text>
+                                  </View>
+                                </View>
+
+                                <Text
+                                  style={[styles.directRouteName, { color: themeColors.textMuted }]}
+                                  numberOfLines={1}
+                                >
+                                  {route.city} • {formatDealDuration(route.durationMinutes)}
+                                </Text>
+
+                                <View
+                                  style={[
+                                    styles.directRouteDivider,
+                                    { borderColor: isDark ? '#2A2D35' : '#E2E8F0' },
+                                  ]}
+                                />
+
+                                <View style={styles.directRouteBottom}>
+                                  <Text style={{ fontSize: 10, fontWeight: '700', color: themeColors.textMuted }}>
+                                    {route.airlineCode || 'NDC'}
+                                  </Text>
+                                  <Text
+                                    style={[
+                                      styles.directRoutePrice,
+                                      { color: isDark ? '#FFFFFF' : '#0E1B2C' },
+                                    ]}
+                                  >
+                                    {formatDealPrice(route.price)}
+                                  </Text>
+                                </View>
+                              </TouchableOpacity>
+                            );
+                          })
+                        )}
                       </View>
                     </View>
 
@@ -1021,6 +1395,7 @@ export default function FlightSearchScreen({ navigation }) {
         <SandboxBookingModal
           visible={isCheckoutVisible}
           flight={flightToBook}
+          travellersCount={travellersCount}
           onClose={() => {
             setIsCheckoutVisible(false);
             setFlightToBook(null);
@@ -1425,20 +1800,31 @@ const styles = StyleSheet.create({
   trendingTitleGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
-  trendingFireIcon: {
-    fontSize: 14,
+  sectionIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   trendingTitle: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    letterSpacing: 0.7,
   },
-  trendingExploreLink: {
-    fontSize: 11,
-    fontWeight: '700',
+  monochromeMetaPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  monochromeMetaPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.4,
   },
   trendingScroll: {
     marginHorizontal: -16,
@@ -1446,104 +1832,207 @@ const styles = StyleSheet.create({
   },
   trendingScrollContent: {
     paddingRight: 16,
-    gap: 10,
+    gap: 12,
   },
-  trendingCard: {
-    width: 175,
-    borderRadius: 16,
+  dealBoardingCard: {
+    width: 214,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 12,
-    elevation: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
+    overflow: 'hidden',
   },
-  trendingCardTop: {
+  dealHeaderStrip: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 6,
   },
-  trendingCity: {
-    fontSize: 13,
-    fontWeight: '800',
+  dealCarrierRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flex: 1,
   },
-  dealTag: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
+  dealAirlineLogo: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
   },
-  dealTagText: {
-    fontSize: 9,
-    fontWeight: '800',
-    textTransform: 'uppercase',
+  dealCarrierFallback: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  trendingRoute: {
+  dealCarrierFallbackText: {
+    fontSize: 8,
+    fontWeight: '900',
+    color: '#0E1B2C',
+  },
+  dealAirlineName: {
+    flex: 1,
+    color: '#FFFFFF',
     fontSize: 11,
-    fontWeight: '500',
-    marginBottom: 8,
+    fontWeight: '700',
   },
-  trendingCardFooter: {
+  dealMonochromeTag: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+  },
+  dealMonochromeTagText: {
+    color: '#0E1B2C',
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  dealBodyWrap: {
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 8,
+  },
+  dealIataRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  dealIataCode: {
+    fontSize: 18,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  dealTrackWrap: {
+    flex: 1,
+    marginHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dealTrackLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    borderTopWidth: 1,
+    borderStyle: 'dashed',
+  },
+  dealPlaneGlyph: {
+    fontSize: 12,
+    paddingHorizontal: 4,
+  },
+  dealCityMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 5,
+  },
+  dealPerforationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 14,
+    overflow: 'hidden',
+  },
+  dealCutoutLeft: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginLeft: -6,
+  },
+  dealDashedLine: {
+    flex: 1,
+    borderTopWidth: 1,
+    borderStyle: 'dashed',
+    marginHorizontal: 4,
+  },
+  dealCutoutRight: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginRight: -6,
+  },
+  dealFooterWrap: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'baseline',
-    paddingTop: 6,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    alignItems: 'flex-end',
+    paddingHorizontal: 14,
+    paddingTop: 4,
+    paddingBottom: 12,
   },
   trendingPriceLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  dealDateSub: {
     fontSize: 10,
     fontWeight: '600',
+    marginTop: 1,
   },
   trendingPriceValue: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
   },
+  skelBone: {
+    borderRadius: 6,
+  },
   directRoutesSection: {
-    marginTop: 20,
+    marginTop: 18,
     marginBottom: 10,
   },
   directRoutesGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    justifyContent: 'space-between',
+    rowGap: 10,
     marginTop: 10,
   },
   directRouteCard: {
-    width: '48%',
-    borderRadius: 16,
-    padding: 12,
+    width: '48.5%',
+    borderRadius: 18,
+    padding: 13,
     borderWidth: 1,
   },
   directRouteTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 4,
+    marginBottom: 5,
   },
   directRouteCode: {
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 13.5,
+    fontWeight: '900',
+    letterSpacing: -0.2,
   },
   directRoutePill: {
-    backgroundColor: '#E3F2F0',
     paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingVertical: 2.5,
     borderRadius: 6,
   },
   directRoutePillText: {
-    color: '#0B6B67',
-    fontSize: 9,
-    fontWeight: '800',
+    fontSize: 8.5,
+    fontWeight: '900',
+    letterSpacing: 0.3,
   },
   directRouteName: {
     fontSize: 11,
-    fontWeight: '500',
-    marginBottom: 6,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  directRouteDivider: {
+    borderTopWidth: 1,
+    borderStyle: 'dashed',
+    marginBottom: 8,
+  },
+  directRouteBottom: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
   },
   directRoutePrice: {
-    fontSize: 12,
-    fontWeight: '800',
+    fontSize: 13,
+    fontWeight: '900',
   },
   guaranteeCard: {
     borderRadius: 18,
@@ -1598,5 +2087,115 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 8,
     paddingBottom: 24,
+  },
+  travellerStepperBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 10,
+  },
+  travellerStepperLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  travellerStepperSub: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  travellerStepperControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  stepperCircleBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperCircleText: {
+    fontSize: 16,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  stepperCountVal: {
+    fontSize: 15,
+    fontWeight: '800',
+    minWidth: 18,
+    textAlign: 'center',
+  },
+  airportDropdown: {
+    borderRadius: 14,
+    borderWidth: 1,
+    marginTop: 4,
+    marginBottom: 10,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  airportDropdownHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(148,163,184,0.3)',
+  },
+  airportDropdownTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  airportDropdownClose: {
+    fontSize: 13,
+    fontWeight: '700',
+    paddingHorizontal: 4,
+  },
+  airportDropdownScroll: {
+    maxHeight: 220,
+  },
+  airportOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  airportCodeBadge: {
+    width: 44,
+    paddingVertical: 5,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  airportCodeBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  airportCityText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  airportNameText: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  airportEmptyText: {
+    padding: 14,
+    fontSize: 12,
+    textAlign: 'center',
   },
 });

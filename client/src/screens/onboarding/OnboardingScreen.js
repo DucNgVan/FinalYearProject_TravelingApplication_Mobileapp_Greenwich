@@ -5,7 +5,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   Dimensions,
-  ImageBackground,
+  Image,
 } from 'react-native';
 import { useThemeStore } from '../../stores/theme.store';
 
@@ -125,13 +125,15 @@ export default function OnboardingScreen({ onComplete, onSkip, onLogin }) {
 
       {/* Main Photographic Illustration Card */}
       <View style={styles.cardWrapper}>
-        <ImageBackground
+        <View
           testID={`onboarding-hero-image-${currentIndex}`}
-          source={{ uri: currentSlide.imageUri }}
-          style={styles.heroCard}
-          imageStyle={styles.heroImageBorder}
-          resizeMode="cover"
+          style={[styles.heroCard, { overflow: 'hidden' }]}
         >
+          <Image
+            source={{ uri: currentSlide.imageUri }}
+            style={[StyleSheet.absoluteFill, styles.heroImageBorder]}
+            resizeMode="cover"
+          />
           <View style={styles.heroOverlay} />
 
           {/* Floating contextual chips */}
@@ -234,7 +236,7 @@ export default function OnboardingScreen({ onComplete, onSkip, onLogin }) {
               </View>
             )}
           </View>
-        </ImageBackground>
+        </View>
       </View>
 
       {/* Copy / Text Content Area */}

@@ -63,7 +63,9 @@ export default function ItineraryMapbox({
       ? propToken
       : (typeof process !== 'undefined' &&
           process.env &&
-          (process.env.NEXT_PUBLIC_MAPBOX_TOKEN || process.env.REACT_APP_MAPBOX_TOKEN)) ||
+          (process.env.EXPO_PUBLIC_MAPBOX_TOKEN ||
+            process.env.NEXT_PUBLIC_MAPBOX_TOKEN ||
+            process.env.REACT_APP_MAPBOX_TOKEN)) ||
         '';
 
   const mapContainerRef = useRef(null);

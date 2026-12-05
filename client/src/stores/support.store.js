@@ -9,6 +9,10 @@ const DEFAULT_TICKETS = [
     category: 'FLIGHT_BOOKING',
     priority: 'HIGH',
     status: 'OPEN',
+    bookingRef: 'PNR-VN128',
+    bookingSummary: 'SGN → HAN • Vietnam Airlines VN128',
+    refundStatus: 'NONE',
+    assignedAgent: null,
     createdAt: '2h ago',
   },
   {
@@ -18,6 +22,10 @@ const DEFAULT_TICKETS = [
     category: 'HOTEL_BOOKING',
     priority: 'MEDIUM',
     status: 'IN_PROGRESS',
+    bookingRef: 'HTL-NVT88',
+    bookingSummary: 'Novotel Danang Premier Han River',
+    refundStatus: 'NONE',
+    assignedAgent: 'Alex Danvers',
     createdAt: '5h ago',
   },
 ];
@@ -57,6 +65,14 @@ const DEFAULT_MESSAGES_BY_TICKET = {
   ],
 };
 
+function unwrapPayload(res) {
+  if (!res) return null;
+  if (Array.isArray(res)) return res;
+  if (res.id || res.ticketNumber) return res;
+  if (res.data !== undefined) return res.data;
+  return res;
+}
+
 export const useSupportStore = create((set, get) => ({
   tickets: DEFAULT_TICKETS,
   messagesByTicket: DEFAULT_MESSAGES_BY_TICKET,
@@ -68,8 +84,17 @@ export const useSupportStore = create((set, get) => ({
     try {
       set({ isLoading: true });
       const res = await apiClient.get('/support/tickets/my');
-      if (res?.data) {
-        set({ tickets: res.data });
+      const list = unwrapPayload(res);
+      if (Array.isArray(list) && list.length > 0) {
+        set((state) => {
+          const nextMsgs = { ...state.messagesByTicket };
+          list.forEach((t) => {
+            if (Array.isArray(t.messages)) {
+              nextMsgs[t.id] = t.messages;
+            }
+          });
+          return { tickets: list, messagesByTicket: nextMsgs };
+        });
       }
     } catch {
       // Offline fallback
@@ -78,52 +103,117 @@ export const useSupportStore = create((set, get) => ({
     }
   },
 
-  createTicket: async (ticketPayload) => {
-    const newId = `ticket-${Date.now()}`;
-    const newTicketNumber = `TICK-${Math.floor(1000 + Math.random() * 9000)}`;
+  syncTicketDetails: async (ticketId) => {
+    if (!ticketId) return null;
+    try {
+      const res = await apiClient.get(`/support/tickets/${ticketId}`);
+      const detail = unwrapPayload(res);
+      if (detail && detail.id) {
+        set((state) => {
+          const exists = state.tickets.some((t) => t.id === detail.id);
+          const nextTickets = exists
+            ? state.tickets.map((t) => (t.id === detail.id ? { ...t, ...detail } : t))
+            : [detail, ...state.tickets];
+          const nextMsgs = Array.isArray(detail.messages)
+            ? { ...state.messagesByTicket, [detail.id]: detail.messages }
+            : state.messagesByTicket;
+          return {
+            tickets: nextTickets,
+            messagesByTicket: nextMsgs,
+          };
+        });
+        return detail;
+      }
+    } catch {
+      // Offline fallback
+    }
+    return get().tickets.find((t) => t.id === ticketId) || null;
+  },
 
-    const newTicket = {
-      id: newId,
-      ticketNumber: newTicketNumber,
+  createTicket: async (ticketPayload) => {
+    const tempId = `ticket-${Date.now()}`;
+    const tempTicketNumber = `TICK-${Math.floor(1000 + Math.random() * 9000)}`;
+    const numericRefund = Number(ticketPayload.refundAmount) || 0;
+
+    const initialMessages = ticketPayload.message
+      ? [
+          {
+            id: `msg-${Date.now()}`,
+            senderRole: 'USER',
+            senderName: ticketPayload.userName || 'Me',
+            message: ticketPayload.message,
+            createdAt: 'Just now',
+          },
+        ]
+      : [];
+
+    const optimisticTicket = {
+      id: tempId,
+      ticketNumber: tempTicketNumber,
       subject: ticketPayload.subject,
       category: ticketPayload.category || 'GENERAL',
       priority: ticketPayload.priority || 'MEDIUM',
       status: 'OPEN',
+      bookingRef: ticketPayload.bookingRef || null,
+      bookingSummary: ticketPayload.bookingSummary || null,
+      refundAmount: numericRefund,
+      refundStatus:
+        ticketPayload.category === 'REFUND_REQUEST' || numericRefund > 0
+          ? 'REQUESTED'
+          : 'NONE',
+      assignedAgent: null,
       createdAt: 'Just now',
     };
 
     set((state) => ({
-      tickets: [newTicket, ...state.tickets],
+      tickets: [optimisticTicket, ...state.tickets],
+      activeTicketId: tempId,
       messagesByTicket: {
         ...state.messagesByTicket,
-        [newId]: ticketPayload.message
-          ? [
-              {
-                id: `msg-${Date.now()}`,
-                senderRole: 'USER',
-                senderName: 'Me',
-                message: ticketPayload.message,
-                createdAt: 'Just now',
-              },
-            ]
-          : [],
+        [tempId]: initialMessages,
       },
     }));
 
     try {
-      await apiClient.post('/support/tickets', ticketPayload);
+      const res = await apiClient.post('/support/tickets', ticketPayload);
+      const serverTicket = unwrapPayload(res);
+      if (serverTicket && serverTicket.id) {
+        const mergedTicket = {
+          ...optimisticTicket,
+          ...serverTicket,
+          subject: serverTicket.subject || optimisticTicket.subject,
+          status: serverTicket.status || optimisticTicket.status,
+          bookingRef:
+            serverTicket.bookingRef !== undefined
+              ? serverTicket.bookingRef
+              : optimisticTicket.bookingRef,
+        };
+        const syncedMessages = Array.isArray(serverTicket.messages)
+          ? serverTicket.messages
+          : initialMessages;
+
+        set((state) => ({
+          tickets: state.tickets.map((t) => (t.id === tempId ? mergedTicket : t)),
+          activeTicketId: mergedTicket.id,
+          messagesByTicket: {
+            ...state.messagesByTicket,
+            [mergedTicket.id]: syncedMessages,
+          },
+        }));
+        return mergedTicket;
+      }
     } catch {
-      // Optimistic offline creation
+      // Keep optimistic offline ticket
     }
 
-    return newTicket;
+    return optimisticTicket;
   },
 
-  sendMessage: async (ticketId, messageText) => {
+  sendMessage: async (ticketId, messageText, senderName = 'Me') => {
     const newMsg = {
       id: `msg-${Date.now()}`,
       senderRole: 'USER',
-      senderName: 'Me',
+      senderName,
       message: messageText,
       createdAt: 'Just now',
     };
@@ -139,7 +229,10 @@ export const useSupportStore = create((set, get) => ({
     });
 
     try {
-      await apiClient.post(`/support/tickets/${ticketId}/messages`, { message: messageText });
+      await apiClient.post(`/support/tickets/${ticketId}/messages`, {
+        message: messageText,
+        senderName,
+      });
     } catch {
       // Optimistic offline
     }

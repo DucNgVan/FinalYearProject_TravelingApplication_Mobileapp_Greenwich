@@ -137,29 +137,92 @@ class AuthService {
     };
   }
 
-  async googleAuth({ idToken, profile = null }) {
-    let email = profile?.email;
-    let fullName = profile?.fullName || profile?.name;
-    let avatarUrl = profile?.avatarUrl || profile?.photoUrl || profile?.picture;
-
-    // If profile is not provided, try decoding JWT idToken payload
-    if ((!email || !avatarUrl) && idToken && typeof idToken === 'string' && idToken.includes('.')) {
-      try {
-        const payloadBase64 = idToken.split('.')[1];
-        const decoded = JSON.parse(Buffer.from(payloadBase64, 'base64').toString('utf8'));
-        email = email || decoded.email;
-        fullName = fullName || decoded.name || decoded.given_name;
-        avatarUrl = avatarUrl || decoded.picture;
-      } catch {
-        // Fallback
+  async verifyGoogleToken({ idToken, accessToken }) {
+    let response;
+    try {
+      if (accessToken) {
+        response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+      } else if (idToken) {
+        response = await fetch(
+          `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+        );
       }
+    } catch (networkErr) {
+      const err = new Error('Unable to reach Google OAuth verification service');
+      err.code = 'INVALID_GOOGLE_TOKEN';
+      err.statusCode = 401;
+      throw err;
     }
 
-    if (!email) {
-      email = `google.user.${Date.now()}@gmail.com`;
+    if (!response || !response.ok) {
+      const err = new Error('Invalid or expired Google authentication token');
+      err.code = 'INVALID_GOOGLE_TOKEN';
+      err.statusCode = 401;
+      throw err;
     }
-    if (!fullName) {
-      fullName = email.split('@')[0] || 'Google Traveler';
+
+    const payload = await response.json();
+    if (!payload || !payload.email) {
+      const err = new Error('Google token missing verified email');
+      err.code = 'INVALID_GOOGLE_TOKEN';
+      err.statusCode = 401;
+      throw err;
+    }
+
+    const expectedClientId = process.env.GOOGLE_CLIENT_ID;
+    if (idToken && expectedClientId && payload.aud && payload.aud !== expectedClientId) {
+      const err = new Error('Google token audience mismatch');
+      err.code = 'INVALID_GOOGLE_TOKEN';
+      err.statusCode = 401;
+      throw err;
+    }
+
+    return {
+      email: payload.email,
+      fullName: payload.name || payload.given_name || payload.email.split('@')[0],
+      avatarUrl: payload.picture || null,
+      isEmailVerified: payload.email_verified === true || payload.email_verified === 'true',
+    };
+  }
+
+  async googleAuth({ idToken, accessToken: googleAccessToken = null, profile = null, verifyReal = false }) {
+    let email;
+    let fullName;
+    let avatarUrl;
+
+    const shouldVerifyWithGoogle = Boolean(verifyReal) || Boolean(googleAccessToken) || process.env.NODE_ENV !== 'test';
+
+    if (shouldVerifyWithGoogle) {
+      const verified = await this.verifyGoogleToken({ idToken, accessToken: googleAccessToken });
+      email = verified.email;
+      fullName = verified.fullName;
+      avatarUrl = verified.avatarUrl;
+    } else {
+      email = profile?.email;
+      fullName = profile?.fullName || profile?.name;
+      avatarUrl = profile?.avatarUrl || profile?.photoUrl || profile?.picture;
+
+      // If profile is not provided in test mode, try decoding JWT idToken payload
+      if ((!email || !avatarUrl) && idToken && typeof idToken === 'string' && idToken.includes('.')) {
+        try {
+          const payloadBase64 = idToken.split('.')[1];
+          const decoded = JSON.parse(Buffer.from(payloadBase64, 'base64').toString('utf8'));
+          email = email || decoded.email;
+          fullName = fullName || decoded.name || decoded.given_name;
+          avatarUrl = avatarUrl || decoded.picture;
+        } catch {
+          // Fallback
+        }
+      }
+
+      if (!email) {
+        email = `google.user.${Date.now()}@gmail.com`;
+      }
+      if (!fullName) {
+        fullName = email.split('@')[0] || 'Google Traveler';
+      }
     }
 
     // 1. Check if user already exists
@@ -226,6 +289,37 @@ class AuthService {
       },
       accessToken,
       refreshToken: rawToken,
+    };
+  }
+
+  async updateProfile(userId, { fullName, phoneNumber, phone, dateOfBirth }) {
+    const resolvedPhone = phoneNumber !== undefined ? phoneNumber : phone;
+    const updated = await userRepository.updateProfile(userId, {
+      fullName,
+      phoneNumber: resolvedPhone,
+      dateOfBirth,
+    });
+
+    if (!updated) {
+      const err = new Error('User not found');
+      err.code = 'USER_NOT_FOUND';
+      err.statusCode = 404;
+      throw err;
+    }
+
+    return {
+      user: {
+        id: updated.id,
+        email: updated.email,
+        fullName: updated.full_name,
+        phoneNumber: updated.phone_number || null,
+        phone: updated.phone_number || null,
+        dateOfBirth: updated.date_of_birth || null,
+        avatarUrl: updated.avatar_url || null,
+        role: updated.role || 'traveler',
+        xp: updated.xp || 0,
+        level: updated.level || 1,
+      },
     };
   }
 }

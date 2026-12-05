@@ -4,8 +4,14 @@ const app = require('../../../src/app');
 const duffelProvider = require('../../../src/providers/duffel.provider');
 
 describe('Unit & Integration Test: Hotel Search Schema with Destination & City', () => {
-  const validCheckIn = '2026-11-20';
-  const validCheckOut = '2026-11-23';
+  const getFutureDate = (daysAhead) => {
+    const d = new Date();
+    d.setDate(d.getDate() + daysAhead);
+    return d.toISOString().split('T')[0];
+  };
+
+  const validCheckIn = getFutureDate(7);
+  const validCheckOut = getFutureDate(10);
 
   beforeEach(() => {
     jest.spyOn(duffelProvider, 'searchHotels').mockResolvedValue([

@@ -34,6 +34,20 @@ function authenticate(req, res, next) {
   }
 }
 
+function optionalAuthenticate(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.split(' ')[1];
+    try {
+      req.user = verifyAccessToken(token);
+    } catch (_) {
+      // Proceed as guest if token is absent or expired on optional routes
+    }
+  }
+  next();
+}
+
 module.exports = {
   authenticate,
+  optionalAuthenticate,
 };

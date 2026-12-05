@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 import { useBookingStore } from '../../stores/booking.store';
 import { useThemeStore } from '../../stores/theme.store';
+import { useSupportStore } from '../../stores/support.store';
+import { useAuthStore } from '../../stores/auth.store';
 
 export default function TicketSupportModal({
   visible,
@@ -35,6 +37,22 @@ export default function TicketSupportModal({
     setIsProcessing(true);
     const complete = () => {
       useBookingStore.getState().refundTicket(ticket.id, netRefund, 'Customer initiated via Duffel API');
+      try {
+        const authUser = useAuthStore.getState().user;
+        const pnrRef = ticket.pnr || ticket.id;
+        const p = useSupportStore.getState().createTicket({
+          userName: authUser?.fullName || 'Traveler',
+          userEmail: authUser?.email || 'traveler@nomadix.app',
+          subject: `Flight Refund Request • ${pnrRef}`,
+          category: 'REFUND_REQUEST',
+          priority: 'URGENT',
+          bookingRef: pnrRef,
+          bookingSummary: `${ticket.origin || 'SGN'} → ${ticket.destination || 'HAN'} • ${ticket.airlineName || 'Flight'}`,
+          refundAmount: netRefund,
+          message: `Customer requested ticket cancellation & net refund of ${netRefund.toLocaleString('en-US')} VND.`,
+        });
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
       setIsProcessing(false);
       setActionDone('refund');
       onSuccess?.({ type: 'refund', refundAmount: netRefund, ticketId: ticket.id });

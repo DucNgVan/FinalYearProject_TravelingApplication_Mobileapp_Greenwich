@@ -324,8 +324,18 @@ export default function AccordionTripWizardModal({
           </Text>
         </View>
 
-        <View style={styles.progressPercentPill}>
-          <Text style={styles.progressPercentText}>{Math.min(100, currentStep * 20)}%</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={styles.progressPercentPill}>
+            <Text style={styles.progressPercentText}>{Math.min(100, currentStep * 20)}%</Text>
+          </View>
+          <TouchableOpacity
+            testID="header-close-btn"
+            style={styles.headerIconBtn}
+            onPress={() => onClose && onClose()}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.headerIconText}>✕</Text>
+          </TouchableOpacity>
         </View>
       </View>
 

@@ -1,6 +1,14 @@
 const gamificationRepository = require('../repositories/gamification.repository');
 const { calculateHaversineDistance } = require('../utils/geo.util');
 
+const SOCIAL_XP_REWARDS = {
+  POST_CREATED: 120,
+  LIKE_RECEIVED: 15,
+  COMMENT_ADDED: 25,
+  BOOKMARK_RECEIVED: 20,
+  UGC_PLACE_CONTRIBUTED: 150,
+};
+
 class GamificationService {
   calculateDistance(lat1, lon1, lat2, lon2) {
     const km = calculateHaversineDistance(
@@ -141,6 +149,24 @@ class GamificationService {
       unlockedBadgesCount: unlockedBadges.length,
     };
   }
+
+  async awardSocialXp(userId, actionType) {
+    const xpEarned = SOCIAL_XP_REWARDS[actionType] || 0;
+    if (!userId || xpEarned <= 0) {
+      return { xpEarned: 0, newXpTotal: 0, currentLevel: this.calculateLevel(0) };
+    }
+    const newXpTotal = await gamificationRepository.addXp(userId, xpEarned);
+    const currentLevel = this.calculateLevel(newXpTotal);
+    return {
+      success: true,
+      actionType,
+      xpEarned,
+      newXpTotal,
+      currentLevel,
+    };
+  }
 }
+
+GamificationService.SOCIAL_XP_REWARDS = SOCIAL_XP_REWARDS;
 
 module.exports = new GamificationService();

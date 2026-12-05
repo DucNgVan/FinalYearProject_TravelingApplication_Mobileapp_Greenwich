@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ImageBackground, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image, ScrollView } from 'react-native';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
 import Input from '../../components/common/Input';
@@ -7,6 +7,7 @@ import Button from '../../components/common/Button';
 import NomadixLoadingModal from '../../components/common/NomadixLoadingModal';
 import { useAuthStore } from '../../stores/auth.store';
 import { useThemeStore } from '../../stores/theme.store';
+import { useGoogleOAuth } from '../../utils/googleAuth.util';
 
 export default function LoginScreen({ navigation }) {
   const { colors: themeColors } = useThemeStore();
@@ -15,8 +16,10 @@ export default function LoginScreen({ navigation }) {
   const [password, setPassword] = useState('');
   const [emailError, setEmailError] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const [googleError, setGoogleError] = useState('');
 
   const { login, loginWithGoogle, continueAsGuest, isLoading, error: authError } = useAuthStore();
+  const { promptGoogleSignIn } = useGoogleOAuth();
 
   const validate = () => {
     let isValid = true;
@@ -60,33 +63,31 @@ export default function LoginScreen({ navigation }) {
   };
 
   const handleGoogleLogin = async () => {
+    setGoogleError('');
     try {
+      const oauthResult = await promptGoogleSignIn();
+      if (oauthResult?.cancelled) {
+        return;
+      }
       if (typeof loginWithGoogle === 'function') {
         await loginWithGoogle({
-          idToken: 'google-oauth-session-token',
-          profile: {
-            fullName: 'Nguyễn Văn Đức',
-            email: 'ducnva.wk@gmail.com',
-            avatarUrl: 'https://lh3.googleusercontent.com/a/ACg8ocK-real-google-photo',
-            photoUrl: 'https://lh3.googleusercontent.com/a/ACg8ocK-real-google-photo',
-            picture: 'https://lh3.googleusercontent.com/a/ACg8ocK-real-google-photo',
-          },
+          idToken: oauthResult.idToken,
+          accessToken: oauthResult.accessToken,
+          verifyReal: true,
         });
-      } else {
-        await handleQuickDemoLogin();
       }
-    } catch {
-      // Handled by store
+    } catch (err) {
+      setGoogleError(err?.message || 'Google Sign-In failed. Please try again.');
     }
   };
 
   return (
-    <ImageBackground
-      testID="login-hero-bg"
-      source={{ uri: 'https://images.unsplash.com/photo-1528127269322-539801943592?q=80&w=800&auto=format&fit=crop' }}
-      style={styles.container}
-      resizeMode="cover"
-    >
+    <View testID="login-hero-bg" style={styles.container}>
+      <Image
+        source={{ uri: 'https://images.unsplash.com/photo-1528127269322-539801943592?q=80&w=800&auto=format&fit=crop' }}
+        style={StyleSheet.absoluteFill}
+        resizeMode="cover"
+      />
       <View style={styles.overlay}>
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -136,6 +137,7 @@ export default function LoginScreen({ navigation }) {
             />
 
             {authError ? <Text style={styles.authError}>{authError}</Text> : null}
+            {googleError ? <Text style={styles.authError}>{googleError}</Text> : null}
 
             <Button
               testID="login-submit-button"
@@ -189,7 +191,7 @@ export default function LoginScreen({ navigation }) {
         title="Authenticating Nomadix Traveler..."
         subtitle="Nomadix Departure Terminal • Fasten Seatbelt"
       />
-    </ImageBackground>
+    </View>
   );
 }
 

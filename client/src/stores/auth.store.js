@@ -60,20 +60,26 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
-  loginWithGoogle: async ({ idToken, profile = null }) => {
+  loginWithGoogle: async ({ idToken, accessToken, profile = null, verifyReal } = {}) => {
     set({ isLoading: true, error: null });
     try {
-      const data = await apiClient.post('/auth/google', { idToken, profile });
-      const accessToken = data.accessToken || data.tokens?.accessToken || null;
+      const payload = {};
+      if (idToken) payload.idToken = idToken;
+      if (accessToken) payload.accessToken = accessToken;
+      if (profile) payload.profile = profile;
+      if (verifyReal !== undefined) payload.verifyReal = verifyReal;
+
+      const data = await apiClient.post('/auth/google', payload);
+      const jwtAccessToken = data.accessToken || data.tokens?.accessToken || null;
       const refreshToken = data.refreshToken || data.tokens?.refreshToken || null;
 
-      if (accessToken) {
-        setAuthToken(accessToken);
+      if (jwtAccessToken) {
+        setAuthToken(jwtAccessToken);
       }
 
       set({
         user: data.user,
-        accessToken,
+        accessToken: jwtAccessToken,
         refreshToken,
         isAuthenticated: true,
         isGuest: false,
@@ -94,7 +100,7 @@ export const useAuthStore = create((set, get) => ({
       set({ isLoading: false });
       return data;
     } catch (err) {
-      set({ error: err.message || 'Gửi mã OTP thất bại', isLoading: false });
+      set({ error: err.message || 'Failed to send OTP', isLoading: false });
       throw err;
     }
   },
@@ -106,7 +112,7 @@ export const useAuthStore = create((set, get) => ({
       set({ isLoading: false });
       return data;
     } catch (err) {
-      set({ error: err.message || 'Mã OTP không hợp lệ', isLoading: false });
+      set({ error: err.message || 'Invalid OTP code', isLoading: false });
       throw err;
     }
   },
@@ -150,10 +156,33 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
-  updateProfile: (updates) => {
+  updateProfile: async (updates) => {
+    const normalized = {
+      ...updates,
+      ...(updates?.phone && !updates?.phoneNumber ? { phoneNumber: updates.phone } : {}),
+      ...(updates?.phoneNumber && !updates?.phone ? { phone: updates.phoneNumber } : {}),
+    };
     set((state) => ({
-      user: state.user ? { ...state.user, ...updates } : updates,
+      user: state.user ? { ...state.user, ...normalized } : normalized,
     }));
+
+    const { accessToken, isGuest } = get();
+    if (accessToken && !isGuest) {
+      try {
+        const res = await apiClient.put('/auth/profile', {
+          fullName: normalized.fullName,
+          phoneNumber: normalized.phoneNumber || normalized.phone,
+          dateOfBirth: normalized.dateOfBirth,
+        });
+        if (res?.user) {
+          set((state) => ({
+            user: { ...state.user, ...res.user },
+          }));
+        }
+      } catch {
+        // Keep optimistic local update when offline
+      }
+    }
   },
 
   changePassword: async (currentPassword, newPassword) => {

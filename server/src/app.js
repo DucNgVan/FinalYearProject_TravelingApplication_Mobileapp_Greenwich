@@ -15,11 +15,19 @@ const currencyRoutes = require('./routes/currency.routes');
 const weatherRoutes = require('./routes/weather.routes');
 const gamificationRoutes = require('./routes/gamification.routes');
 const supportRoutes = require('./routes/support.routes');
+const { forumRouter, moderationRouter } = require('./routes/forum.routes');
+const paymentRoutes = require('./routes/payment.routes');
+const { feedRouter, memoryRouter } = require('./routes/feed.routes');
+const socialRoutes = require('./routes/social.routes');
 
 const app = express();
 
 // Security and utility middlewares
-app.use(helmet());
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+  })
+);
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -63,7 +71,10 @@ app.get('/health', async (req, res) => {
   });
 });
 
-// Serve static client preview
+// Serve dedicated Booking.com-style Omnichannel Support Agent Console & previews
+app.get('/admin', (req, res) => {
+  res.sendFile(path.resolve(__dirname, '../../client/preview/admin.html'));
+});
 app.use('/preview', express.static(path.resolve(__dirname, '../../client/preview')));
 
 // API Routes
@@ -71,12 +82,18 @@ app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/flights', flightRoutes);
 app.use('/api/v1/hotels', hotelRoutes);
 app.use('/api/v1/itineraries', itineraryRoutes);
+app.use('/api/v1/trips', memoryRouter);
 app.use('/api/v1/trips', expenseRoutes);
+app.use('/api/v1/feed', feedRouter);
+app.use('/api/v1/social', socialRoutes);
 app.use('/api/v1/places', placesRoutes);
 app.use('/api/v1/currency', currencyRoutes);
 app.use('/api/v1/weather', weatherRoutes);
 app.use('/api/v1/gamification', gamificationRoutes);
 app.use('/api/v1/support', supportRoutes);
+app.use('/api/v1/forum', forumRouter);
+app.use('/api/v1/moderation', moderationRouter);
+app.use('/api/v1/payments', paymentRoutes);
 
 // Test-only crash route for 500 error handler verification
 if (process.env.NODE_ENV === 'test') {

@@ -1,5 +1,7 @@
 const bookingService = require('../../../src/services/booking.service');
 const duffelProvider = require('../../../src/providers/duffel.provider');
+const stayingApiProvider = require('../../../src/providers/stayingapi.provider');
+const nuiteeProvider = require('../../../src/providers/nuitee.provider');
 const mockProvider = require('../../../src/providers/mock.provider');
 const cacheService = require('../../../src/services/cache.service');
 
@@ -40,6 +42,12 @@ describe('Unit Test: Hotel Mock Provider & Resilient Fallback', () => {
   });
 
   test('RED-HOTEL-FALLBACK-03: bookingService.searchHotels falls back to mockProvider on live API error and sets dataSource MOCK_HOTEL_PROVIDER', async () => {
+    jest.spyOn(nuiteeProvider, 'searchHotels').mockRejectedValueOnce(
+      new Error('Nuitée Connect API down')
+    );
+    jest.spyOn(stayingApiProvider, 'searchHotels').mockRejectedValueOnce(
+      new Error('StayingAPI down')
+    );
     const spyDuffel = jest.spyOn(duffelProvider, 'searchHotels').mockRejectedValueOnce(
       new Error('Duffel Stays API returned 403: This feature is not enabled for your account.')
     );

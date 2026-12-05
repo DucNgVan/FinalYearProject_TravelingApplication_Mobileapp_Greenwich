@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "Nomadix",
+    "slug": "nomadix-travel",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "nomadix",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "backgroundColor": "#0E1B2C",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.nomadix.travel",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Nomadix uses your location to verify landmark check-ins, show nearby stays, and provide real-time route directions.",
+        "NSCameraUsageDescription": "Nomadix uses your camera to scan and attach group expense bill receipts."
+      }
+    },
+    "android": {
+      "package": "com.nomadix.travel",
+      "adaptiveIcon": {
+        "backgroundColor": "#0E1B2C"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA"
+      ]
+    },
+    "extra": {
+      "eas": {
+        "projectId": "nomadix-fyp-greenwich-2026"
+      }
+    }
+  }
+}

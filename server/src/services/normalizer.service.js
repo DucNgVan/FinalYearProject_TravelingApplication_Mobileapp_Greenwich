@@ -90,17 +90,26 @@ class NormalizerService {
     return {
       id: raw.id || crypto.randomUUID(),
       provider: raw.provider || 'HOTEL_PROVIDER',
+      platform: raw.platform || null,
       name: raw.name,
+      propertyType: raw.propertyType || 'hotel',
       city: raw.city,
       address: raw.address,
       starRating: raw.starRating || 3,
       reviewScore: raw.reviewScore || 8.0,
+      reviewCount: raw.reviewCount || 100,
       pricePerNight,
       currency: 'VND',
       thumbnailUrl: raw.thumbnailUrl || raw.heroPhoto || null,
       heroPhoto: raw.heroPhoto || raw.thumbnailUrl || null,
+      images: raw.images || (raw.thumbnailUrl ? [raw.thumbnailUrl] : []),
+      amenities: raw.amenities || [],
+      url: raw.url || null,
       nights: calculatedNights,
       totalPrice: pricePerNight * calculatedNights,
+      coordinates: raw.coordinates || null,
+      availableRooms: raw.availableRooms || [],
+      description: raw.description || '',
     };
   }
 }

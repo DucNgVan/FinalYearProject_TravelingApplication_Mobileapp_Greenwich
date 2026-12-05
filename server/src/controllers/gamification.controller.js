@@ -4,7 +4,7 @@ class GamificationController {
   async getLandmarks(req, res, next) {
     try {
       const city = req.query.city;
-      const userId = req.user?.id;
+      const userId = req.user?.userId || req.user?.id;
       const landmarks = await gamificationService.getLandmarks({ city, userId });
       return res.status(200).json({
         success: true,
@@ -17,7 +17,7 @@ class GamificationController {
 
   async checkIn(req, res, next) {
     try {
-      const userId = req.user?.id || req.body.userId || 'anonymous-traveler';
+      const userId = req.user?.userId || req.user?.id || req.body.userId || 'anonymous-traveler';
       const { landmarkId, latitude, longitude } = req.body;
       const result = await gamificationService.checkIn({
         userId,
@@ -36,7 +36,7 @@ class GamificationController {
 
   async getBadges(req, res, next) {
     try {
-      const userId = req.user?.id;
+      const userId = req.user?.userId || req.user?.id;
       const badges = await gamificationService.getBadges(userId);
       return res.status(200).json({
         success: true,
@@ -49,7 +49,7 @@ class GamificationController {
 
   async getProfile(req, res, next) {
     try {
-      const userId = req.user?.id || 'anonymous-traveler';
+      const userId = req.user?.userId || req.user?.id || 'anonymous-traveler';
       const profile = await gamificationService.getUserProfile(userId);
       return res.status(200).json({
         success: true,

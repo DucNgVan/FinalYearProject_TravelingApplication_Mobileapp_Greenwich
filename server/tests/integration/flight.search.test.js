@@ -3,7 +3,13 @@ const app = require('../../src/app');
 
 describe('Integration Test: GET /api/v1/flights/search (TDD RED Phase)', () => {
   // Use dates far enough in the future for deterministic tests
-  const validFutureDate = '2026-11-20';
+  const getFutureDate = (daysAhead) => {
+    const d = new Date();
+    d.setDate(d.getDate() + daysAhead);
+    return d.toISOString().split('T')[0];
+  };
+
+  const validFutureDate = getFutureDate(7);
 
   test('RED-BK-06: should return 200 OK with flight offers for valid query parameters', async () => {
     const res = await request(app)

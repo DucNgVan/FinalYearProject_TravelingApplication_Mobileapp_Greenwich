@@ -6,6 +6,7 @@ import App from '../../App';
 import { useAuthStore } from '../../src/stores/auth.store';
 import { useItineraryStore } from '../../src/stores/itinerary.store';
 import { useThemeStore } from '../../src/stores/theme.store';
+import { useBookingStore } from '../../src/stores/booking.store';
 
 jest.mock('../../src/stores/auth.store');
 jest.mock('../../src/stores/itinerary.store');
@@ -43,13 +44,31 @@ describe('TDD Suite: Mockup Harmonization & 8px Grid System', () => {
     expect(queryByText(/Live Duffel Global GDS pricing/i)).toBeNull();
   });
 
-  test('RED-GRID-02: Deal tag -25% must use high-contrast dark green (#15803D)', () => {
+  test('RED-GRID-02: Deal badge uses high-contrast Boarding-Pass Monochrome (#0E1B2C on #FFFFFF)', () => {
+    useBookingStore.setState({
+      trendingDeals: [
+        {
+          id: 'SGN-DAD',
+          origin: 'SGN',
+          destination: 'DAD',
+          city: 'Da Nang',
+          airlineCode: 'VN',
+          airlineName: 'Vietnam Airlines',
+          durationMinutes: 80,
+          stops: 0,
+          departureDate: '2026-12-16',
+          price: { amount: 1420000, currency: 'VND' },
+          badgeLabel: 'SAVE 25%',
+        },
+      ],
+      fetchFlightDiscovery: jest.fn(),
+    });
     const { getByText } = render(<FlightSearchScreen />);
-    const dealTag = getByText('-25%');
+    const dealTag = getByText('SAVE 25%');
     const tagStyle = Array.isArray(dealTag.props.style)
       ? Object.assign({}, ...dealTag.props.style)
       : dealTag.props.style;
-    expect(['#15803D', '#2E7D5B']).toContain(tagStyle.color);
+    expect(tagStyle.color).toBe('#0E1B2C');
   });
 
   test('RED-GRID-03: Headers and eyebrows must adhere to the 8px grid (eyebrow marginBottom: 8, header marginBottom: 16)', () => {

@@ -1,11 +1,13 @@
 const express = require('express');
 const router = express.Router();
 const authController = require('../controllers/auth.controller');
+const { authenticate } = require('../middlewares/auth.middleware');
 const {
   validate,
   registerSchema,
   loginSchema,
   googleAuthSchema,
+  updateProfileSchema,
   sendOtpSchema,
   verifyOtpSchema,
 } = require('../middlewares/validate.middleware');
@@ -28,6 +30,48 @@ router.post('/login', validate(loginSchema), (req, res, next) => {
 
 router.post('/google', validate(googleAuthSchema), (req, res, next) => {
   authController.googleAuth(req, res, next);
+});
+
+router.get('/google/callback', (req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Security-Policy', "default-src 'self' 'unsafe-inline';");
+  return res.status(200).send(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nomadix — Completing Google Sign-In</title>
+</head>
+<body style="font-family:-apple-system,sans-serif;background:#0E1B2C;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+  <div style="text-align:center;padding:24px;">
+    <h2 style="margin:0 0 8px;">Signing in to Nomadix...</h2>
+    <p style="opacity:0.75;font-size:14px;">Returning to app automatically.</p>
+  </div>
+  <script>
+    (function () {
+      var hash = window.location.hash || '';
+      var search = window.location.search || '';
+      var params = new URLSearchParams(hash.replace(/^#/, '') || search.replace(/^\\?/, ''));
+      var rawState = params.get('state');
+      var target = 'nomadix://oauthredirect';
+      if (rawState) {
+        try {
+          var decoded = decodeURIComponent(rawState);
+          if (/^(exp|exps|nomadix):\\/\\//i.test(decoded)) {
+            target = decoded;
+          }
+        } catch (e) {}
+      }
+      var sep = hash ? '' : (search ? '' : '');
+      window.location.replace(target + (hash || search));
+    })();
+  </script>
+</body>
+</html>`);
+});
+
+router.put('/profile', authenticate, validate(updateProfileSchema), (req, res, next) => {
+  authController.updateProfile(req, res, next);
 });
 
 module.exports = router;

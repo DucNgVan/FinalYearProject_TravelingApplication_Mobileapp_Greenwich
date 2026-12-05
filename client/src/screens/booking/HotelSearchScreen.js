@@ -24,7 +24,7 @@ import { useThemeStore } from '../../stores/theme.store';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
 
-const QUICK_CITIES = ['Da Nang', 'Hoi An', 'Hanoi', 'Đà Lạt', 'Ho Chi Minh', 'Tokyo', 'Paris'];
+const QUICK_CITIES = ['Da Nang', 'Hoi An', 'Hanoi', 'Da Lat', 'Ho Chi Minh', 'Tokyo', 'Paris'];
 
 const STAY_VIBES = [
   { id: 'vibe-1', label: 'Beachfront', destination: 'Da Nang' },
@@ -225,10 +225,9 @@ export default function HotelSearchScreen({ navigation }) {
       details.guestDetails,
       checkIn || '2026-11-14',
       checkOut || '2026-11-17',
-      rooms || 1
+      rooms || 1,
+      details.paymentReceipt || null
     );
-    setIsBookingModalVisible(false);
-    setSelectedHotelToBook(null);
   };
 
   const renderEmptyComponent = () => {

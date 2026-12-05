@@ -3,8 +3,14 @@ const app = require('../../src/app');
 const duffelProvider = require('../../src/providers/duffel.provider');
 
 describe('Integration Test: GET /api/v1/hotels/search (TDD RED Phase)', () => {
-  const validCheckIn = '2026-11-15';
-  const validCheckOut = '2026-11-18'; // 3 nights
+  const getFutureDate = (daysAhead) => {
+    const d = new Date();
+    d.setDate(d.getDate() + daysAhead);
+    return d.toISOString().split('T')[0];
+  };
+
+  const validCheckIn = getFutureDate(7);
+  const validCheckOut = getFutureDate(10); // 3 nights
 
   beforeEach(() => {
     jest.spyOn(duffelProvider, 'searchHotels').mockResolvedValue([
@@ -116,5 +122,24 @@ describe('Integration Test: GET /api/v1/hotels/search (TDD RED Phase)', () => {
       expect(hotel.starRating).toBeGreaterThanOrEqual(4);
       expect(hotel.pricePerNight).toBeLessThanOrEqual(3000000);
     });
+  });
+
+  test('RED-BK-HOTEL-REV-01: GET /api/v1/hotels/:hotelId/reviews should return 200 OK with hotel reviews and AI sentiment', async () => {
+    const res = await request(app).get('/api/v1/hotels/lpe00f4/reviews');
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data).toBeDefined();
+    expect(res.body.data.hotelId).toBe('lpe00f4');
+    expect(res.body.data.reviews).toBeInstanceOf(Array);
+  });
+
+  test('RED-BK-HOTEL-DET-01: GET /api/v1/hotels/:hotelId/details should return 200 OK with hotel details and policies', async () => {
+    const res = await request(app).get('/api/v1/hotels/lpe00f4/details');
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data).toBeDefined();
+    expect(res.body.data.id).toBe('lpe00f4');
   });
 });

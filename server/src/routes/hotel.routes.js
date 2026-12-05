@@ -8,4 +8,12 @@ router.get('/search', validateQuery(hotelSearchSchema), (req, res, next) => {
   hotelController.search(req, res, next);
 });
 
+router.get('/:hotelId/reviews', (req, res, next) => {
+  hotelController.getReviews(req, res, next);
+});
+
+router.get('/:hotelId/details', (req, res, next) => {
+  hotelController.getDetails(req, res, next);
+});
+
 module.exports = router;

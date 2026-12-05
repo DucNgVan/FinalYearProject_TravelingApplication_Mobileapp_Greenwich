@@ -14,7 +14,9 @@ describe('Integration Test: Duffel Live Sandbox API', () => {
     if (!token) return;
 
     // Use tomorrow's date or 30 days ahead to ensure availability
-    const departureDate = '2026-11-20';
+    const d = new Date();
+    d.setDate(d.getDate() + 14);
+    const departureDate = d.toISOString().split('T')[0];
 
     const flights = await duffelProvider.searchFlights({
       origin: 'SGN',

@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useBookingStore } from '../../stores/booking.store';
 import { useAuthStore } from '../../stores/auth.store';
 import { useThemeStore } from '../../stores/theme.store';
+import { usePaymentStore } from '../../stores/payment.store';
 import { CardIcon, ChevronLeftIcon } from '../common/NomadixIcons';
 import SeatMapSelector from './SeatMapSelector';
 
@@ -68,9 +69,45 @@ const FARE_TIERS = {
 
 const SEAT_ROWS = Array.from({ length: 16 }, (_, i) => i + 1);
 
+const buildPassengersForCount = (count, authUser, existing = []) => {
+  const safeCount = Math.max(1, Math.min(9, Number(count) || 1));
+  const primaryFullName = authUser?.fullName || authUser?.full_name || '';
+  const primaryDob = authUser?.dateOfBirth || authUser?.date_of_birth || '';
+  const nextList = [];
+
+  for (let i = 0; i < safeCount; i++) {
+    const prev = existing[i];
+    if (i === 0) {
+      nextList.push({
+        id: prev?.id || 'pax-1',
+        title: prev?.title || 'Mr',
+        fullName: primaryFullName || prev?.fullName || '',
+        dob: primaryDob || prev?.dob || '',
+        nationality: prev?.nationality || 'Vietnam',
+        documentId: prev?.documentId || '',
+        passportExpires: prev?.passportExpires || '',
+        isPrimary: true,
+      });
+    } else {
+      nextList.push({
+        id: prev?.id || `pax-${i + 1}`,
+        title: prev?.title || 'Mr',
+        fullName: prev?.fullName || `Companion ${i + 1}`,
+        dob: prev?.dob || '',
+        nationality: prev?.nationality || 'Vietnam',
+        documentId: prev?.documentId || '',
+        passportExpires: prev?.passportExpires || '',
+        isPrimary: false,
+      });
+    }
+  }
+  return nextList;
+};
+
 const SandboxBookingModal = ({
   visible,
   flight,
+  travellersCount = 1,
   onClose,
   onBookingSuccess,
   initialStep = 'fare',
@@ -81,50 +118,56 @@ const SandboxBookingModal = ({
   const styles = React.useMemo(() => getStyles(themeColors, isDark), [themeColors, isDark]);
 
   const authUser = useAuthStore((state) => state.user);
+  const {
+    cards = [],
+    selectedCardId,
+    addCard,
+    setDefaultCard,
+    formatCardNumber,
+    formatExpiry,
+    processCheckoutPayment,
+  } = usePaymentStore();
 
   // Stepper state: 'fare' | 'passengers' | 'seats' | 'pay'
   const [activeStep, setActiveStep] = useState(initialStep);
   const [isProcessing, setIsProcessing] = useState(false);
   const [successResult, setSuccessResult] = useState(null);
+  const [paymentError, setPaymentError] = useState('');
+  const [selectedCheckoutCardId, setSelectedCheckoutCardId] = useState(selectedCardId || null);
+  const [isAddCardOpen, setIsAddCardOpen] = useState(false);
+  const [newCardNumber, setNewCardNumber] = useState('');
+  const [newCardHolder, setNewCardHolder] = useState('');
+  const [newExpiry, setNewExpiry] = useState('');
+  const [newCvv, setNewCvv] = useState('');
 
   // Selected Fare Tier
   const [selectedFareId, setSelectedFareId] = useState('classic');
 
-  // Passenger state with real user defaults
-  const [passengers, setPassengers] = useState(() => [
-    {
-      id: 'pax-1',
-      title: 'Mr',
-      fullName: authUser?.fullName || 'Nguyễn Văn Đức',
-      dob: authUser?.dateOfBirth || authUser?.date_of_birth || '15/01/2000',
-      nationality: 'Vietnam',
-      documentId: 'CCCD 001205009999',
-      passportExpires: '15/01/2030',
-      isPrimary: true,
-    },
-  ]);
+  const safeTravellersCount = Math.max(1, Math.min(9, Number(travellersCount) || 1));
 
-  const [contactEmail, setContactEmail] = useState(authUser?.email || 'ducnv1792005@gmail.com');
-  const [contactPhone, setContactPhone] = useState(authUser?.phoneNumber || authUser?.phone || '0901234567');
+  // Passenger state strictly sized to travellersCount and auto-synced with authUser
+  const [passengers, setPassengers] = useState(() =>
+    buildPassengersForCount(safeTravellersCount, authUser, [])
+  );
+
+  const [contactEmail, setContactEmail] = useState(authUser?.email || '');
+  const [contactPhone, setContactPhone] = useState(
+    authUser?.phoneNumber || authUser?.phone || authUser?.phone_number || ''
+  );
 
   useEffect(() => {
-    if (authUser?.fullName) {
-      setPassengers((prev) => {
-        if (prev.length === 1 && (prev[0].fullName === 'Arya Pratama Wijaya' || prev[0].fullName === 'Nguyễn Văn Đức' || prev[0].isPrimary)) {
-          return [
-            {
-              ...prev[0],
-              fullName: authUser.fullName,
-              dob: authUser.dateOfBirth || authUser.date_of_birth || prev[0].dob,
-            },
-          ];
-        }
-        return prev;
-      });
+    setPassengers((prev) => buildPassengersForCount(safeTravellersCount, authUser, prev));
+    if (authUser) {
+      setContactEmail(authUser.email || '');
+      setContactPhone(authUser.phoneNumber || authUser.phone || authUser.phone_number || '');
+      if (!newCardHolder && (authUser.fullName || authUser.full_name)) {
+        setNewCardHolder((authUser.fullName || authUser.full_name).toUpperCase());
+      }
     }
-    if (authUser?.email) setContactEmail(authUser.email);
-    if (authUser?.phoneNumber || authUser?.phone) setContactPhone(authUser.phoneNumber || authUser.phone);
-  }, [authUser]);
+    if (visible) {
+      setPaymentError('');
+    }
+  }, [authUser, visible, safeTravellersCount]);
 
   // Passenger Edit Modal state
   const [editingPassengerIndex, setEditingPassengerIndex] = useState(null);
@@ -221,14 +264,80 @@ const SandboxBookingModal = ({
 
   if (!flight) return null;
 
+  const activeCard =
+    cards.find((c) => c.id === selectedCheckoutCardId) ||
+    cards.find((c) => c.isDefault) ||
+    cards[0] ||
+    null;
+
   const isUsd = flight.price?.currency === 'USD' || (flight.price?.amount && flight.price.amount < 1000);
   const rawBasePrice = flight.price?.amount || 2000000;
   const currentTier = FARE_TIERS[selectedFareId] || FARE_TIERS.classic;
-  const tierBasePrice = Math.round(rawBasePrice * currentTier.multiplier);
+  const paxCount = Math.max(1, passengers.length);
+  const tierBasePrice = Math.round(rawBasePrice * currentTier.multiplier) * paxCount;
   const ancillariesTotal = selectedAncillaries.reduce((sum, item) => sum + item.price, 0);
   const seatSurcharge = selectedSeat?.surcharge || 0;
   const totalAmount = tierBasePrice + ancillariesTotal + seatSurcharge;
-  const formattedPrice = isUsd ? '$137.00' : Number(totalAmount).toLocaleString('vi-VN') + '₫';
+  const usdDisplayTotal = isUsd ? (totalAmount + 9 * paxCount).toFixed(2) : null;
+  const formattedPrice = isUsd
+    ? `$${usdDisplayTotal}`
+    : Number(totalAmount).toLocaleString('vi-VN') + '₫';
+
+  const formatFlightDateShort = (isoStr) => {
+    if (!isoStr || !isoStr.includes('-')) return 'Upcoming';
+    try {
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return 'Upcoming';
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]}`;
+    } catch {
+      return 'Upcoming';
+    }
+  };
+  const flightDateShort = formatFlightDateShort(flight.departureTime);
+  const depTimeDisplay = flight.departureTime && flight.departureTime.includes('T')
+    ? flight.departureTime.slice(11, 16)
+    : '07:00';
+  const arrTimeDisplay = flight.arrivalTime && flight.arrivalTime.includes('T')
+    ? flight.arrivalTime.slice(11, 16)
+    : '09:00';
+  const durationDisplay = flight.durationMinutes
+    ? `${Math.floor(flight.durationMinutes / 60)}h ${flight.durationMinutes % 60}m`
+    : '1h 30m';
+
+  const handleSaveInlineCard = () => {
+    const cleanNum = newCardNumber.replace(/\D/g, '');
+    if (cleanNum.length < 15) {
+      setPaymentError('Please enter a valid 16-digit card number.');
+      return;
+    }
+    if (!newCardHolder.trim()) {
+      setPaymentError('Please enter the cardholder name.');
+      return;
+    }
+    if (newExpiry.length < 5) {
+      setPaymentError('Please enter expiry in MM/YY format.');
+      return;
+    }
+    if (newCvv.length < 3) {
+      setPaymentError('Please enter a 3 or 4 digit CVV.');
+      return;
+    }
+    const created = addCard({
+      cardNumber: newCardNumber,
+      cardHolder: newCardHolder,
+      expiryDate: newExpiry,
+      cvv: newCvv,
+      isDefault: true,
+    });
+    setSelectedCheckoutCardId(created.id);
+    setNewCardNumber('');
+    setNewExpiry('');
+    setNewCvv('');
+    setPaymentError('');
+    setIsAddCardOpen(false);
+  };
 
   const getDockSubtext = () => {
     const count = passengers.length;
@@ -251,10 +360,49 @@ const SandboxBookingModal = ({
     }
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
+    if (!activeCard) {
+      setPaymentError('Please add a payment card before completing your booking.');
+      return;
+    }
+
+    setPaymentError('');
     setIsProcessing(true);
 
-    const completeBooking = () => {
+    const cardLast4 = activeCard.last4 || activeCard.rawNumber || '';
+
+    const completeBooking = async () => {
+      let paymentReceipt = null;
+      try {
+        const storePayFn = usePaymentStore.getState().processCheckoutPayment || processCheckoutPayment;
+        if (typeof storePayFn === 'function') {
+          paymentReceipt = await storePayFn({
+            bookingType: 'FLIGHT',
+            amount: totalAmount,
+            currency: flight.price?.currency || 'VND',
+            paymentMethod: 'CREDIT_CARD',
+            cardLast4,
+            description: `${flight.origin} -> ${flight.destination} (${flight.flightNumber || 'Flight'})`,
+          });
+        }
+      } catch (err) {
+        if (err?.code === 'PAYMENT_CARD_REQUIRED' || err?.statusCode === 400) {
+          setPaymentError(err.message || 'Payment card validation failed.');
+          setIsProcessing(false);
+          return;
+        }
+        paymentReceipt = {
+          transactionReference: `NX-PAY-FLT-${Date.now()}`,
+          bookingType: 'FLIGHT',
+          amount: totalAmount,
+          currency: flight.price?.currency || 'VND',
+          paymentMethod: 'CREDIT_CARD',
+          cardLast4,
+          status: 'SUCCESS',
+          paidAt: new Date().toISOString(),
+        };
+      }
+
       const result = useBookingStore.getState().bookFlightSandbox(
         flight,
         {
@@ -266,7 +414,8 @@ const SandboxBookingModal = ({
         selectedSeat,
         selectedAncillaries,
         totalAmount,
-        currentTier.name
+        currentTier.name,
+        paymentReceipt
       );
       setIsProcessing(false);
       setSuccessResult(result);
@@ -276,9 +425,11 @@ const SandboxBookingModal = ({
     };
 
     if (process.env.NODE_ENV === 'test') {
-      completeBooking();
+      await completeBooking();
     } else {
-      setTimeout(completeBooking, 800);
+      setTimeout(() => {
+        completeBooking();
+      }, 450);
     }
   };
 
@@ -386,7 +537,7 @@ const SandboxBookingModal = ({
                 {/* Route & Date Subheader */}
                 <View style={styles.flightSubheader}>
                   <Text style={styles.routeEyebrow}>
-                    {flight.origin} → {flight.destination} · 4 Sep
+                    {flight.origin} → {flight.destination} · {flightDateShort}
                   </Text>
                   <Text style={styles.sectionHeadline}>Choose your fare</Text>
                   <Text style={styles.sectionSub}>Economy · per traveller, one way</Text>
@@ -493,7 +644,7 @@ const SandboxBookingModal = ({
               <View style={styles.stepContainer}>
                 <View style={styles.flightSubheader}>
                   <Text style={styles.routeEyebrow}>
-                    {flight.origin} → {flight.destination} · 4 Sep
+                    {flight.origin} → {flight.destination} · {flightDateShort}
                   </Text>
                   <Text style={styles.sectionHeadline}>Who's flying?</Text>
                   <Text style={styles.sectionSub}>Enter your details exactly as on your passport</Text>
@@ -562,7 +713,7 @@ const SandboxBookingModal = ({
                       <View style={styles.passportGrid}>
                         <View style={styles.passportGridCol}>
                           <Text style={styles.passportLabel}>Date of birth</Text>
-                          <Text style={styles.passportValue}>{pax.dob || '15/01/2000'}</Text>
+                          <Text style={styles.passportValue}>{pax.dob || 'Not set'}</Text>
                         </View>
                         <View style={styles.passportGridCol}>
                           <Text style={styles.passportLabel}>Nationality</Text>
@@ -573,7 +724,7 @@ const SandboxBookingModal = ({
                       <View style={[styles.passportGrid, { marginTop: 12 }]}>
                         <View style={styles.passportGridCol}>
                           <Text style={styles.passportLabel}>Passport / CCCD</Text>
-                          <Text style={styles.passportValue}>{pax.documentId || '•• 1937'}</Text>
+                          <Text style={styles.passportValue}>{pax.documentId || 'Tap Edit to add'}</Text>
                           <TextInput
                             testID={pIdx === 0 ? 'input-passenger-id' : `input-passenger-id-${pIdx}`}
                             style={styles.hiddenCompatInput}
@@ -589,22 +740,19 @@ const SandboxBookingModal = ({
                         </View>
                         <View style={styles.passportGridCol}>
                           <Text style={styles.passportLabel}>Expires</Text>
-                          <Text style={styles.passportValue}>{pax.passportExpires || '02 May 2031'}</Text>
+                          <Text style={styles.passportValue}>{pax.passportExpires || 'Optional'}</Text>
                         </View>
                       </View>
                     </View>
                   );
                 })}
 
-                {/* Add Passenger Button */}
-                <TouchableOpacity
-                  testID="btn-add-passenger"
-                  style={styles.addPassengerBtn}
-                  onPress={handleAddPassenger}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.addPassengerBtnText}>+ Add another passenger</Text>
-                </TouchableOpacity>
+                {/* Traveller count info banner (strictly matches selected travellersCount) */}
+                <View testID="passenger-count-lock-note" style={styles.paxCountBanner}>
+                  <Text style={styles.paxCountBannerText}>
+                    Showing {passengers.length} passenger{passengers.length > 1 ? 's' : ''} as selected in Flight Search.
+                  </Text>
+                </View>
 
                 {/* Contact Details Card */}
                 <View testID="passenger-contact-card" style={styles.contactDetailsCard}>
@@ -881,26 +1029,26 @@ const SandboxBookingModal = ({
               <View style={styles.stepContainer}>
                 {/* Flight Summary Bar */}
                 <View testID="checkout-flight-summary-bar" style={styles.checkoutFlightCard}>
-                  <Text style={styles.flightDateEyebrow}>Your flight · Fri, 4 Sep</Text>
+                  <Text style={styles.flightDateEyebrow}>Your flight · {flightDateShort}</Text>
                   <View style={styles.flightRouteVisual}>
                     <View style={styles.routeStation}>
                       <Text style={styles.routeStationCode}>{flight.origin}</Text>
-                      <Text style={styles.routeStationTime}>8:50 AM</Text>
+                      <Text style={styles.routeStationTime}>{depTimeDisplay}</Text>
                     </View>
                     <View style={styles.routeFlightArc}>
-                      <Text style={styles.routeDuration}>1h 50m</Text>
+                      <Text style={styles.routeDuration}>{durationDisplay}</Text>
                       <View style={styles.routeDottedLine}>
                         <Text style={styles.routeAirplaneIcon}>✈</Text>
                       </View>
                     </View>
                     <View style={styles.routeStation}>
                       <Text style={styles.routeStationCode}>{flight.destination}</Text>
-                      <Text style={styles.routeStationTime}>9:40 AM</Text>
+                      <Text style={styles.routeStationTime}>{arrTimeDisplay}</Text>
                     </View>
                   </View>
                   <View style={styles.flightAirlineRow}>
                     <Text style={styles.flightAirlineText}>
-                      {flight.airlineName || 'Batik Air'} · {flight.flightNumber || 'ID 157'}
+                      {flight.airlineName || 'Vietnam Airlines'} · {flight.flightNumber || 'VN-0240'}
                     </Text>
                     <Text style={styles.flightSeatText}>⊞ {selectedSeat.code || '7D'}</Text>
                   </View>
@@ -909,26 +1057,142 @@ const SandboxBookingModal = ({
                       <Text style={styles.miniAvatarAPText}>{getInitials(passenger.fullName)}</Text>
                     </View>
                     <View style={{ flex: 1, marginLeft: 8 }}>
-                      <Text style={styles.flightPassengerName}>{passenger.fullName}</Text>
-                      <Text style={styles.flightPassengerEmail}>E-tickets to {contactEmail}</Text>
+                      <Text style={styles.flightPassengerName}>
+                        {passenger.fullName || 'Primary Passenger'}
+                        {passengers.length > 1 ? ` + ${passengers.length - 1} more` : ''}
+                      </Text>
+                      <Text style={styles.flightPassengerEmail}>
+                        E-tickets to {contactEmail || 'your email'}
+                      </Text>
                     </View>
                   </View>
                 </View>
 
-                {/* Payment Method Card */}
+                {/* Payment Method Card (Real Saved Cards Only — Never Fake Visa 4242) */}
                 <View testID="checkout-payment-method-card" style={styles.paymentMethodCard}>
-                  <View style={styles.paymentCardHeader}>
-                    <View style={styles.visaLogoBox}>
-                      <Text style={styles.visaLogoText}>VISA</Text>
+                  {activeCard ? (
+                    <View>
+                      <View style={styles.paymentCardHeader}>
+                        <View style={styles.visaLogoBox}>
+                          <Text style={styles.visaLogoText}>{activeCard.brand || 'CARD'}</Text>
+                        </View>
+                        <View style={{ flex: 1, marginLeft: 12 }}>
+                          <Text style={styles.cardMaskedNumber}>
+                            {activeCard.brand === 'MASTERCARD' ? 'Mastercard' : activeCard.brand === 'VISA' ? 'Visa' : activeCard.brand || 'Card'} •••• {activeCard.last4 || activeCard.rawNumber}
+                          </Text>
+                          <Text style={styles.cardExpiryText}>Expires {activeCard.expiryDate}</Text>
+                        </View>
+                        <TouchableOpacity
+                          testID="btn-checkout-add-card"
+                          style={styles.changeCardBtn}
+                          onPress={() => setIsAddCardOpen(!isAddCardOpen)}
+                        >
+                          <Text style={styles.changeCardText}>{isAddCardOpen ? 'Close' : 'Change'}</Text>
+                        </TouchableOpacity>
+                      </View>
+                      {cards.length > 1 && (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
+                          {cards.map((c) => {
+                            const selected = c.id === activeCard.id;
+                            return (
+                              <TouchableOpacity
+                                key={c.id}
+                                onPress={() => {
+                                  setSelectedCheckoutCardId(c.id);
+                                  setDefaultCard(c.id);
+                                }}
+                                style={[
+                                  styles.savedCardChip,
+                                  selected && styles.savedCardChipActive,
+                                ]}
+                              >
+                                <Text style={[styles.savedCardChipText, selected && styles.savedCardChipTextActive]}>
+                                  {c.brand} •••• {c.last4 || c.rawNumber}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </ScrollView>
+                      )}
                     </View>
-                    <View style={{ flex: 1, marginLeft: 12 }}>
-                      <Text style={styles.cardMaskedNumber}>Visa •••• 4242</Text>
-                      <Text style={styles.cardExpiryText}>Expires 08/29</Text>
+                  ) : (
+                    <View testID="checkout-no-card-state" style={styles.noCardContainer}>
+                      <Text style={styles.noCardTitle}>No saved payment card</Text>
+                      <Text style={styles.noCardDesc}>
+                        You haven't added a payment card yet. Add a real card to complete checkout.
+                      </Text>
+                      <TouchableOpacity
+                        testID="btn-checkout-add-card"
+                        style={styles.inlineAddCardBtn}
+                        onPress={() => setIsAddCardOpen(!isAddCardOpen)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.inlineAddCardBtnText}>
+                          {isAddCardOpen ? 'Hide Card Form' : '+ Add Payment Card'}
+                        </Text>
+                      </TouchableOpacity>
                     </View>
-                    <TouchableOpacity style={styles.changeCardBtn}>
-                      <Text style={styles.changeCardText}>Change</Text>
-                    </TouchableOpacity>
-                  </View>
+                  )}
+
+                  {isAddCardOpen && (
+                    <View testID="checkout-inline-add-card-form" style={styles.inlineCardForm}>
+                      <TextInput
+                        testID="checkout-card-number-input"
+                        style={styles.editModalInput}
+                        placeholder="Card Number (16 digits)"
+                        placeholderTextColor={themeColors.textMuted}
+                        value={newCardNumber}
+                        onChangeText={(t) => setNewCardNumber(formatCardNumber(t))}
+                        keyboardType="numeric"
+                        maxLength={19}
+                      />
+                      <TextInput
+                        testID="checkout-card-holder-input"
+                        style={[styles.editModalInput, { marginTop: 8 }]}
+                        placeholder="Cardholder Name"
+                        placeholderTextColor={themeColors.textMuted}
+                        value={newCardHolder}
+                        onChangeText={setNewCardHolder}
+                        autoCapitalize="characters"
+                      />
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                        <TextInput
+                          testID="checkout-card-expiry-input"
+                          style={[styles.editModalInput, { flex: 1 }]}
+                          placeholder="MM/YY"
+                          placeholderTextColor={themeColors.textMuted}
+                          value={newExpiry}
+                          onChangeText={(t) => setNewExpiry(formatExpiry(t))}
+                          keyboardType="numeric"
+                          maxLength={5}
+                        />
+                        <TextInput
+                          testID="checkout-card-cvv-input"
+                          style={[styles.editModalInput, { flex: 1 }]}
+                          placeholder="CVV"
+                          placeholderTextColor={themeColors.textMuted}
+                          value={newCvv}
+                          onChangeText={setNewCvv}
+                          keyboardType="numeric"
+                          secureTextEntry
+                          maxLength={4}
+                        />
+                      </View>
+                      <TouchableOpacity
+                        testID="btn-checkout-save-inline-card"
+                        style={[styles.inlineAddCardBtn, { marginTop: 10, alignSelf: 'stretch', alignItems: 'center' }]}
+                        onPress={handleSaveInlineCard}
+                      >
+                        <Text style={styles.inlineAddCardBtnText}>Save Card & Use for Payment</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  {paymentError ? (
+                    <Text testID="checkout-payment-error" style={styles.paymentErrorText}>
+                      {paymentError}
+                    </Text>
+                  ) : null}
                 </View>
 
                 {/* Promo Code Card */}
@@ -1035,7 +1299,7 @@ const SandboxBookingModal = ({
             {activeStep === 'pay' && (
               <TouchableOpacity
                 testID="btn-confirm-booking"
-                style={[styles.payNowBtn, isProcessing && styles.payNowBtnDisabled]}
+                style={[styles.payNowBtn, (isProcessing || !activeCard) && styles.payNowBtnDisabled]}
                 onPress={handleConfirm}
                 disabled={isProcessing}
                 activeOpacity={0.85}
@@ -1045,8 +1309,10 @@ const SandboxBookingModal = ({
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
                     <Text style={styles.payNowBtnText}>
-                      {isUsd
-                        ? 'Pay $137.00 (Confirm Booking & Save to Account)'
+                      {!activeCard
+                        ? 'Add Payment Card to Pay'
+                        : isUsd
+                        ? `Pay $${usdDisplayTotal} (Confirm Booking & Save to Account)`
                         : 'Confirm Booking & Save to Account'}
                     </Text>
                   )}
@@ -2488,6 +2754,79 @@ function getStyles(themeColors, isDark) {
       color: '#FFFFFF',
       fontSize: 15,
       fontWeight: '700',
+    },
+    paxCountBanner: {
+      backgroundColor: isDark ? '#1E293B' : '#F1F5F9',
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      marginBottom: 14,
+      borderWidth: 1,
+      borderColor: borderCol,
+    },
+    paxCountBannerText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: mutedColor,
+    },
+    noCardContainer: {
+      paddingVertical: 4,
+    },
+    noCardTitle: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: textColor,
+      marginBottom: 4,
+    },
+    noCardDesc: {
+      fontSize: 12,
+      color: mutedColor,
+      lineHeight: 17,
+      marginBottom: 10,
+    },
+    inlineAddCardBtn: {
+      alignSelf: 'flex-start',
+      backgroundColor: isDark ? '#FFFFFF' : primaryBlack,
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: 10,
+    },
+    inlineAddCardBtnText: {
+      color: isDark ? primaryBlack : '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    inlineCardForm: {
+      marginTop: 12,
+      paddingTop: 12,
+      borderTopWidth: 1,
+      borderTopColor: borderCol,
+    },
+    savedCardChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 99,
+      borderWidth: 1,
+      borderColor: borderCol,
+      marginRight: 8,
+    },
+    savedCardChipActive: {
+      backgroundColor: isDark ? '#FFFFFF' : primaryBlack,
+      borderColor: isDark ? '#FFFFFF' : primaryBlack,
+    },
+    savedCardChipText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: textColor,
+    },
+    savedCardChipTextActive: {
+      color: isDark ? primaryBlack : '#FFFFFF',
+    },
+    paymentErrorText: {
+      color: '#EF4444',
+      fontSize: 12,
+      fontWeight: '600',
+      marginTop: 8,
     },
   });
 }

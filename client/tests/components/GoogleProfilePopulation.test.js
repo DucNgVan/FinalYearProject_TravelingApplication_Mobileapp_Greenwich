@@ -69,7 +69,7 @@ describe('Google Profile Population & Avatar Display (TDD RED State)', () => {
     expect(emailInput).toBeTruthy();
   });
 
-  test('RED-FE-GOOG-03: LoginScreen handleGoogleLogin passes authentic profile with avatarUrl into loginWithGoogle', async () => {
+  test('RED-FE-GOOG-03: LoginScreen handleGoogleLogin launches real Google OAuth prompt and passes verified Google tokens into loginWithGoogle', async () => {
     const mockLoginWithGoogle = jest.fn().mockResolvedValue({
       user: {
         fullName: 'Nguyễn Văn Đức',
@@ -91,9 +91,8 @@ describe('Google Profile Population & Avatar Display (TDD RED State)', () => {
 
     expect(mockLoginWithGoogle).toHaveBeenCalledTimes(1);
     const callArg = mockLoginWithGoogle.mock.calls[0][0];
-    expect(callArg.profile).toBeDefined();
-    expect(callArg.profile.fullName).not.toBe('Google User');
-    expect(callArg.profile.email).not.toBe('traveler.google@gmail.com');
-    expect(callArg.profile.avatarUrl || callArg.profile.photoUrl || callArg.profile.picture).toBeTruthy();
+    expect(callArg.verifyReal).toBe(true);
+    expect(callArg.idToken || callArg.accessToken).toBeTruthy();
+    expect(callArg.idToken).not.toBe('google-oauth-session-token');
   });
 });

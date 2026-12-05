@@ -82,12 +82,12 @@ describe('Component Test: HotelSearchScreen Date Picker & Single Error Banner', 
   test('RED-HOTEL-CITY-CHIP-NO-DEST-01: clicking city quick chip calls searchHotels with city and without destination property', () => {
     const { getByText } = render(<HotelSearchScreen />);
 
-    const chipDaLat = getByText('Đà Lạt');
+    const chipDaLat = getByText('Da Lat');
     fireEvent.press(chipDaLat);
 
     expect(mockSearchHotels).toHaveBeenCalledTimes(1);
     const calledArgs = mockSearchHotels.mock.calls[0][0];
-    expect(calledArgs).toHaveProperty('city', 'Đà Lạt');
+    expect(calledArgs).toHaveProperty('city', 'Da Lat');
     expect(calledArgs).not.toHaveProperty('destination');
   });
 
@@ -95,7 +95,7 @@ describe('Component Test: HotelSearchScreen Date Picker & Single Error Banner', 
     mockSearchHotels.mockRejectedValueOnce(new Error('Network error'));
     const { getByText } = render(<HotelSearchScreen />);
 
-    const chipDaLat = getByText('Đà Lạt');
+    const chipDaLat = getByText('Da Lat');
     // Must not throw uncaught error
     expect(() => {
       fireEvent.press(chipDaLat);

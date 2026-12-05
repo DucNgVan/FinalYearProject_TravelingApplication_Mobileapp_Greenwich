@@ -9,6 +9,12 @@ const DEFAULT_TICKETS = [
     category: 'FLIGHT_BOOKING',
     priority: 'HIGH',
     status: 'OPEN',
+    bookingRef: 'PNR-VN128',
+    bookingSummary: 'SGN → HAN • Vietnam Airlines VN128',
+    refundAmount: 0,
+    refundStatus: 'NONE',
+    assignedAgent: null,
+    resolutionNotes: null,
     createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
     updatedAt: new Date(Date.now() - 3600000 * 2).toISOString(),
   },
@@ -22,6 +28,12 @@ const DEFAULT_TICKETS = [
     category: 'HOTEL_BOOKING',
     priority: 'MEDIUM',
     status: 'IN_PROGRESS',
+    bookingRef: 'HTL-NVT88',
+    bookingSummary: 'Novotel Danang Premier Han River • 2 Nights',
+    refundAmount: 0,
+    refundStatus: 'NONE',
+    assignedAgent: 'Alex Danvers',
+    resolutionNotes: null,
     createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
     updatedAt: new Date(Date.now() - 3600000 * 1).toISOString(),
   },
@@ -31,10 +43,16 @@ const DEFAULT_TICKETS = [
     userId: 'user-demo-3',
     userName: 'Alex Wong',
     userEmail: 'alex@nomadix.app',
-    subject: 'Seafood Bill Duplicate Split Refund',
+    subject: 'Flight SGN → DAD Delay Refund Request',
     category: 'REFUND_REQUEST',
     priority: 'URGENT',
     status: 'OPEN',
+    bookingRef: 'PNR-VJ402',
+    bookingSummary: 'SGN → DAD • VietJet Air VJ402',
+    refundAmount: 1450000,
+    refundStatus: 'REQUESTED',
+    assignedAgent: null,
+    resolutionNotes: null,
     createdAt: new Date(Date.now() - 3600000 * 8).toISOString(),
     updatedAt: new Date(Date.now() - 3600000 * 8).toISOString(),
   },
@@ -61,7 +79,7 @@ const DEFAULT_MESSAGES = [
     id: 'msg-3',
     ticketId: 'ticket-1002',
     senderRole: 'ADMIN',
-    senderName: 'Support Agent Alex',
+    senderName: 'Alex Danvers (Lead Specialist)',
     message: 'We contacted Novotel reception. Early check-in is confirmed complimentary.',
     createdAt: new Date(Date.now() - 3600000 * 1).toISOString(),
   },
@@ -70,7 +88,7 @@ const DEFAULT_MESSAGES = [
     ticketId: 'ticket-1003',
     senderRole: 'USER',
     senderName: 'Alex Wong',
-    message: 'I was accidentally charged twice for the Bé Mặn Seafood dinner.',
+    message: 'Flight VJ402 was delayed 4 hours. Requesting full refund of 1,450,000 VND to card.',
     createdAt: new Date(Date.now() - 3600000 * 8).toISOString(),
   },
 ];
@@ -85,16 +103,24 @@ class SupportRepository {
   async createTicket(data) {
     const id = data.id || `ticket-${Date.now()}`;
     const ticketNumber = `TICK-${this.ticketCounter++}`;
+    const numericRefund = Number(data.refundAmount) || 0;
+    const isRefundCategory = data.category === 'REFUND_REQUEST' || numericRefund > 0;
+
     const newTicket = {
       id,
       ticketNumber,
-      userId: data.userId,
+      userId: data.userId || 'guest-traveler',
       userName: data.userName || 'Valued Traveler',
       userEmail: data.userEmail || 'traveler@nomadix.app',
       subject: data.subject,
       category: data.category || 'GENERAL',
-      priority: data.priority || 'MEDIUM',
+      priority: data.priority || (isRefundCategory ? 'HIGH' : 'MEDIUM'),
       status: 'OPEN',
+      bookingRef: data.bookingRef || null,
+      bookingSummary: data.bookingSummary || null,
+      refundAmount: numericRefund,
+      refundStatus: data.refundStatus || (isRefundCategory ? 'REQUESTED' : 'NONE'),
+      assignedAgent: data.assignedAgent || null,
       resolutionNotes: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -110,20 +136,30 @@ class SupportRepository {
       });
     }
 
-    return newTicket;
+    const messages = await this.getMessagesByTicket(id);
+    return { ...newTicket, messages };
   }
 
   async findTicketById(id) {
     return this.tickets.find((t) => t.id === id || t.ticketNumber === id);
   }
 
-  async getTickets({ userId, status, priority, search } = {}) {
+  async getTickets({ userId, status, priority, search, includeMessages = false } = {}) {
     let result = [...this.tickets];
     if (userId) {
       result = result.filter((t) => t.userId === userId);
     }
     if (status && status !== 'ALL') {
-      result = result.filter((t) => t.status === status);
+      if (status === 'REFUND') {
+        result = result.filter(
+          (t) =>
+            t.category === 'REFUND_REQUEST' ||
+            t.refundStatus === 'REQUESTED' ||
+            t.refundStatus === 'APPROVED'
+        );
+      } else {
+        result = result.filter((t) => t.status === status);
+      }
     }
     if (priority && priority !== 'ALL') {
       result = result.filter((t) => t.priority === priority);
@@ -132,9 +168,19 @@ class SupportRepository {
       const q = search.toLowerCase();
       result = result.filter(
         (t) =>
-          t.ticketNumber.toLowerCase().includes(q) ||
-          t.subject.toLowerCase().includes(q) ||
-          t.userName.toLowerCase().includes(q)
+          (t.ticketNumber || '').toLowerCase().includes(q) ||
+          (t.subject || '').toLowerCase().includes(q) ||
+          (t.userName || '').toLowerCase().includes(q) ||
+          (t.bookingRef || '').toLowerCase().includes(q)
+      );
+    }
+
+    if (includeMessages) {
+      return Promise.all(
+        result.map(async (t) => ({
+          ...t,
+          messages: await this.getMessagesByTicket(t.id),
+        }))
       );
     }
     return result;
@@ -159,7 +205,6 @@ class SupportRepository {
     };
     this.messages.push(newMsg);
 
-    // Update ticket's updatedAt timestamp
     await this.updateTicket(ticketId, { updatedAt: newMsg.createdAt });
     return newMsg;
   }
@@ -174,7 +219,10 @@ class SupportRepository {
     const inProgressTickets = this.tickets.filter((t) => t.status === 'IN_PROGRESS').length;
     const resolvedTickets = this.tickets.filter((t) => t.status === 'RESOLVED').length;
     const pendingRefunds = this.tickets.filter(
-      (t) => t.category === 'REFUND_REQUEST' && t.status !== 'RESOLVED'
+      (t) =>
+        (t.category === 'REFUND_REQUEST' || t.refundStatus === 'REQUESTED') &&
+        t.status !== 'RESOLVED' &&
+        t.refundStatus !== 'APPROVED'
     ).length;
 
     return {

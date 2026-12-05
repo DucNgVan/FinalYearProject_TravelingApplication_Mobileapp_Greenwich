@@ -34,8 +34,8 @@ describe('Component Test: HotelSearchScreen with Collapsible Search Box & City C
   test('RED-FE-HTL-COL-01: clicking city quick chip updates destination and search can be triggered', async () => {
     const { getByText, getByPlaceholderText } = render(<HotelSearchScreen />);
 
-    // Quick chip "Đà Lạt"
-    const chipDaLat = getByText('Đà Lạt');
+    // Quick chip "Da Lat"
+    const chipDaLat = getByText('Da Lat');
     fireEvent.press(chipDaLat);
 
     // Search button
@@ -44,7 +44,7 @@ describe('Component Test: HotelSearchScreen with Collapsible Search Box & City C
 
     expect(mockSearchHotels).toHaveBeenCalledWith(
       expect.objectContaining({
-        city: 'Đà Lạt',
+        city: 'Da Lat',
       })
     );
   });
@@ -53,7 +53,7 @@ describe('Component Test: HotelSearchScreen with Collapsible Search Box & City C
     const { getByText, queryByPlaceholderText } = render(<HotelSearchScreen />);
 
     // Select Da Lat and search
-    fireEvent.press(getByText('Đà Lạt'));
+    fireEvent.press(getByText('Da Lat'));
     fireEvent.press(getByText(/Tìm khách sạn|Search Hotels/i));
 
     // Should display collapsed summary card

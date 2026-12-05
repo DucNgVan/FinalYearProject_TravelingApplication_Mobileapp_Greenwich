@@ -15,6 +15,7 @@ import MyBookingsModal from './MyBookingsModal';
 import AppSettingsModal from './AppSettingsModal';
 import HelpSupportModal from './HelpSupportModal';
 import LegalPrivacyModal from './LegalPrivacyModal';
+import CommunityForumModal from '../../components/community/CommunityForumModal';
 import {
   CardIcon,
   TicketIcon,
@@ -27,6 +28,7 @@ import {
   SettingsIcon,
   HelpCircleIcon,
   ShieldLockIcon,
+  ForumIcon,
 } from '../../components/common/NomadixIcons';
 import { REDESIGN_THEME } from '../../theme/designTokens';
 import { colors } from '../../theme/colors';
@@ -63,7 +65,7 @@ export default function ProfileScreen({ onLogout } = {}) {
     : 'No active hotel bookings';
 
   const cardSubtitle = defaultCard
-    ? `${defaultCard.brand || 'Card'} •••• ${defaultCard.last4 || '4821'} · ${defaultCard.isDefault ? 'Default card' : 'Saved'}`
+    ? `${defaultCard.brand || 'Card'} •••• ${defaultCard.last4 || defaultCard.rawNumber || '••••'} · ${defaultCard.isDefault ? 'Default card' : 'Saved'}`
     : 'No saved cards · Tap to add';
 
   const [activeSubScreen, setActiveSubScreen] = useState(null);
@@ -77,6 +79,7 @@ export default function ProfileScreen({ onLogout } = {}) {
   const [isAppSettingsVisible, setIsAppSettingsVisible] = useState(false);
   const [isHelpSupportVisible, setIsHelpSupportVisible] = useState(false);
   const [isLegalPrivacyVisible, setIsLegalPrivacyVisible] = useState(false);
+  const [isCommunityForumVisible, setIsCommunityForumVisible] = useState(false);
 
   const fullName = user?.fullName || 'Guest Traveler';
   const email = user?.email || 'guest@nomadix.app';
@@ -362,7 +365,27 @@ export default function ProfileScreen({ onLogout } = {}) {
           </TouchableOpacity>
         </View>
 
-        {/* Region 3: SYSTEM & SUPPORT */}
+        {/* Region 3: COMMUNITY */}
+        <Text style={[styles.sectionGroupTitle, { color: textMuted }]}>COMMUNITY</Text>
+        <View style={[styles.menuContainer, { backgroundColor: cardBg, borderColor }]}>
+          <TouchableOpacity
+            testID="profile-menu-community-forum"
+            style={styles.menuItemRow}
+            onPress={() => setIsCommunityForumVisible(true)}
+            activeOpacity={0.7}
+          >
+            <View testID="badge-icon-forum" style={[styles.menuIconBadge, { backgroundColor: menuBadgeBg, borderColor: menuBadgeBorder, borderWidth: 1 }]}>
+              <ForumIcon size={20} color={menuIconColor} />
+            </View>
+            <View style={styles.menuTextGroup}>
+              <Text style={[styles.menuTitle, { color: textColor }]}>Community Q&A Forum</Text>
+              <Text style={[styles.menuSubtitle, { color: textMuted }]}>Ask verified local guides & squad travelers</Text>
+            </View>
+            <ChevronRightIcon size={18} color={textMuted} />
+          </TouchableOpacity>
+        </View>
+
+        {/* Region 4: SYSTEM & SUPPORT */}
         <Text style={[styles.sectionGroupTitle, { color: textMuted }]}>SYSTEM & SUPPORT</Text>
         <View style={[styles.menuContainer, { backgroundColor: cardBg, borderColor }]}>
           {/* Row 5: Preferences & Settings */}
@@ -422,7 +445,6 @@ export default function ProfileScreen({ onLogout } = {}) {
             <ChevronRightIcon size={18} color={textMuted} />
           </TouchableOpacity>
         </View>
-
         {/* Appearance Switcher Card */}
         <View style={[styles.appearanceCard, { backgroundColor: cardBg, borderColor }]}>
           <Text style={[styles.appearanceTitle, { color: textColor }]}>Appearance</Text>
@@ -520,6 +542,12 @@ export default function ProfileScreen({ onLogout } = {}) {
         <LegalPrivacyModal
           visible={true}
           onClose={closeSubScreen}
+        />
+      )}
+      {isCommunityForumVisible && (
+        <CommunityForumModal
+          visible={true}
+          onClose={() => setIsCommunityForumVisible(false)}
         />
       )}
 

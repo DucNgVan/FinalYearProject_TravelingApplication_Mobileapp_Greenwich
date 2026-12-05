@@ -4,7 +4,7 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ImageBackground,
+  Image,
   ScrollView,
   Alert,
 } from 'react-native';
@@ -16,6 +16,7 @@ import DobDropdownPicker from '../../components/common/DobDropdownPicker';
 import OtpVerificationModal from '../../components/auth/OtpVerificationModal';
 import { useAuthStore } from '../../stores/auth.store';
 import { useThemeStore } from '../../stores/theme.store';
+import { useGoogleOAuth } from '../../utils/googleAuth.util';
 
 export default function RegisterScreen({ navigation }) {
   const { colors: themeColors } = useThemeStore();
@@ -39,8 +40,10 @@ export default function RegisterScreen({ navigation }) {
   const [devOtp, setDevOtp] = useState('');
   const [otpError, setOtpError] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
+  const [googleError, setGoogleError] = useState('');
 
-  const { register, login, sendOtp, isLoading, error: authError } = useAuthStore();
+  const { register, loginWithGoogle, sendOtp, isLoading, error: authError } = useAuthStore();
+  const { promptGoogleSignIn } = useGoogleOAuth();
 
   // Password Strength Criteria Helpers
   const hasLength = (password || '').length >= 8;
@@ -126,8 +129,8 @@ export default function RegisterScreen({ navigation }) {
         if (code) {
           Alert.alert(
             '📲 Demo OTP Verification',
-            `Mã xác thực DEMO là: [ ${code} ]\n(Bấm vào banner để tự động điền)`,
-            [{ text: 'Nhập mã ngay', onPress: () => {} }]
+            `Your DEMO verification code is: [ ${code} ]\n(Tap the banner to auto-fill)`,
+            [{ text: 'Enter code now', onPress: () => {} }]
           );
         }
         return;
@@ -183,23 +186,34 @@ export default function RegisterScreen({ navigation }) {
     }
   };
 
-  const handleQuickDemoRegister = async () => {
+  const handleGoogleRegister = async () => {
+    setGoogleError('');
     try {
-      await login('abc@gmail.com', '123');
-    } catch {
-      // Handled by store
+      const oauthResult = await promptGoogleSignIn();
+      if (oauthResult?.cancelled) {
+        return;
+      }
+      if (typeof loginWithGoogle === 'function') {
+        await loginWithGoogle({
+          idToken: oauthResult.idToken,
+          accessToken: oauthResult.accessToken,
+          verifyReal: true,
+        });
+      }
+    } catch (err) {
+      setGoogleError(err?.message || 'Google Sign-In failed. Please try again.');
     }
   };
 
   return (
-    <ImageBackground
-      testID="register-hero-bg"
-      source={{
-        uri: 'https://images.unsplash.com/photo-1528127269322-539801943592?q=80&w=800&auto=format&fit=crop',
-      }}
-      style={styles.container}
-      resizeMode="cover"
-    >
+    <View testID="register-hero-bg" style={styles.container}>
+      <Image
+        source={{
+          uri: 'https://images.unsplash.com/photo-1528127269322-539801943592?q=80&w=800&auto=format&fit=crop',
+        }}
+        style={StyleSheet.absoluteFill}
+        resizeMode="cover"
+      />
       <View style={styles.overlay}>
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -366,6 +380,7 @@ export default function RegisterScreen({ navigation }) {
             />
 
             {authError ? <Text style={styles.authError}>{authError}</Text> : null}
+            {googleError ? <Text style={styles.authError}>{googleError}</Text> : null}
 
             <Button
               title="Sign Up"
@@ -385,7 +400,7 @@ export default function RegisterScreen({ navigation }) {
               <TouchableOpacity
                 testID="google-register-btn"
                 style={styles.socialBtn}
-                onPress={handleQuickDemoRegister}
+                onPress={handleGoogleRegister}
                 activeOpacity={0.7}
               >
                 <Text style={styles.googleIconText}>G</Text>
@@ -430,7 +445,7 @@ export default function RegisterScreen({ navigation }) {
         channel={verificationChannel}
         onChannelChange={setVerificationChannel}
       />
-    </ImageBackground>
+    </View>
   );
 }
 

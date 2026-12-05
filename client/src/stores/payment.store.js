@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import apiClient from '../api/client';
 
 /**
  * Payment Cards Store for Nomadix
@@ -46,16 +47,19 @@ export const usePaymentStore = create((set, get) => ({
     const brand = get().detectCardBrand(cardNumber);
     const maskedNumber = `•••• •••• •••• ${last4}`;
     const id = `card-${Date.now()}`;
+    const currentCards = get().cards || [];
+    const shouldBeDefault = isDefault || currentCards.length === 0;
 
     const newCard = {
       id,
       cardNumber: maskedNumber,
+      last4,
       rawNumber: last4,
       cardHolder: (cardHolder || 'GUEST TRAVELER').toUpperCase().trim(),
       expiryDate: expiryDate || '12/28',
       cardType: `${brand === 'VISA' ? 'Visa' : brand === 'MASTERCARD' ? 'Mastercard' : brand} · Credit`,
       brand,
-      isDefault,
+      isDefault: shouldBeDefault,
       usedFor: 'Flights & hotel bookings',
       gradient: brand === 'VISA' 
         ? ['#0E1B2C', '#14485A', '#0B7A75']
@@ -64,12 +68,12 @@ export const usePaymentStore = create((set, get) => ({
 
     set((state) => {
       let updatedCards = state.cards;
-      if (isDefault) {
+      if (shouldBeDefault) {
         updatedCards = updatedCards.map((c) => ({ ...c, isDefault: false }));
       }
       return {
         cards: [...updatedCards, newCard],
-        selectedCardId: isDefault ? id : state.selectedCardId,
+        selectedCardId: shouldBeDefault ? id : state.selectedCardId,
       };
     });
 
@@ -97,5 +101,31 @@ export const usePaymentStore = create((set, get) => ({
         selectedCardId: remaining[0]?.id || null,
       };
     });
+  },
+
+  processCheckoutPayment: async ({ bookingType = 'FLIGHT', amount, currency = 'VND', paymentMethod = 'CREDIT_CARD', cardLast4 = null, description }) => {
+    const defaultCard = get().getDefaultCard();
+    const resolvedLast4 = cardLast4 || defaultCard?.last4 || defaultCard?.rawNumber || null;
+
+    if ((paymentMethod === 'CREDIT_CARD' || paymentMethod === 'STRIPE') && !resolvedLast4) {
+      throw new Error('Please add a payment card before completing checkout.');
+    }
+
+    const intentRes = await apiClient.post('/payments/create-intent', {
+      bookingType,
+      amount,
+      currency,
+      paymentMethod,
+      cardLast4: resolvedLast4,
+      description,
+    });
+    const intent = intentRes?.paymentIntent || intentRes;
+    if (intent?.transactionReference) {
+      const verifyRes = await apiClient.post('/payments/verify', {
+        transactionReference: intent.transactionReference,
+      });
+      return verifyRes?.receipt || verifyRes;
+    }
+    return intent;
   },
 }));

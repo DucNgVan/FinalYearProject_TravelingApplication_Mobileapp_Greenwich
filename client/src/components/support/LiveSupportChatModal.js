@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -12,12 +12,16 @@ import {
 } from 'react-native';
 import { useSupportStore } from '../../stores/support.store';
 import { useThemeStore } from '../../stores/theme.store';
+import { useAuthStore } from '../../stores/auth.store';
 
 export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001', onClose }) {
   const { colors: themeColors, mode } = useThemeStore();
   const isDark = mode === 'dark';
+  const { user } = useAuthStore();
 
-  const { messagesByTicket, sendMessage } = useSupportStore();
+  const { tickets, messagesByTicket, sendMessage, syncTicketDetails } = useSupportStore();
+  const activeTicket = (tickets || []).find((t) => t.id === ticketId) || null;
+
   const messages = messagesByTicket[ticketId] || [
     {
       id: 'm-default-1',
@@ -30,11 +34,61 @@ export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001'
 
   const [inputText, setInputText] = useState('');
 
+  useEffect(() => {
+    if (!visible || !ticketId || typeof syncTicketDetails !== 'function') return undefined;
+
+    const p = syncTicketDetails(ticketId);
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {});
+    }
+
+    if (process.env.NODE_ENV !== 'test') {
+      const interval = setInterval(() => {
+        const poll = syncTicketDetails(ticketId);
+        if (poll && typeof poll.catch === 'function') {
+          poll.catch(() => {});
+        }
+      }, 3000);
+      return () => clearInterval(interval);
+    }
+    return undefined;
+  }, [visible, ticketId]);
+
   const handleSend = () => {
     if (!inputText.trim()) return;
-    sendMessage(ticketId, inputText.trim());
+    const senderName = user?.fullName || user?.name || 'Me';
+    sendMessage(ticketId, inputText.trim(), senderName);
     setInputText('');
   };
+
+  const agentDisplayName = activeTicket?.assignedAgent || 'Alex Danvers';
+  const agentInitials = agentDisplayName
+    .split(' ')
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
+
+  const statusLabel =
+    activeTicket?.refundStatus === 'APPROVED'
+      ? 'REFUND APPROVED'
+      : activeTicket?.status
+      ? activeTicket.status.replace('_', ' ')
+      : 'ACTIVE';
+
+  const statusBg =
+    activeTicket?.refundStatus === 'APPROVED' || activeTicket?.status === 'RESOLVED'
+      ? 'rgba(16, 185, 129, 0.16)'
+      : activeTicket?.status === 'IN_PROGRESS'
+      ? 'rgba(56, 189, 248, 0.16)'
+      : 'rgba(245, 158, 11, 0.16)';
+
+  const statusTextCol =
+    activeTicket?.refundStatus === 'APPROVED' || activeTicket?.status === 'RESOLVED'
+      ? '#10B981'
+      : activeTicket?.status === 'IN_PROGRESS'
+      ? '#0284C7'
+      : '#D97706';
 
   return (
     <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
@@ -56,25 +110,65 @@ export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001'
             <View style={[styles.header, { borderBottomColor: isDark ? '#2A2D35' : '#E5E7EB' }]}>
               <View style={styles.agentInfoRow}>
                 <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>AD</Text>
+                  <Text style={styles.avatarText}>{agentInitials || 'AD'}</Text>
                   <View style={styles.onlineBadge} />
                 </View>
                 <View>
-                  <Text style={[styles.agentName, { color: isDark ? '#FFFFFF' : '#111827' }]}>
-                    Alex Danvers
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text style={[styles.agentName, { color: isDark ? '#FFFFFF' : '#111827' }]}>
+                      {agentDisplayName}
+                    </Text>
+                    <View
+                      testID="chat-ticket-status-badge"
+                      style={[styles.statusPill, { backgroundColor: statusBg }]}
+                    >
+                      <Text style={[styles.statusPillText, { color: statusTextCol }]}>
+                        {statusLabel}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.agentStatus}>
+                    ● {activeTicket?.ticketNumber ? `${activeTicket.ticketNumber} • ` : ''}24/7 Omnichannel Support Desk
                   </Text>
-                  <Text style={styles.agentStatus}>● Active now • Priority Support</Text>
                 </View>
               </View>
 
-              <TouchableOpacity
-                onPress={onClose}
-                style={[styles.closeBtn, { backgroundColor: isDark ? '#2A2D35' : '#F3F4F6' }]}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.closeText, { color: isDark ? '#D1D5DB' : '#4B5563' }]}>✕</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <TouchableOpacity
+                  testID="btn-sync-live-chat"
+                  onPress={() => syncTicketDetails?.(ticketId)}
+                  style={[styles.closeBtn, { backgroundColor: isDark ? '#2A2D35' : '#F3F4F6' }]}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.closeText, { color: isDark ? '#D1D5DB' : '#0E1B2C' }]}>↻</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={[styles.closeBtn, { backgroundColor: isDark ? '#2A2D35' : '#F3F4F6' }]}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.closeText, { color: isDark ? '#D1D5DB' : '#4B5563' }]}>✕</Text>
+                </TouchableOpacity>
+              </View>
             </View>
+
+            {/* Booking.com-Style Linked Reservation / PNR Context Banner */}
+            {activeTicket?.bookingRef ? (
+              <View
+                testID="chat-booking-ref-banner"
+                style={[
+                  styles.bookingRefBanner,
+                  { backgroundColor: isDark ? '#0B131F' : '#0E1B2C' },
+                ]}
+              >
+                <View style={styles.bookingRefPill}>
+                  <Text style={styles.bookingRefPillText}>{activeTicket.bookingRef}</Text>
+                </View>
+                <Text style={styles.bookingRefSummary} numberOfLines={1}>
+                  {activeTicket.bookingSummary || activeTicket.subject}
+                </Text>
+              </View>
+            ) : null}
 
             {/* Messages Scroll View */}
             <ScrollView style={styles.messagesList} showsVerticalScrollIndicator={false}>
@@ -99,7 +193,7 @@ export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001'
                         isUser
                           ? [
                               styles.userBubble,
-                              { backgroundColor: isDark ? '#0284C7' : '#0E1B2C' },
+                              { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' },
                             ]
                           : [
                               styles.agentBubble,
@@ -113,7 +207,15 @@ export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001'
                       <Text
                         style={[
                           styles.messageText,
-                          { color: isUser ? '#FFFFFF' : isDark ? '#FFFFFF' : '#111827' },
+                          {
+                            color: isUser
+                              ? isDark
+                                ? '#0E1B2C'
+                                : '#FFFFFF'
+                              : isDark
+                              ? '#FFFFFF'
+                              : '#111827',
+                          },
                         ]}
                       >
                         {item.message}
@@ -157,11 +259,11 @@ export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001'
                 onPress={handleSend}
                 style={[
                   styles.sendBtn,
-                  { backgroundColor: isDark ? '#0284C7' : '#0E1B2C' },
+                  { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' },
                 ]}
                 activeOpacity={0.8}
               >
-                <Text style={styles.sendBtnText}>➤</Text>
+                <Text style={[styles.sendBtnText, { color: isDark ? '#0E1B2C' : '#FFFFFF' }]}>➤</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -183,7 +285,7 @@ const styles = StyleSheet.create({
   container: {
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    height: '85%',
+    height: '88%',
     borderWidth: 1,
     borderBottomWidth: 0,
     overflow: 'hidden',
@@ -192,7 +294,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
   },
@@ -200,6 +302,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
   },
   avatar: {
     width: 38,
@@ -211,7 +314,7 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   avatarText: {
-    color: '#38BDF8',
+    color: '#FFFFFF',
     fontWeight: '800',
     fontSize: 13,
   },
@@ -228,24 +331,59 @@ const styles = StyleSheet.create({
   },
   agentName: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
+  },
+  statusPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  statusPillText: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.4,
   },
   agentStatus: {
     fontSize: 11,
     color: '#10B981',
     fontWeight: '600',
-    marginTop: 1,
+    marginTop: 2,
+  },
+  bookingRefBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    gap: 10,
+  },
+  bookingRefPill: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  bookingRefPillText: {
+    color: '#0E1B2C',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  bookingRefSummary: {
+    flex: 1,
+    color: 'rgba(255,255,255,0.88)',
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   closeBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 30,
+    height: 30,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   messagesList: {
     flex: 1,
@@ -268,7 +406,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     marginBottom: 3,
     marginLeft: 4,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   messageBubble: {
     paddingHorizontal: 14,
@@ -315,8 +453,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sendBtnText: {
-    color: '#FFFFFF',
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '800',
   },
 });

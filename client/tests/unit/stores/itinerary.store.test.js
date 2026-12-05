@@ -155,13 +155,14 @@ describe('Unit Test: Itinerary Store (Collaborative Planning & Companion Invites
     expect(state.currentTrip.days[0].items[0].name).toBe('Bán đảo Sơn Trà');
   });
 
-  test('should handle fetchTrips error', async () => {
+  test('should handle fetchTrips error with offline fallback', async () => {
     apiClient.get.mockRejectedValueOnce(new Error('Network error'));
-    await expect(useItineraryStore.getState().fetchTrips()).rejects.toThrow('Network error');
+    const fallbackTrips = await useItineraryStore.getState().fetchTrips();
+    expect(Array.isArray(fallbackTrips)).toBe(true);
     expect(useItineraryStore.getState().error).toBe('Network error');
   });
 
-  test('should handle fetchTripDetails and its error', async () => {
+  test('should handle fetchTripDetails and its error with offline fallback', async () => {
     const mockTrip = { id: 't-1', title: 'Trip 1' };
     apiClient.get.mockResolvedValueOnce(mockTrip);
 
@@ -170,13 +171,15 @@ describe('Unit Test: Itinerary Store (Collaborative Planning & Companion Invites
     expect(useItineraryStore.getState().currentTrip).toEqual(mockTrip);
 
     apiClient.get.mockRejectedValueOnce({});
-    await expect(useItineraryStore.getState().fetchTripDetails('t-1')).rejects.toBeDefined();
+    const fallbackDetail = await useItineraryStore.getState().fetchTripDetails('t-1');
+    expect(fallbackDetail).toEqual(mockTrip);
     expect(useItineraryStore.getState().error).toMatch(/Failed to load itinerary details|Lỗi khi tải chi tiết lịch trình/);
   });
 
-  test('should handle createTrip, addStop and inviteCompanion errors and null currentTrip', async () => {
+  test('should handle createTrip offline fallback, addStop and inviteCompanion errors and null currentTrip', async () => {
     apiClient.post.mockRejectedValueOnce(new Error('Cannot create trip'));
-    await expect(useItineraryStore.getState().createTrip({})).rejects.toThrow('Cannot create trip');
+    const createdLocal = await useItineraryStore.getState().createTrip({ title: 'Offline Trip' });
+    expect(createdLocal.title).toBe('Offline Trip');
 
     useItineraryStore.setState({ currentTrip: null });
     apiClient.post.mockResolvedValueOnce({ id: 's-1' });

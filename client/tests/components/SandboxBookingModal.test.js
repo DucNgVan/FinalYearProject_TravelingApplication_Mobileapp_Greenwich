@@ -1,8 +1,27 @@
 import React from 'react';
 import { render, fireEvent, act } from '@testing-library/react-native';
 import SandboxBookingModal from '../../src/components/booking/SandboxBookingModal';
+import { usePaymentStore } from '../../src/stores/payment.store';
 
 describe('Component Test: SandboxBookingModal', () => {
+  beforeEach(() => {
+    usePaymentStore.setState({
+      cards: [],
+      selectedCardId: null,
+      processCheckoutPayment: jest.fn().mockResolvedValue({
+        transactionReference: 'NX-PAY-SBX-01',
+        status: 'SUCCESS',
+        cardLast4: '8899',
+      }),
+    });
+    usePaymentStore.getState().addCard({
+      cardNumber: '4532 1111 2222 8899',
+      cardHolder: 'NGUYEN VAN DUC',
+      expiryDate: '12/29',
+      cvv: '123',
+      isDefault: true,
+    });
+  });
   const mockFlight = {
     id: 'off_vna_001',
     airlineCode: 'VN',

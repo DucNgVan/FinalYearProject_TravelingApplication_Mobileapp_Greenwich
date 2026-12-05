@@ -140,6 +140,73 @@ class UserRepository {
     return null;
   }
 
+  async findById(userId) {
+    if (this.pool) {
+      try {
+        const res = await this.pool.query(
+          'SELECT u.*, r.name as role FROM users u JOIN roles r ON u.role_id = r.id WHERE u.id = $1 AND u.deleted_at IS NULL',
+          [userId]
+        );
+        if (res.rows[0]) {
+          return res.rows[0];
+        }
+      } catch (err) {
+        // Fallback to memory store
+      }
+    }
+    for (const user of memoryUsers.values()) {
+      if (user.id === userId) return user;
+    }
+    return null;
+  }
+
+  async updateProfile(userId, { fullName, phoneNumber, dateOfBirth }) {
+    if (this.pool) {
+      try {
+        const updates = [];
+        const values = [userId];
+        let idx = 2;
+
+        if (fullName !== undefined) {
+          updates.push(`full_name = $${idx++}`);
+          values.push(fullName);
+        }
+        if (phoneNumber !== undefined) {
+          updates.push(`phone_number = $${idx++}`);
+          values.push(phoneNumber);
+        }
+
+        if (updates.length > 0) {
+          const res = await this.pool.query(
+            `UPDATE users SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $1 RETURNING *`,
+            values
+          );
+          if (res.rows[0]) {
+            return {
+              ...res.rows[0],
+              role: 'traveler',
+              date_of_birth: dateOfBirth !== undefined ? dateOfBirth : res.rows[0].date_of_birth,
+            };
+          }
+        }
+      } catch (err) {
+        // Fallback to memory store
+      }
+    }
+
+    for (const [key, user] of memoryUsers.entries()) {
+      if (user.id === userId) {
+        if (fullName !== undefined) user.full_name = fullName;
+        if (phoneNumber !== undefined) user.phone_number = phoneNumber;
+        if (dateOfBirth !== undefined) user.date_of_birth = dateOfBirth;
+        user.updated_at = new Date();
+        memoryUsers.set(key, user);
+        return user;
+      }
+    }
+    return null;
+  }
+
   async saveRefreshToken({ userId, tokenHash, expiresAt }) {
     const id = crypto.randomUUID();
     const record = { id, user_id: userId, token_hash: tokenHash, expires_at: expiresAt };
@@ -158,6 +225,54 @@ class UserRepository {
 
     memoryRefreshTokens.set(tokenHash, record);
     return record;
+  }
+
+  async listRegisteredUsers({ excludeUserId = null, search = '' } = {}) {
+    const term = String(search || '').trim().toLowerCase();
+    if (this.pool) {
+      try {
+        const res = await this.pool.query(
+          'SELECT id, email, full_name, avatar_url, xp, level FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 50'
+        );
+        if (res.rows && res.rows.length > 0) {
+          return res.rows
+            .filter((u) => !excludeUserId || u.id !== excludeUserId)
+            .filter(
+              (u) =>
+                !term ||
+                String(u.full_name || '').toLowerCase().includes(term) ||
+                String(u.email || '').toLowerCase().includes(term)
+            )
+            .map((u) => ({
+              id: u.id,
+              email: u.email,
+              fullName: u.full_name || u.email.split('@')[0],
+              avatarUrl: u.avatar_url || null,
+              xp: u.xp || 0,
+              level: u.level || 1,
+            }));
+        }
+      } catch (_) {
+        // Fallback to memoryUsers
+      }
+    }
+
+    return Array.from(memoryUsers.values())
+      .filter((u) => !excludeUserId || u.id !== excludeUserId)
+      .filter(
+        (u) =>
+          !term ||
+          String(u.full_name || '').toLowerCase().includes(term) ||
+          String(u.email || '').toLowerCase().includes(term)
+      )
+      .map((u) => ({
+        id: u.id,
+        email: u.email,
+        fullName: u.full_name || u.email.split('@')[0],
+        avatarUrl: u.avatar_url || null,
+        xp: u.xp || 0,
+        level: u.level || 1,
+      }));
   }
 }
 

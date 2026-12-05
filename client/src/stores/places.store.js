@@ -9,6 +9,9 @@ export const usePlacesStore = create((set, get) => ({
   isLoading: false,
   error: null,
   aiPlan: null,
+  ugcPlaces: [],
+  localPlacesCache: {},
+  lastTierMeta: null,
 
   togglePlaceSelection: (placeId) => {
     const current = new Set(get().selectedPlaceIds);
@@ -75,6 +78,63 @@ export const usePlacesStore = create((set, get) => ({
   },
 
   clearSelection: () => set({ selectedPlaceIds: new Set() }),
+
+  discoverPlacesTiered: async ({ city = 'Da Nang', category = 'all', query = '' } = {}) => {
+    const cacheKey = `${String(city).toLowerCase()}:${String(category).toLowerCase()}`;
+    set({ isLoading: true, error: null });
+    try {
+      const response = await apiClient.get('/places/discover', {
+        params: { city, category, query: query || undefined },
+      });
+      const places = Array.isArray(response?.data) ? response.data : Array.isArray(response) ? response : [];
+      const meta = response?.meta || null;
+      set((state) => ({
+        places,
+        lastTierMeta: meta,
+        localPlacesCache: { ...state.localPlacesCache, [cacheKey]: places },
+        isLoading: false,
+      }));
+      return { places, meta };
+    } catch (err) {
+      // Offline-first local fallback
+      const offlinePlaces = get().localPlacesCache[cacheKey] || get().ugcPlaces || [];
+      set({
+        places: offlinePlaces,
+        isLoading: false,
+        error: err?.message || null,
+      });
+      return { places: offlinePlaces, meta: { tierUsed: 'OFFLINE_LOCAL_CACHE', externalApiCalled: false } };
+    }
+  },
+
+  createUgcPlace: (payload) => {
+    const optimistic = {
+      id: `ugc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: String(payload?.name || 'Hidden Gem').trim(),
+      city: payload?.city || 'Da Nang',
+      category: payload?.category || 'Sights',
+      address: payload?.address || '',
+      lat: Number(payload?.lat) || 0,
+      lng: Number(payload?.lng) || 0,
+      signatureDishes: Array.isArray(payload?.signatureDishes) ? payload.signatureDishes : [],
+      authorName: payload?.authorName || 'Nomadix Explorer',
+      checkInCount: 1,
+      source: 'COMMUNITY_UGC',
+    };
+
+    set((state) => ({
+      ugcPlaces: [optimistic, ...(state.ugcPlaces || [])],
+      places: [optimistic, ...(state.places || [])],
+    }));
+
+    apiClient.post('/places/ugc', payload).catch(() => {});
+    return optimistic;
+  },
+
+  cacheSelectedPlace: (place) => {
+    if (!place?.name) return;
+    apiClient.post('/places/cache-select', place).catch(() => {});
+  },
 
   reset: () =>
     set({

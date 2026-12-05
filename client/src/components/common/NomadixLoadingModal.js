@@ -1,6 +1,5 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  Modal,
   View,
   Text,
   Animated,
@@ -97,13 +96,12 @@ export const NomadixLoadingModal = ({
     outputRange: [0.25, 1, 1, 0.25],
   });
 
+  if (!visible) {
+    return null;
+  }
+
   return (
-    <Modal
-      transparent
-      visible={visible}
-      animationType="none"
-      statusBarTranslucent
-    >
+    <View style={[StyleSheet.absoluteFillObject, styles.overlayRoot]}>
       <Animated.View testID={testID} style={[styles.backdrop, { opacity: fadeAnim }]}>
         <Animated.View
           style={[
@@ -158,13 +156,17 @@ export const NomadixLoadingModal = ({
           <Text style={styles.subtitle}>{subtitle}</Text>
         </Animated.View>
       </Animated.View>
-    </Modal>
+    </View>
   );
 };
 
 export default NomadixLoadingModal;
 
 const styles = StyleSheet.create({
+  overlayRoot: {
+    zIndex: 9999,
+    elevation: 9999,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.72)',

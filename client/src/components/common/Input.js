@@ -13,6 +13,8 @@ export default function Input({
   error,
   keyboardType = 'default',
   autoCapitalize = 'none',
+  onFocus,
+  onBlur,
   style,
   testID,
 }) {
@@ -29,6 +31,8 @@ export default function Input({
         testID={testID}
         value={value}
         onChangeText={onChangeText}
+        onFocus={onFocus}
+        onBlur={onBlur}
         placeholder={placeholder}
         placeholderTextColor={themeColors.textMuted}
         secureTextEntry={secureTextEntry}

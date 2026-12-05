@@ -55,7 +55,7 @@ describe('TDD RED: Zero Sample Data On Empty Across Screens', () => {
     expect(queryByText('tkt-seed-001')).toBeNull();
 
     // Should render authentic empty state
-    expect(getAllByText(/No Tickets|Chưa có vé/i).length).toBeGreaterThanOrEqual(1);
+    expect(getAllByText(/No Active Flight Tickets|No Tickets|Chưa có vé/i).length).toBeGreaterThanOrEqual(1);
   });
 
   test('RED-FE-EMPTY-03: MyBookingsModal should render clean empty state and no fake hotel bookings when bookedHotels is empty', () => {
@@ -69,7 +69,7 @@ describe('TDD RED: Zero Sample Data On Empty Across Screens', () => {
     expect(queryByText('JW Marriott Hotel')).toBeNull();
 
     // Should render authentic empty state
-    expect(getAllByText(/No Bookings|Chưa có đặt phòng/i).length).toBeGreaterThanOrEqual(1);
+    expect(getAllByText(/No Hotel Bookings|No Bookings|Chưa có đặt phòng/i).length).toBeGreaterThanOrEqual(1);
   });
 
   test('RED-FE-EMPTY-04: payment.store should start with empty cards array for new users without sample cards', () => {

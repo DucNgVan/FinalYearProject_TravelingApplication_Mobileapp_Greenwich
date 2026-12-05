@@ -9,6 +9,7 @@ import {
   Image,
 } from 'react-native';
 import { useThemeStore } from '../../stores/theme.store';
+import { getCityNameByIata } from '../../utils/airport.util';
 
 const BoardingPassModal = ({ visible, ticket, onClose, onOpenSupport }) => {
   const { colors: themeColors, mode } = useThemeStore();
@@ -19,6 +20,10 @@ const BoardingPassModal = ({ visible, ticket, onClose, onOpenSupport }) => {
 
   const depTime = ticket.departureTime ? ticket.departureTime.slice(11, 16) : '07:00';
   const arrTime = ticket.arrivalTime ? ticket.arrivalTime.slice(11, 16) : '09:10';
+  const originCode = ticket.origin || 'SGN';
+  const destCode = ticket.destination || 'HAN';
+  const originCity = ticket.originCity || getCityNameByIata(originCode, originCode);
+  const destCity = ticket.destinationCity || getCityNameByIata(destCode, destCode);
   const carrierCode = (ticket.airlineCode || ticket.flightNumber?.slice(0, 2) || 'VN').toUpperCase();
   const logoUri = ticket.airlineLogo || `https://images.kiwi.com/airlines/64x64/${carrierCode}.png`;
 
@@ -33,7 +38,7 @@ const BoardingPassModal = ({ visible, ticket, onClose, onOpenSupport }) => {
         <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
         <View style={styles.cardContainer}>
           {/* Card Top: Header */}
-          <View style={styles.cardHeader}>
+          <View testID="boarding-pass-header" style={styles.cardHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <Image source={{ uri: logoUri }} style={styles.headerLogo} resizeMode="contain" />
               <View>
@@ -49,8 +54,8 @@ const BoardingPassModal = ({ visible, ticket, onClose, onOpenSupport }) => {
           {/* Route Section */}
           <View style={styles.routeSection}>
             <View style={styles.airportCol}>
-              <Text style={styles.cityCode}>{ticket.origin || 'SGN'}</Text>
-              <Text style={styles.cityName}>Ho Chi Minh City</Text>
+              <Text style={styles.cityCode}>{originCode}</Text>
+              <Text style={styles.cityName}>{originCity}</Text>
               <Text style={styles.flightTime}>{depTime}</Text>
             </View>
 
@@ -63,8 +68,8 @@ const BoardingPassModal = ({ visible, ticket, onClose, onOpenSupport }) => {
             </View>
 
             <View style={[styles.airportCol, { alignItems: 'flex-end' }]}>
-              <Text style={styles.cityCode}>{ticket.destination || 'HAN'}</Text>
-              <Text style={styles.cityName}>Hanoi</Text>
+              <Text style={styles.cityCode}>{destCode}</Text>
+              <Text style={styles.cityName}>{destCity}</Text>
               <Text style={styles.flightTime}>{arrTime}</Text>
             </View>
           </View>
@@ -174,7 +179,7 @@ const getStyles = (colors) => StyleSheet.create({
     elevation: 10,
   },
   cardHeader: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#0E1B2C',
     padding: 20,
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -235,7 +240,7 @@ const getStyles = (colors) => StyleSheet.create({
   flightTime: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#007AFF',
+    color: colors.text,
     marginTop: 4,
   },
   flightPathCol: {
@@ -258,7 +263,7 @@ const getStyles = (colors) => StyleSheet.create({
   },
   planeIcon: {
     fontSize: 11,
-    color: '#007AFF',
+    color: colors.text,
     backgroundColor: colors.card,
     paddingHorizontal: 2,
   },
@@ -290,7 +295,7 @@ const getStyles = (colors) => StyleSheet.create({
     marginTop: 2,
   },
   pnrHighlight: {
-    color: '#007AFF',
+    color: colors.text,
     fontWeight: '900',
   },
   seatHighlight: {

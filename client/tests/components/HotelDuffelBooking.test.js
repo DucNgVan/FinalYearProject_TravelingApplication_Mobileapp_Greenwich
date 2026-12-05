@@ -1,6 +1,7 @@
 import React from 'react';
-import { render, fireEvent } from '@testing-library/react-native';
+import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import { useBookingStore } from '../../src/stores/booking.store';
+import { usePaymentStore } from '../../src/stores/payment.store';
 import HotelBookingModal from '../../src/components/booking/HotelBookingModal';
 
 describe('Component & Store Test: Hotel Duffel Booking & Modal (RED Phase)', () => {
@@ -44,7 +45,24 @@ describe('Component & Store Test: Hotel Duffel Booking & Modal (RED Phase)', () 
     );
   });
 
-  test('RED-HOTEL-MODAL-01: HotelBookingModal renders stay details and triggers onConfirm', () => {
+  test('RED-HOTEL-MODAL-01: HotelBookingModal renders stay details, payment card, and triggers onConfirm', async () => {
+    usePaymentStore.setState({
+      cards: [],
+      selectedCardId: null,
+      processCheckoutPayment: jest.fn().mockResolvedValue({
+        transactionReference: 'NX-PAY-HTL-TEST',
+        status: 'SUCCESS',
+        cardLast4: '8899',
+      }),
+    });
+    usePaymentStore.getState().addCard({
+      cardNumber: '4532 1111 2222 8899',
+      cardHolder: 'TEST USER',
+      expiryDate: '12/29',
+      cvv: '123',
+      isDefault: true,
+    });
+
     const handleClose = jest.fn();
     const handleConfirm = jest.fn();
 
@@ -62,15 +80,17 @@ describe('Component & Store Test: Hotel Duffel Booking & Modal (RED Phase)', () 
     );
 
     expect(getByText('Novotel Danang Premier Han River')).toBeTruthy();
-    expect(getByText(/Duffel Stays Sandbox Booking/i)).toBeTruthy();
+    expect(getByText('Confirm & Pay Hotel Stay')).toBeTruthy();
 
     const confirmBtn = getByTestId('confirm-hotel-booking-btn');
     fireEvent.press(confirmBtn);
 
-    expect(handleConfirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        hotelId: 'acc_da_nang_01',
-      })
-    );
+    await waitFor(() => {
+      expect(handleConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          hotelId: 'acc_da_nang_01',
+        })
+      );
+    });
   });
 });
