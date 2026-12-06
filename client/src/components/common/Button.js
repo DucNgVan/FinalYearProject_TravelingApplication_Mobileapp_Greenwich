@@ -2,6 +2,7 @@ import React from 'react';
 import { TouchableOpacity, Text, ActivityIndicator, StyleSheet } from 'react-native';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
+import { useThemeStore } from '../../stores/theme.store';
 
 export default function Button({
   title,
@@ -12,21 +13,29 @@ export default function Button({
   style,
   textStyle,
   testID,
+  accessibilityLabel,
 }) {
+  const { mode } = useThemeStore();
+  const isDark = mode === 'dark';
   const isPrimary = variant === 'primary';
   const isOutline = variant === 'outline';
+  const isDisabled = disabled || loading;
+
+  const primaryBg = isDark ? '#FFFFFF' : colors.primary;
+  const primaryFg = isDark ? '#0F172A' : '#FFFFFF';
+  const outlineAccent = isDark ? '#F8FAFC' : colors.primary;
 
   const containerStyles = [
     styles.baseButton,
-    isPrimary && styles.primaryButton,
-    isOutline && styles.outlineButton,
-    (disabled || loading) && styles.disabledButton,
+    isPrimary && { backgroundColor: primaryBg },
+    isOutline && [styles.outlineButton, { borderColor: outlineAccent }],
+    isDisabled && styles.disabledButton,
     style,
   ];
 
   const titleStyles = [
     styles.baseText,
-    isPrimary ? styles.primaryText : styles.outlineText,
+    isPrimary ? { color: primaryFg } : { color: outlineAccent },
     disabled && styles.disabledText,
     textStyle,
   ];
@@ -34,13 +43,16 @@ export default function Button({
   return (
     <TouchableOpacity
       testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || title}
+      accessibilityState={{ disabled: isDisabled, busy: loading }}
       activeOpacity={0.8}
       onPress={onPress}
-      disabled={disabled || loading}
+      disabled={isDisabled}
       style={containerStyles}
     >
       {loading ? (
-        <ActivityIndicator color={isPrimary ? '#FFFFFF' : colors.primary} size="small" />
+        <ActivityIndicator color={isPrimary ? primaryFg : outlineAccent} size="small" />
       ) : (
         <Text style={titleStyles}>{title}</Text>
       )}
@@ -57,25 +69,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     marginVertical: 8,
   },
-  primaryButton: {
-    backgroundColor: colors.primary,
-  },
   outlineButton: {
     backgroundColor: 'transparent',
     borderWidth: 1.5,
-    borderColor: colors.primary,
   },
   disabledButton: {
     opacity: 0.6,
   },
   baseText: {
     ...typography.button,
-  },
-  primaryText: {
-    color: '#FFFFFF',
-  },
-  outlineText: {
-    color: colors.primary,
   },
   disabledText: {
     color: colors.textMuted,

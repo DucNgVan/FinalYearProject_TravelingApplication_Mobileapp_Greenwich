@@ -1,6 +1,54 @@
 import { create } from 'zustand';
 import apiClient, { setAuthToken, clearAuthToken } from '../api/client';
 
+function syncGamificationFromUser(user) {
+  if (!user || typeof user.xp !== 'number') return;
+  try {
+    const { useGamificationStore } = require('./gamification.store');
+    useGamificationStore.getState().syncXp({
+      xp: user.xp,
+      level: user.level,
+    });
+  } catch {
+    // Safe fallback
+  }
+}
+
+function resetSessionStores() {
+  const resets = [
+    () => require('./social.store').useSocialStore.getState().resetSocialState?.(),
+    () => require('./gamification.store').useGamificationStore.getState().resetGamification?.(),
+    () => require('./itinerary.store').useItineraryStore.getState().resetItineraries?.(),
+    () => require('./memory.store').useMemoryStore.getState().resetMemories?.(),
+    () => require('./expense.store').useExpenseStore.getState().resetExpenses?.(),
+    () => require('./blueprint.store').useBlueprintStore.getState().resetBlueprints?.(),
+    () => require('./payment.store').usePaymentStore.getState().resetPayments?.(),
+    () => require('./booking.store').useBookingStore.getState().resetBookings?.(),
+    () => require('./notification.store').useNotificationStore.getState().resetNotifications?.(),
+    () => require('./support.store').useSupportStore.getState().resetSupport?.(),
+  ];
+  for (const runReset of resets) {
+    try {
+      runReset();
+    } catch {
+      // Safe fallback
+    }
+  }
+}
+
+function notifyConnectivity(isOnline, errMessage = null) {
+  try {
+    const { useConnectivityStore } = require('./connectivity.store');
+    if (isOnline) {
+      useConnectivityStore.getState().markOnline();
+    } else {
+      useConnectivityStore.getState().setOfflineFromError(errMessage);
+    }
+  } catch {
+    // Safe fallback
+  }
+}
+
 export const useAuthStore = create((set, get) => ({
   user: null,
   accessToken: null,
@@ -52,9 +100,14 @@ export const useAuthStore = create((set, get) => ({
         isAuthenticated: true,
         isLoading: false,
       });
+      syncGamificationFromUser(mergedUser);
+      notifyConnectivity(true);
 
       return data;
     } catch (err) {
+      if (err?.code === 'SERVER_UNREACHABLE') {
+        notifyConnectivity(false, err.message);
+      }
       set({ error: err.message || 'Login failed', isLoading: false });
       throw err;
     }
@@ -85,6 +138,7 @@ export const useAuthStore = create((set, get) => ({
         isGuest: false,
         isLoading: false,
       });
+      syncGamificationFromUser(data.user);
 
       return data;
     } catch (err) {
@@ -113,6 +167,45 @@ export const useAuthStore = create((set, get) => ({
       return data;
     } catch (err) {
       set({ error: err.message || 'Invalid OTP code', isLoading: false });
+      throw err;
+    }
+  },
+
+  requestPasswordReset: async (phoneNumber) => {
+    set({ isLoading: true, error: null });
+    try {
+      const data = await apiClient.post('/auth/forgot-password/request', { phoneNumber });
+      set({ isLoading: false });
+      return data;
+    } catch (err) {
+      set({ error: err.message || 'Unable to send reset code', isLoading: false });
+      throw err;
+    }
+  },
+
+  verifyResetOtp: async (phoneNumber, otp) => {
+    set({ isLoading: true, error: null });
+    try {
+      const data = await apiClient.post('/auth/forgot-password/verify', { phoneNumber, otp });
+      set({ isLoading: false });
+      return data;
+    } catch (err) {
+      set({ error: err.message || 'Invalid or expired OTP', isLoading: false });
+      throw err;
+    }
+  },
+
+  resetPassword: async (resetToken, newPassword) => {
+    set({ isLoading: true, error: null });
+    try {
+      const data = await apiClient.post('/auth/forgot-password/reset', {
+        resetToken,
+        newPassword,
+      });
+      set({ isLoading: false });
+      return data;
+    } catch (err) {
+      set({ error: err.message || 'Password reset failed', isLoading: false });
       throw err;
     }
   },
@@ -148,6 +241,7 @@ export const useAuthStore = create((set, get) => ({
         isAuthenticated: true,
         isLoading: false,
       });
+      syncGamificationFromUser(mergedUser);
 
       return data;
     } catch (err) {
@@ -191,6 +285,7 @@ export const useAuthStore = create((set, get) => ({
 
   logout: () => {
     clearAuthToken();
+    resetSessionStores();
     set({
       user: null,
       accessToken: null,

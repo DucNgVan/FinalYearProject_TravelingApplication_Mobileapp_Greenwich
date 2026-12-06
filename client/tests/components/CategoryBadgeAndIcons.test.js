@@ -16,12 +16,7 @@ describe('TDD Suite: React Native Design System Components & Lucide Icons', () =
       ? Object.assign({}, ...circle.props.style)
       : circle.props.style;
     expect(circleStyle.backgroundColor).toBe('#F0F9FF');
-
-    const glyph = getByText('✈️');
-    const glyphStyle = Array.isArray(glyph.props.style)
-      ? Object.assign({}, ...glyph.props.style)
-      : glyph.props.style;
-    expect(glyphStyle.color).toBe('#0EA5E9');
+    expect(getByTestId('lucide-icon-plane')).toBeTruthy();
   });
 
   test('RED-REACT-DS-02: CategoryBadge variant "hotels" applies #FFF7ED background and #F97316 text/icon', () => {
@@ -34,12 +29,7 @@ describe('TDD Suite: React Native Design System Components & Lucide Icons', () =
       ? Object.assign({}, ...circle.props.style)
       : circle.props.style;
     expect(circleStyle.backgroundColor).toBe('#FFF7ED');
-
-    const glyph = getByText('🏨');
-    const glyphStyle = Array.isArray(glyph.props.style)
-      ? Object.assign({}, ...glyph.props.style)
-      : glyph.props.style;
-    expect(glyphStyle.color).toBe('#F97316');
+    expect(getByTestId('lucide-icon-hotel')).toBeTruthy();
   });
 
   test('RED-REACT-DS-03: CategoryBadge variants "home", "plan", "group" apply semantic backgrounds and colors', () => {

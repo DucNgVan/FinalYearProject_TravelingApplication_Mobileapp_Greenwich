@@ -1,4 +1,11 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
+
+function logMongoWarn(op, err) {
+  if (process.env.NODE_ENV !== 'test') {
+    console.warn(`[ForumRepository] MongoDB ${op} failed, falling back to memory:`, err.message);
+  }
+}
 
 class ForumRepository {
   constructor() {
@@ -9,11 +16,36 @@ class ForumRepository {
   }
 
   setModels(questionModel, reportModel) {
-    this.questionModel = questionModel;
-    this.reportModel = reportModel;
+    this.questionModel = questionModel || null;
+    this.reportModel = reportModel || null;
+  }
+
+  isMongoReady(model) {
+    return Boolean(model && mongoose.connection && mongoose.connection.readyState === 1);
   }
 
   async findQuestions({ city, search } = {}) {
+    if (this.isMongoReady(this.questionModel)) {
+      try {
+        const filter = { isHidden: { $ne: true } };
+        if (city && city.toLowerCase() !== 'all') {
+          filter.city = new RegExp(`^${city.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+        }
+        if (search && search.trim()) {
+          const rx = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+          filter.$or = [{ title: rx }, { content: rx }];
+        }
+        const docs = await this.questionModel.find(filter).sort({ createdAt: -1 }).lean();
+        return docs.map((q) => ({
+          ...q,
+          id: q.id || String(q._id),
+          answers: (q.answers || []).filter((a) => !a.isHidden),
+        }));
+      } catch (err) {
+        logMongoWarn('findQuestions', err);
+      }
+    }
+
     let list = this.questions.filter((q) => !q.isHidden);
 
     if (city && city.toLowerCase() !== 'all') {
@@ -37,6 +69,14 @@ class ForumRepository {
   }
 
   async findQuestionById(id) {
+    if (this.isMongoReady(this.questionModel)) {
+      try {
+        const doc = await this.questionModel.findOne({ $or: [{ id }, { _id: id }] }).lean();
+        if (doc) return { ...doc, id: doc.id || String(doc._id) };
+      } catch (err) {
+        logMongoWarn('findQuestionById', err);
+      }
+    }
     return this.questions.find((q) => q.id === id) || null;
   }
 
@@ -53,14 +93,22 @@ class ForumRepository {
       isHidden: false,
       createdAt: new Date().toISOString(),
     };
+
+    if (this.isMongoReady(this.questionModel)) {
+      try {
+        const created = await this.questionModel.create(newQuestion);
+        const obj = created.toObject();
+        return { ...obj, id: obj.id || String(obj._id) };
+      } catch (err) {
+        logMongoWarn('createQuestion', err);
+      }
+    }
+
     this.questions.unshift(newQuestion);
     return newQuestion;
   }
 
   async addAnswer(questionId, { authorId, authorName, content, isVerifiedLocalGuide }) {
-    const question = await this.findQuestionById(questionId);
-    if (!question) return null;
-
     const newAnswer = {
       id: `ans-${crypto.randomUUID().slice(0, 8)}`,
       authorId,
@@ -72,17 +120,49 @@ class ForumRepository {
       isHidden: false,
       createdAt: new Date().toISOString(),
     };
+
+    if (this.isMongoReady(this.questionModel)) {
+      try {
+        const updated = await this.questionModel.findOneAndUpdate(
+          { id: questionId },
+          { $push: { answers: newAnswer } },
+          { new: true }
+        );
+        if (updated) return newAnswer;
+      } catch (err) {
+        logMongoWarn('addAnswer', err);
+      }
+    }
+
+    const question = await this.findQuestionById(questionId);
+    if (!question) return null;
     question.answers.push(newAnswer);
     return newAnswer;
   }
 
   async upvoteAnswer(questionId, answerId, userId) {
+    if (this.isMongoReady(this.questionModel)) {
+      try {
+        const doc = await this.questionModel.findOne({ id: questionId });
+        if (doc) {
+          const answer = (doc.answers || []).find((a) => a.id === answerId);
+          if (!answer) return null;
+          if (!answer.upvotedBy.includes(userId)) {
+            answer.upvotedBy.push(userId);
+            answer.upvotes += 1;
+            await doc.save();
+          }
+          return answer.toObject ? answer.toObject() : answer;
+        }
+      } catch (err) {
+        logMongoWarn('upvoteAnswer', err);
+      }
+    }
+
     const question = await this.findQuestionById(questionId);
     if (!question) return null;
-
     const answer = (question.answers || []).find((a) => a.id === answerId);
     if (!answer) return null;
-
     if (!answer.upvotedBy.includes(userId)) {
       answer.upvotedBy.push(userId);
       answer.upvotes += 1;
@@ -105,11 +185,32 @@ class ForumRepository {
       createdAt: new Date().toISOString(),
       resolvedAt: null,
     };
+
+    if (this.isMongoReady(this.reportModel)) {
+      try {
+        const created = await this.reportModel.create(report);
+        const obj = created.toObject();
+        return { ...obj, id: obj.id || String(obj._id) };
+      } catch (err) {
+        logMongoWarn('createReport', err);
+      }
+    }
+
     this.reports.unshift(report);
     return report;
   }
 
   async findReports({ status } = {}) {
+    if (this.isMongoReady(this.reportModel)) {
+      try {
+        const filter = status ? { status } : {};
+        const docs = await this.reportModel.find(filter).sort({ createdAt: -1 }).lean();
+        return docs.map((r) => ({ ...r, id: r.id || String(r._id) }));
+      } catch (err) {
+        logMongoWarn('findReports', err);
+      }
+    }
+
     if (status) {
       return this.reports.filter((r) => r.status === status);
     }
@@ -117,6 +218,41 @@ class ForumRepository {
   }
 
   async resolveReport(reportId, { moderatorId, action, moderatorNote }) {
+    const nextStatus = action === 'REMOVE_CONTENT' ? 'RESOLVED_REMOVED' : 'RESOLVED_DISMISSED';
+    const resolvedAt = new Date().toISOString();
+
+    if (this.isMongoReady(this.reportModel)) {
+      try {
+        const rep = await this.reportModel.findOneAndUpdate(
+          { id: reportId },
+          {
+            $set: {
+              status: nextStatus,
+              moderatorId: moderatorId || 'admin',
+              moderatorNote: moderatorNote || '',
+              resolvedAt,
+            },
+          },
+          { new: true }
+        );
+        if (rep) {
+          if (action === 'REMOVE_CONTENT' && this.isMongoReady(this.questionModel)) {
+            if (rep.targetType === 'QUESTION') {
+              await this.questionModel.updateOne({ id: rep.targetId }, { $set: { isHidden: true } });
+            } else if (rep.targetType === 'ANSWER') {
+              await this.questionModel.updateOne(
+                { 'answers.id': rep.targetId },
+                { $set: { 'answers.$.isHidden': true } }
+              );
+            }
+          }
+          return rep.toObject();
+        }
+      } catch (err) {
+        logMongoWarn('resolveReport', err);
+      }
+    }
+
     const report = this.reports.find((r) => r.id === reportId);
     if (!report) return null;
 
@@ -137,7 +273,7 @@ class ForumRepository {
 
     report.moderatorId = moderatorId || 'admin';
     report.moderatorNote = moderatorNote || '';
-    report.resolvedAt = new Date().toISOString();
+    report.resolvedAt = resolvedAt;
     return report;
   }
 }

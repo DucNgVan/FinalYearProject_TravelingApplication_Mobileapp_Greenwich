@@ -72,6 +72,33 @@ class AuthController {
       next(err);
     }
   }
+
+  async requestPasswordReset(req, res, next) {
+    try {
+      const result = await authService.requestPasswordReset(req.body);
+      return res.status(200).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async verifyPasswordResetOtp(req, res, next) {
+    try {
+      const result = await authService.verifyPasswordResetOtp(req.body);
+      return res.status(200).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async resetPassword(req, res, next) {
+    try {
+      const result = await authService.resetPassword(req.body);
+      return res.status(200).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  }
 }
 
 module.exports = new AuthController();

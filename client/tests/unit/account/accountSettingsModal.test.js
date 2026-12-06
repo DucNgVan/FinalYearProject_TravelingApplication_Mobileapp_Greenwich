@@ -59,7 +59,7 @@ describe('TDD RED Phase: AccountSettingsModal (Profile Info, Phone, Email, Passw
     expect(mockUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         fullName: 'Nguyen Van Duc',
-        phone: '0987654321',
+        phone: '+84987654321',
       })
     );
   });

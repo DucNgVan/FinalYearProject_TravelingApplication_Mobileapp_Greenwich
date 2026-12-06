@@ -1,9 +1,27 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
+
+function logMongoWarn(op, err) {
+  if (process.env.NODE_ENV !== 'test') {
+    console.warn(`[FeedRepository] MongoDB ${op} failed, falling back to memory:`, err.message);
+  }
+}
 
 class FeedRepository {
   constructor() {
+    this.memoryModel = null;
     this.posts = [];
     this.memoriesByTrip = new Map();
+  }
+
+  setModel(tripMemoryModel) {
+    this.memoryModel = tripMemoryModel || null;
+  }
+
+  isMongoReady() {
+    return Boolean(
+      this.memoryModel && mongoose.connection && mongoose.connection.readyState === 1
+    );
   }
 
   async listPosts({ limit = 50 } = {}) {
@@ -75,34 +93,99 @@ class FeedRepository {
   }
 
   async listMemories(tripId) {
-    return this.memoriesByTrip.get(String(tripId)) || [];
+    const key = String(tripId);
+    if (this.isMongoReady()) {
+      try {
+        return await this.memoryModel.find({ tripId: key }).sort({ createdAt: -1 }).lean();
+      } catch (err) {
+        logMongoWarn('listMemories', err);
+      }
+    }
+    return this.memoriesByTrip.get(key) || [];
   }
 
   async createMemory(tripId, payload) {
     const key = String(tripId);
-    if (!this.memoriesByTrip.has(key)) {
-      this.memoriesByTrip.set(key, []);
-    }
     const memory = {
       id: payload.id || `mem-${crypto.randomBytes(6).toString('hex')}`,
       tripId: key,
+      stopId: payload.stopId ? String(payload.stopId) : null,
+      dayNumber:
+        payload.dayNumber !== undefined && payload.dayNumber !== null
+          ? Number(payload.dayNumber)
+          : null,
       authorId: payload.authorId || 'guest',
       authorName: payload.authorName || 'Nomadix Explorer',
       photoUri: payload.photoUri || null,
       note: payload.note || '',
       locationName: payload.locationName || 'Pinned GPS Location',
+      city: payload.city || '',
+      category: payload.category || 'Sights',
       address: payload.address || '',
       lat: payload.lat !== undefined && payload.lat !== null ? Number(payload.lat) : null,
       lng: payload.lng !== undefined && payload.lng !== null ? Number(payload.lng) : null,
+      visibility: payload.visibility === 'PUBLIC_BLUEPRINT' ? 'PUBLIC_BLUEPRINT' : 'PRIVATE',
+      allowAnonymousPoiPhoto: Boolean(payload.allowAnonymousPoiPhoto),
+      poiVerifiedAt: payload.allowAnonymousPoiPhoto ? new Date().toISOString() : null,
       createdAt: payload.createdAt || new Date().toISOString(),
     };
-    const list = this.memoriesByTrip.get(key);
-    list.unshift(memory);
+
+    if (this.isMongoReady()) {
+      try {
+        const created = await this.memoryModel.create(memory);
+        return created.toObject();
+      } catch (err) {
+        logMongoWarn('createMemory', err);
+      }
+    }
+
+    if (!this.memoriesByTrip.has(key)) {
+      this.memoriesByTrip.set(key, []);
+    }
+    this.memoriesByTrip.get(key).unshift(memory);
     return memory;
+  }
+
+  async updateMemoryPrivacy(tripId, memoryId, patch = {}) {
+    const key = String(tripId);
+    const updateFields = {};
+    if (patch.visibility === 'PRIVATE' || patch.visibility === 'PUBLIC_BLUEPRINT') {
+      updateFields.visibility = patch.visibility;
+    }
+    if (typeof patch.allowAnonymousPoiPhoto === 'boolean') {
+      updateFields.allowAnonymousPoiPhoto = patch.allowAnonymousPoiPhoto;
+      updateFields.poiVerifiedAt = patch.allowAnonymousPoiPhoto ? new Date().toISOString() : null;
+    }
+
+    if (this.isMongoReady()) {
+      try {
+        const updated = await this.memoryModel
+          .findOneAndUpdate({ tripId: key, id: memoryId }, { $set: updateFields }, { new: true })
+          .lean();
+        if (updated) return updated;
+      } catch (err) {
+        logMongoWarn('updateMemoryPrivacy', err);
+      }
+    }
+
+    const list = this.memoriesByTrip.get(key) || [];
+    const target = list.find((m) => m.id === memoryId);
+    if (!target) return null;
+    Object.assign(target, updateFields);
+    return target;
   }
 
   async deleteMemory(tripId, memoryId) {
     const key = String(tripId);
+    if (this.isMongoReady()) {
+      try {
+        const res = await this.memoryModel.deleteOne({ tripId: key, id: memoryId });
+        if (res && res.deletedCount > 0) return true;
+      } catch (err) {
+        logMongoWarn('deleteMemory', err);
+      }
+    }
+
     const list = this.memoriesByTrip.get(key) || [];
     const idx = list.findIndex((m) => m.id === memoryId);
     if (idx === -1) return false;

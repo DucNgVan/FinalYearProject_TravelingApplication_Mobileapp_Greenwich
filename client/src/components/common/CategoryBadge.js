@@ -1,32 +1,39 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { colors } from '../../theme/colors';
+import { useThemeStore } from '../../stores/theme.store';
+import LucideIcon from './LucideIcon';
 
 const CATEGORY_CONFIG = {
   flights: {
     bg: colors.sky50 || '#F0F9FF',
+    darkBg: '#1E293B',
     color: colors.sky500 || '#0EA5E9',
-    glyph: '✈️',
+    icon: 'plane',
   },
   hotels: {
     bg: colors.orange50 || '#FFF7ED',
+    darkBg: '#1E293B',
     color: colors.orange500 || '#F97316',
-    glyph: '🏨',
+    icon: 'hotel',
   },
   home: {
     bg: colors.amber50 || '#FFFBEB',
+    darkBg: '#1E293B',
     color: colors.amber400 || '#FBBF24',
-    glyph: '⚡',
+    icon: 'zap',
   },
   plan: {
     bg: colors.planBadgeBg || '#F1F5F9',
+    darkBg: '#1E293B',
     color: colors.planBadge || '#475569',
-    glyph: '🗺️',
+    icon: 'map',
   },
   group: {
     bg: colors.emerald50 || '#ECFDF5',
+    darkBg: '#1E293B',
     color: colors.emerald500 || '#2E7D5B',
-    glyph: '👥',
+    icon: 'users',
   },
 };
 
@@ -37,6 +44,8 @@ export default function CategoryBadge({
   size = 48,
   style,
 }) {
+  const { mode, colors: themeColors } = useThemeStore();
+  const isDark = mode === 'dark';
   const config = CATEGORY_CONFIG[category] || CATEGORY_CONFIG.flights;
   const Container = onPress ? TouchableOpacity : View;
 
@@ -45,6 +54,8 @@ export default function CategoryBadge({
       style={[styles.container, style]}
       onPress={onPress}
       activeOpacity={0.7}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={label || category}
       testID={`category-badge-${category}`}
     >
       <View
@@ -55,16 +66,19 @@ export default function CategoryBadge({
             width: size,
             height: size,
             borderRadius: size / 2,
-            backgroundColor: config.bg,
+            backgroundColor: isDark ? config.darkBg : config.bg,
           },
         ]}
       >
-        <Text style={[styles.glyph, { color: config.color, fontSize: size * 0.45 }]}>
-          {config.glyph}
-        </Text>
+        <LucideIcon name={config.icon} size={Math.round(size * 0.45)} color={config.color} />
       </View>
       {label ? (
-        <Text style={[styles.label, { color: colors.slate800 || '#1E293B' }]}>
+        <Text
+          style={[
+            styles.label,
+            { color: themeColors?.text || (isDark ? '#F8FAFC' : colors.slate800 || '#1E293B') },
+          ]}
+        >
           {label}
         </Text>
       ) : null}
@@ -87,11 +101,8 @@ const styles = StyleSheet.create({
     shadowRadius: 2,
     elevation: 1,
   },
-  glyph: {
-    fontWeight: 'bold',
-  },
   label: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     textAlign: 'center',
   },

@@ -5,7 +5,9 @@ import { typography } from '../../theme/typography';
 import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
 import NomadixLoadingModal from '../../components/common/NomadixLoadingModal';
+import ServerStatusBanner from '../../components/common/ServerStatusBanner';
 import { useAuthStore } from '../../stores/auth.store';
+import { useConnectivityStore } from '../../stores/connectivity.store';
 import { useThemeStore } from '../../stores/theme.store';
 import { useGoogleOAuth } from '../../utils/googleAuth.util';
 
@@ -19,6 +21,8 @@ export default function LoginScreen({ navigation }) {
   const [googleError, setGoogleError] = useState('');
 
   const { login, loginWithGoogle, continueAsGuest, isLoading, error: authError } = useAuthStore();
+  const serverStatus = useConnectivityStore((s) => s.status);
+  const setOfflineFromError = useConnectivityStore((s) => s.setOfflineFromError);
   const { promptGoogleSignIn } = useGoogleOAuth();
 
   const validate = () => {
@@ -43,11 +47,17 @@ export default function LoginScreen({ navigation }) {
   };
 
   const handleSubmit = async () => {
+    if (serverStatus === 'offline') {
+      return;
+    }
     if (!validate()) return;
 
     try {
       await login(email.trim(), password);
-    } catch {
+    } catch (err) {
+      if (err?.code === 'SERVER_UNREACHABLE') {
+        setOfflineFromError(err.message);
+      }
       // Auth error handled by store
     }
   };
@@ -112,6 +122,7 @@ export default function LoginScreen({ navigation }) {
 
           {/* Form Card Anchored at Bottom */}
           <View testID="login-card" style={[styles.card, { backgroundColor: themeColors.card, borderColor: themeColors.border }]}>
+            <ServerStatusBanner />
             <Input
               label="Email Address"
               placeholder="Enter your email (e.g. traveler@example.com)"
@@ -135,6 +146,16 @@ export default function LoginScreen({ navigation }) {
               secureTextEntry
               error={passwordError}
             />
+
+            <TouchableOpacity
+              testID="login-forgot-password-btn"
+              onPress={() => navigation?.navigate?.('ForgotPassword')}
+              style={{ alignSelf: 'flex-end', marginBottom: 10, marginTop: -4 }}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '600', color: themeColors.text }}>
+                Forgot Password?
+              </Text>
+            </TouchableOpacity>
 
             {authError ? <Text style={styles.authError}>{authError}</Text> : null}
             {googleError ? <Text style={styles.authError}>{googleError}</Text> : null}

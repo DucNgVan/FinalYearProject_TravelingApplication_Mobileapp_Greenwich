@@ -97,6 +97,8 @@ export default function CalendarPickerModal({
     onClose?.();
   };
 
+  if (!visible) return null;
+
   return (
     <Modal
       visible={visible}

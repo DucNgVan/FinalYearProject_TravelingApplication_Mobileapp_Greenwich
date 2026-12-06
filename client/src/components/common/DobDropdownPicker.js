@@ -165,12 +165,13 @@ export default function DobDropdownPicker({
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
       {/* Dropdown Options Modal */}
-      <Modal
-        visible={activePicker !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setActivePicker(null)}
-      >
+      {activePicker !== null ? (
+        <Modal
+          visible={true}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setActivePicker(null)}
+        >
         <TouchableOpacity
           style={styles.modalOverlay}
           activeOpacity={1}
@@ -257,7 +258,8 @@ export default function DobDropdownPicker({
             </ScrollView>
           </View>
         </TouchableOpacity>
-      </Modal>
+        </Modal>
+      ) : null}
     </View>
   );
 }

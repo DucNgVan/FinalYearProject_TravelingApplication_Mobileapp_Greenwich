@@ -8,6 +8,14 @@ class CacheService {
     this.memoryStore = new Map();
   }
 
+  setClient(redisClient) {
+    this.redis = redisClient || null;
+  }
+
+  isRedisReady() {
+    return Boolean(this.redis && (!this.redis.status || this.redis.status === 'ready'));
+  }
+
   getFlightKey({ origin, destination, departureDate, passengers = 1, cabinClass = 'ECONOMY' }) {
     const o = origin.toUpperCase().trim();
     const d = destination.toUpperCase().trim();
@@ -21,12 +29,14 @@ class CacheService {
   }
 
   async get(key) {
-    if (this.redis) {
+    if (this.isRedisReady()) {
       try {
         const val = await this.redis.get(key);
         return val ? JSON.parse(val) : null;
       } catch (err) {
-        // Fallback to memoryStore
+        if (process.env.NODE_ENV !== 'test') {
+          console.warn('[CacheService] Redis GET error, falling back to memory:', err.message);
+        }
       }
     }
 
@@ -42,12 +52,14 @@ class CacheService {
   }
 
   async set(key, value, ttlSeconds = 1800) {
-    if (this.redis) {
+    if (this.isRedisReady()) {
       try {
         await this.redis.set(key, JSON.stringify(value), 'EX', ttlSeconds);
         return;
       } catch (err) {
-        // Fallback to memoryStore
+        if (process.env.NODE_ENV !== 'test') {
+          console.warn('[CacheService] Redis SET error, falling back to memory:', err.message);
+        }
       }
     }
 

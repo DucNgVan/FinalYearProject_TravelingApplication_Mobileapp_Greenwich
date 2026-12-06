@@ -10,6 +10,9 @@ const {
   updateProfileSchema,
   sendOtpSchema,
   verifyOtpSchema,
+  forgotPasswordRequestSchema,
+  forgotPasswordVerifySchema,
+  forgotPasswordResetSchema,
 } = require('../middlewares/validate.middleware');
 
 router.post('/send-otp', validate(sendOtpSchema), (req, res, next) => {
@@ -73,5 +76,23 @@ router.get('/google/callback', (req, res) => {
 router.put('/profile', authenticate, validate(updateProfileSchema), (req, res, next) => {
   authController.updateProfile(req, res, next);
 });
+
+router.post(
+  '/forgot-password/request',
+  validate(forgotPasswordRequestSchema),
+  (req, res, next) => authController.requestPasswordReset(req, res, next)
+);
+
+router.post(
+  '/forgot-password/verify',
+  validate(forgotPasswordVerifySchema),
+  (req, res, next) => authController.verifyPasswordResetOtp(req, res, next)
+);
+
+router.post(
+  '/forgot-password/reset',
+  validate(forgotPasswordResetSchema),
+  (req, res, next) => authController.resetPassword(req, res, next)
+);
 
 module.exports = router;

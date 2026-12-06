@@ -8,11 +8,14 @@ import {
   StyleSheet,
   Alert,
   Image,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useAuthStore } from '../../stores/auth.store';
 import { useThemeStore } from '../../stores/theme.store';
 import { ChevronLeftIcon, CheckIcon } from '../../components/common/NomadixIcons';
 import { REDESIGN_THEME } from '../../theme/designTokens';
+import PhoneNumberInput from '../../components/common/PhoneNumberInput';
 
 export default function AccountSettingsModal({ visible, onClose }) {
   const { user, updateProfile, changePassword } = useAuthStore();
@@ -74,7 +77,11 @@ export default function AccountSettingsModal({ visible, onClose }) {
   const inputBg = isDark ? '#121316' : '#FAFAFA';
 
   return (
-    <View testID="subscreen-account" style={[styles.container, { backgroundColor: bg }]}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      testID="subscreen-account"
+      style={[styles.container, { backgroundColor: bg }]}
+    >
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -130,14 +137,11 @@ export default function AccountSettingsModal({ visible, onClose }) {
           <Text style={[styles.sectionTitle, { color: textMuted }]}>CONTACT DETAILS</Text>
           <View style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
             <View style={styles.inputGroup}>
-              <Text style={[styles.label, { color: textMuted }]}>Phone Number</Text>
-              <TextInput
-                style={[styles.input, { backgroundColor: inputBg, color: textColor, borderColor }]}
+              <PhoneNumberInput
+                label="Phone Number"
                 value={phone}
                 onChangeText={setPhone}
                 placeholder="Enter phone number"
-                keyboardType="phone-pad"
-                placeholderTextColor={textMuted}
               />
             </View>
 
@@ -215,7 +219,7 @@ export default function AccountSettingsModal({ visible, onClose }) {
             )}
           </TouchableOpacity>
         </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

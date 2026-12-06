@@ -1,7 +1,10 @@
+const crypto = require('crypto');
 const userRepository = require('../repositories/user.repository');
+const socialRepository = require('../repositories/social.repository');
 const otpService = require('./otp.service');
 const { hashPassword, comparePassword } = require('../utils/password.util');
 const { generateAccessToken, generateRefreshToken } = require('./token.service');
+const { normalizePhoneE164 } = require('../utils/phone.util');
 
 class AuthService {
   async sendOtp({ identifier, type = 'email' }) {
@@ -106,6 +109,15 @@ class AuthService {
       throw err;
     }
 
+    // Tier 3 Enforcement Check: Full Account Suspension blocks login; SOCIAL_BAN still allows login for Tickets/Bookings!
+    const sanction = await socialRepository.getUserSanction(user.id);
+    if (sanction?.accountSuspended || user.is_active === false) {
+      const err = new Error('Your account has been suspended due to a severe safety violation. Contact support for existing booking records.');
+      err.code = 'ACCOUNT_SUSPENDED';
+      err.statusCode = 403;
+      throw err;
+    }
+
     const { rawToken, tokenHash } = generateRefreshToken();
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     await userRepository.saveRefreshToken({
@@ -131,6 +143,7 @@ class AuthService {
         role: user.role,
         xp: user.xp,
         level: user.level,
+        socialStatus: sanction?.socialBanned ? 'SOCIAL_BANNED' : 'ACTIVE',
       },
       accessToken,
       refreshToken: rawToken,
@@ -320,6 +333,100 @@ class AuthService {
         xp: updated.xp || 0,
         level: updated.level || 1,
       },
+    };
+  }
+
+  async requestPasswordReset({ phoneNumber }) {
+    const normalizedPhone = normalizePhoneE164(phoneNumber);
+    if (!normalizedPhone || normalizedPhone.length < 10) {
+      const err = new Error('Please enter a valid phone number');
+      err.code = 'INVALID_PHONE_NUMBER';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const user = await userRepository.findByPhoneNumber(normalizedPhone);
+    if (!user) {
+      const err = new Error('No account found with this phone number');
+      err.code = 'PHONE_NOT_FOUND';
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const otpKey = `pwdreset:${normalizedPhone}`;
+    const result = await otpService.generateAndStoreOtp(otpKey, 'phone');
+
+    return {
+      phoneNumber: normalizedPhone,
+      expiresInSeconds: result.expiresInSeconds,
+      cooldownSeconds: result.cooldownSeconds,
+      devOtp: process.env.NODE_ENV !== 'production' ? result.otp : undefined,
+    };
+  }
+
+  async verifyPasswordResetOtp({ phoneNumber, otp }) {
+    const normalizedPhone = normalizePhoneE164(phoneNumber);
+    const user = await userRepository.findByPhoneNumber(normalizedPhone);
+    if (!user) {
+      const err = new Error('Invalid or expired OTP code');
+      err.code = 'INVALID_OTP';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const otpKey = `pwdreset:${normalizedPhone}`;
+    const isValid = await otpService.verifyOtp(otpKey, otp);
+    if (!isValid) {
+      const err = new Error('Invalid or expired OTP code');
+      err.code = 'INVALID_OTP';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const rawResetToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawResetToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+
+    await userRepository.savePasswordResetToken({
+      userId: user.id,
+      tokenHash,
+      expiresAt,
+    });
+
+    return {
+      verified: true,
+      resetToken: rawResetToken,
+      expiresInSeconds: 900,
+    };
+  }
+
+  async resetPassword({ resetToken, newPassword }) {
+    const pwd = String(newPassword || '');
+    if (pwd.length < 8 || !/[A-Z]/.test(pwd) || !/[!@#$%^&*(),.?":{}|<>_~`\-+=\\[\]\\/]/.test(pwd)) {
+      const err = new Error(
+        'Password must be at least 8 characters and include 1 uppercase letter and 1 special character'
+      );
+      err.code = 'WEAK_PASSWORD';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(String(resetToken || '')).digest('hex');
+    const consumed = await userRepository.consumePasswordResetToken(tokenHash);
+    if (!consumed) {
+      const err = new Error('Reset token is invalid, expired, or already used');
+      err.code = 'INVALID_RESET_TOKEN';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const passwordHash = await hashPassword(pwd);
+    await userRepository.updatePassword(consumed.user_id, passwordHash);
+    await userRepository.revokeAllRefreshTokens(consumed.user_id);
+
+    return {
+      reset: true,
+      message: 'Password has been reset successfully. Please sign in with your new password.',
     };
   }
 }

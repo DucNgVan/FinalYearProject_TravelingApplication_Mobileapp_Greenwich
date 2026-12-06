@@ -7,6 +7,8 @@ import {
   StyleSheet,
   ScrollView,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { usePaymentStore } from '../../stores/payment.store';
 import { useThemeStore } from '../../stores/theme.store';
@@ -107,7 +109,11 @@ const PaymentCardsModal = ({ visible, onClose }) => {
   const inputBg = isDark ? '#0E1B2C' : '#FAFAFA';
 
   return (
-    <View testID="subscreen-payment" style={[styles.container, { backgroundColor: bg }]}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      testID="subscreen-payment"
+      style={[styles.container, { backgroundColor: bg }]}
+    >
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -353,7 +359,7 @@ const PaymentCardsModal = ({ visible, onClose }) => {
           </View>
         )}
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 };
 

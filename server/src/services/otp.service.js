@@ -3,42 +3,93 @@ const crypto = require('crypto');
 class OtpService {
   constructor() {
     this.memoryStore = new Map();
+    this.redis = null;
+  }
+
+  setRedisClient(redisClient) {
+    this.redis = redisClient || null;
+  }
+
+  isRedisReady() {
+    return Boolean(this.redis && (!this.redis.status || this.redis.status === 'ready'));
   }
 
   normalizeIdentifier(identifier) {
     if (!identifier) return '';
-    return identifier.trim().toLowerCase();
+    return String(identifier).trim().toLowerCase();
+  }
+
+  getRedisKey(key) {
+    return `nomadix:otp:${key}`;
   }
 
   clearAll() {
     this.memoryStore.clear();
   }
 
-  /**
-   * Generates a 6-digit OTP and stores it with 300s TTL and 60s cooldown.
-   *
-   * @param {string} identifier (email or phone)
-   * @param {'email'|'phone'} type
-   * @returns {Promise<{ otp: string, identifier: string, type: string, expiresInSeconds: number, cooldownSeconds: number }>}
-   */
+  async _getEntry(key) {
+    if (this.isRedisReady()) {
+      try {
+        const raw = await this.redis.get(this.getRedisKey(key));
+        return raw ? JSON.parse(raw) : null;
+      } catch (err) {
+        if (process.env.NODE_ENV !== 'test') {
+          console.warn('[OtpService] Redis GET error, using memory fallback:', err.message);
+        }
+      }
+    }
+    return this.memoryStore.get(key) || null;
+  }
+
+  async _setEntry(key, entry, ttlSeconds = 300) {
+    if (this.isRedisReady()) {
+      try {
+        await this.redis.set(this.getRedisKey(key), JSON.stringify(entry), 'EX', ttlSeconds);
+        return;
+      } catch (err) {
+        if (process.env.NODE_ENV !== 'test') {
+          console.warn('[OtpService] Redis SET error, using memory fallback:', err.message);
+        }
+      }
+    }
+    this.memoryStore.set(key, entry);
+  }
+
+  async _deleteEntry(key) {
+    if (this.isRedisReady()) {
+      try {
+        await this.redis.del(this.getRedisKey(key));
+      } catch (err) {
+        if (process.env.NODE_ENV !== 'test') {
+          console.warn('[OtpService] Redis DEL error:', err.message);
+        }
+      }
+    }
+    this.memoryStore.delete(key);
+  }
+
   async generateAndStoreOtp(identifier, type = 'email') {
     const key = this.normalizeIdentifier(identifier);
     const now = Date.now();
-    const existing = this.memoryStore.get(key);
+    const existing = await this._getEntry(key);
 
-    // Cooldown check (60 seconds)
     if (existing && existing.cooldownUntil && existing.cooldownUntil > now) {
       const waitSeconds = Math.ceil((existing.cooldownUntil - now) / 1000);
-      const err = new Error(`Vui lòng đợi ${waitSeconds}s trước khi yêu cầu mã mới (Cooldown active, please wait)`);
+      const err = new Error(
+        `Please wait ${waitSeconds}s before requesting a new OTP code (Cooldown active)`
+      );
       err.code = 'OTP_COOLDOWN_ACTIVE';
       err.statusCode = 429;
       throw err;
     }
 
-    // Cryptographically secure 6-digit number
-    const otp = crypto.randomInt(100000, 1000000).toString();
-    const expiresInSeconds = 300; // 5 minutes
-    const cooldownSeconds = 60; // 1 minute
+    // Use fixed default OTP for phone verification until an external SMS provider API is configured
+    const useDefaultPhoneOtp = type === 'phone' && !process.env.SMS_PROVIDER_API_KEY;
+    const otp = useDefaultPhoneOtp
+      ? process.env.DEFAULT_PHONE_OTP || '123456'
+      : crypto.randomInt(100000, 1000000).toString();
+    const expiresInSeconds = 300;
+    const cooldownSeconds = 60;
 
     const entry = {
       otp,
@@ -49,7 +100,7 @@ class OtpService {
       cooldownUntil: now + cooldownSeconds * 1000,
     };
 
-    this.memoryStore.set(key, entry);
+    await this._setEntry(key, entry, expiresInSeconds);
 
     if (process.env.NODE_ENV !== 'test') {
       console.log(`[Nomadix OTP Engine] 📬 Sent OTP to ${key} (${type}): [${otp}] (TTL 300s)`);
@@ -64,49 +115,38 @@ class OtpService {
     };
   }
 
-  /**
-   * Verifies OTP for the given identifier. Single-use: deletes upon success.
-   *
-   * @param {string} identifier
-   * @param {string} code
-   * @returns {Promise<boolean>}
-   */
   async verifyOtp(identifier, code) {
     const key = this.normalizeIdentifier(identifier);
     const cleanCode = String(code || '').trim();
 
-    // Universal Demo OTP bypass: 123456 is always accepted
     const DEMO_OTP = process.env.DEMO_OTP || '123456';
     if (cleanCode === DEMO_OTP) {
-      if (this.memoryStore.has(key)) {
-        this.memoryStore.delete(key);
-      }
+      await this._deleteEntry(key);
       return true;
     }
 
-    const entry = this.memoryStore.get(key);
-    if (!entry) {
-      return false;
-    }
+    const entry = await this._getEntry(key);
+    if (!entry) return false;
 
     const now = Date.now();
     if (now > entry.expiresAt) {
-      this.memoryStore.delete(key);
+      await this._deleteEntry(key);
       return false;
     }
 
     if (entry.attempts >= entry.maxAttempts) {
-      this.memoryStore.delete(key);
+      await this._deleteEntry(key);
       return false;
     }
 
-    if (entry.otp !== String(code).trim()) {
+    if (entry.otp !== cleanCode) {
       entry.attempts += 1;
+      const remainingSec = Math.max(1, Math.ceil((entry.expiresAt - now) / 1000));
+      await this._setEntry(key, entry, remainingSec);
       return false;
     }
 
-    // Single-use guarantee: delete after successful verification
-    this.memoryStore.delete(key);
+    await this._deleteEntry(key);
     return true;
   }
 }

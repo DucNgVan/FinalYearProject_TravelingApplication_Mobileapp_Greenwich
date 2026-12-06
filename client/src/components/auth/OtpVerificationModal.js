@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useThemeStore } from '../../stores/theme.store';
 import { colors } from '../../theme/colors';
+import LucideIcon from '../common/LucideIcon';
 import { typography } from '../../theme/typography';
 
 export default function OtpVerificationModal({
@@ -71,6 +72,8 @@ export default function OtpVerificationModal({
     }
   };
 
+  if (!visible) return null;
+
   return (
     <Modal
       visible={visible}
@@ -87,7 +90,7 @@ export default function OtpVerificationModal({
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.iconCircle}>
-              <Text style={styles.iconText}>🔐</Text>
+              <LucideIcon name="lock" size={24} color="#0E1B2C" />
             </View>
             <Text style={styles.title}>Account Verification</Text>
             <Text style={styles.subtitle}>
@@ -106,14 +109,21 @@ export default function OtpVerificationModal({
                 onPress={() => onChannelChange && onChannelChange('email')}
                 activeOpacity={0.8}
               >
-                <Text
-                  style={[
-                    styles.modalChannelBtnText,
-                    channel === 'email' && styles.modalChannelBtnTextActive,
-                  ]}
-                >
-                  ✉️ Email
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <LucideIcon
+                    name="mail"
+                    size={14}
+                    color={channel === 'email' ? '#FFFFFF' : '#475569'}
+                  />
+                  <Text
+                    style={[
+                      styles.modalChannelBtnText,
+                      channel === 'email' && styles.modalChannelBtnTextActive,
+                    ]}
+                  >
+                    Email
+                  </Text>
+                </View>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -125,14 +135,21 @@ export default function OtpVerificationModal({
                 onPress={() => onChannelChange && onChannelChange('phone')}
                 activeOpacity={0.8}
               >
-                <Text
-                  style={[
-                    styles.modalChannelBtnText,
-                    channel === 'phone' && styles.modalChannelBtnTextActive,
-                  ]}
-                >
-                  📱 SMS
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <LucideIcon
+                    name="smartphone"
+                    size={14}
+                    color={channel === 'phone' ? '#FFFFFF' : '#475569'}
+                  />
+                  <Text
+                    style={[
+                      styles.modalChannelBtnText,
+                      channel === 'phone' && styles.modalChannelBtnTextActive,
+                    ]}
+                  >
+                    SMS
+                  </Text>
+                </View>
               </TouchableOpacity>
             </View>
 
@@ -143,7 +160,10 @@ export default function OtpVerificationModal({
                 onPress={() => setOtp(effectiveDevOtp)}
                 activeOpacity={0.8}
               >
-                <Text style={styles.devBannerText}>⚡ [DEMO OTP]: {effectiveDevOtp} (Tap to auto-fill)</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <LucideIcon name="zap" size={14} color="#92400E" />
+                  <Text style={styles.devBannerText}>[DEMO OTP]: {effectiveDevOtp} (Tap to auto-fill)</Text>
+                </View>
               </TouchableOpacity>
             ) : null}
           </View>

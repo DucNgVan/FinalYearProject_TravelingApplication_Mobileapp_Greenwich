@@ -13,8 +13,11 @@ import { typography } from '../../theme/typography';
 import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
 import DobDropdownPicker from '../../components/common/DobDropdownPicker';
+import PhoneNumberInput from '../../components/common/PhoneNumberInput';
 import OtpVerificationModal from '../../components/auth/OtpVerificationModal';
+import ServerStatusBanner from '../../components/common/ServerStatusBanner';
 import { useAuthStore } from '../../stores/auth.store';
+import { useConnectivityStore } from '../../stores/connectivity.store';
 import { useThemeStore } from '../../stores/theme.store';
 import { useGoogleOAuth } from '../../utils/googleAuth.util';
 
@@ -43,6 +46,8 @@ export default function RegisterScreen({ navigation }) {
   const [googleError, setGoogleError] = useState('');
 
   const { register, loginWithGoogle, sendOtp, isLoading, error: authError } = useAuthStore();
+  const serverStatus = useConnectivityStore((s) => s.status);
+  const setOfflineFromError = useConnectivityStore((s) => s.setOfflineFromError);
   const { promptGoogleSignIn } = useGoogleOAuth();
 
   // Password Strength Criteria Helpers
@@ -107,6 +112,9 @@ export default function RegisterScreen({ navigation }) {
   };
 
   const handleSubmit = async () => {
+    if (serverStatus === 'offline') {
+      return;
+    }
     if (!validate()) return;
 
     const payload = {
@@ -135,6 +143,9 @@ export default function RegisterScreen({ navigation }) {
         }
         return;
       } catch (err) {
+        if (err?.code === 'SERVER_UNREACHABLE') {
+          setOfflineFromError(err.message);
+        }
         setOtpError(err.message || 'Unable to send verification code');
         Alert.alert('OTP Delivery Error', err.message || 'Unable to send verification code');
         return;
@@ -248,6 +259,7 @@ export default function RegisterScreen({ navigation }) {
               { backgroundColor: themeColors.card, borderColor: themeColors.border },
             ]}
           >
+            <ServerStatusBanner />
             {/* 1. Full Name */}
             <Input
               label="Full Name"
@@ -266,8 +278,8 @@ export default function RegisterScreen({ navigation }) {
               onChangeDate={setDateOfBirth}
             />
 
-            {/* 3. Phone Number */}
-            <Input
+            {/* 3. Phone Number with Auto-Detect Country Flag & Dropdown */}
+            <PhoneNumberInput
               label="Phone Number"
               placeholder="Phone Number (e.g. +84 912 345 678)"
               value={phoneNumber}
@@ -275,7 +287,6 @@ export default function RegisterScreen({ navigation }) {
                 setPhoneNumber(text);
                 if (phoneError) setPhoneError('');
               }}
-              keyboardType="phone-pad"
               error={phoneError}
             />
 

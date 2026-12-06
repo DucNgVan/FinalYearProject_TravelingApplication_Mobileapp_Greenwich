@@ -7,10 +7,19 @@ const Redis = require('ioredis');
 
 const userRepository = require('../repositories/user.repository');
 const expenseRepository = require('../repositories/expense.repository');
+const gamificationRepository = require('../repositories/gamification.repository');
 const itineraryRepository = require('../repositories/itinerary.repository');
 const ItineraryModel = require('../models/itinerary.model');
 const socialRepository = require('../repositories/social.repository');
 const SocialModels = require('../models/social.model');
+const forumRepository = require('../repositories/forum.repository');
+const { ForumQuestionModel, ModerationReportModel } = require('../models/forum.model');
+const feedRepository = require('../repositories/feed.repository');
+const placeUgcRepository = require('../repositories/placeUgc.repository');
+const supportRepository = require('../repositories/support.repository');
+const { TripMemoryModel, UgcPlaceModel, SupportTicketModel } = require('../models/community.model');
+const cacheService = require('../services/cache.service');
+const otpService = require('../services/otp.service');
 
 class DatabaseConnectionManager {
   constructor() {
@@ -67,6 +76,7 @@ class DatabaseConnectionManager {
         this.pgPool = candidatePool;
         userRepository.setPool(this.pgPool);
         expenseRepository.setPool(this.pgPool);
+        gamificationRepository.setPool(this.pgPool);
         return this.pgPool;
       } catch (_) {
         try {
@@ -79,6 +89,7 @@ class DatabaseConnectionManager {
     this.pgPool = this.createEmbeddedStandbyPool();
     userRepository.setPool(null);
     expenseRepository.setPool(null);
+    gamificationRepository.setPool(null);
     return this.pgPool;
   }
 
@@ -99,9 +110,13 @@ class DatabaseConnectionManager {
       });
     }
 
-    // Wire models to repositories
+    // Wire MongoDB models to all document repositories
     itineraryRepository.setModel(ItineraryModel);
     socialRepository.setModels(SocialModels);
+    forumRepository.setModels(ForumQuestionModel, ModerationReportModel);
+    feedRepository.setModel(TripMemoryModel);
+    placeUgcRepository.setModels(UgcPlaceModel);
+    supportRepository.setModel(SupportTicketModel);
 
     // 3. Initialize Redis Client
     if (!this.redisClient) {
@@ -123,6 +138,8 @@ class DatabaseConnectionManager {
 
       await this.redisClient.connect();
       await this.redisClient.ping();
+      cacheService.setClient(this.redisClient);
+      otpService.setRedisClient(this.redisClient);
     }
 
     this.isConnected = true;
@@ -214,11 +231,18 @@ class DatabaseConnectionManager {
       this.redisClient = null;
     }
 
-    // Reset repos
+    // Reset repos & caches
     userRepository.setPool(null);
     expenseRepository.setPool(null);
+    gamificationRepository.setPool(null);
     itineraryRepository.setModel(null);
     socialRepository.setModels(null);
+    forumRepository.setModels(null, null);
+    feedRepository.setModel(null);
+    placeUgcRepository.setModels(null);
+    supportRepository.setModel(null);
+    cacheService.setClient(null);
+    otpService.setRedisClient(null);
 
     this.isConnected = false;
   }

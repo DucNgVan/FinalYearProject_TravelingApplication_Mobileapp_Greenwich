@@ -128,4 +128,6 @@ export const usePaymentStore = create((set, get) => ({
     }
     return intent;
   },
+
+  resetPayments: () => set({ cards: [], savedCards: [], selectedCardId: null }),
 }));
