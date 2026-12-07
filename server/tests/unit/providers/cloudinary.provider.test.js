@@ -70,4 +70,36 @@ describe('Unit Test: CloudinaryProvider (Real Multipart Upload & CDN Integration
 
     expect(result.receiptUrl).toContain('dinner.webp');
   });
+
+  it('RED-CLD-04: should perform signed Cloudinary upload with api_key, timestamp and SHA-1 signature when upload_preset is absent', async () => {
+    delete process.env.CLOUDINARY_UPLOAD_PRESET;
+    process.env.CLOUDINARY_CLOUD_NAME = 'nomadix-signed-cloud';
+    process.env.CLOUDINARY_API_KEY = 'test-api-key-123';
+    process.env.CLOUDINARY_API_SECRET = 'test-api-secret-xyz';
+
+    const mockResponse = {
+      secure_url: 'https://res.cloudinary.com/nomadix-signed-cloud/image/upload/v999/nomadix/receipts/social-u1/photo.jpg',
+      public_id: 'nomadix/receipts/social-u1/photo',
+    };
+
+    globalThis.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue(mockResponse),
+    });
+
+    const result = await cloudinaryProvider.uploadReceipt({
+      tripId: 'social-u1',
+      fileData: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      fileName: 'photo.jpg',
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    const [calledUrl, calledOpts] = globalThis.fetch.mock.calls[0];
+    expect(calledUrl).toBe('https://api.cloudinary.com/v1_1/nomadix-signed-cloud/image/upload');
+    const bodyParams = calledOpts.body;
+    expect(bodyParams.get('api_key')).toBe('test-api-key-123');
+    expect(bodyParams.get('timestamp')).toMatch(/^\d+$/);
+    expect(bodyParams.get('signature')).toMatch(/^[a-f0-9]{40}$/);
+    expect(result.receiptUrl).toBe(mockResponse.secure_url);
+  });
 });

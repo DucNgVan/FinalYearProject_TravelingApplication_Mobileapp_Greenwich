@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const MediaSchema = new mongoose.Schema(
   {
     url: { type: String, required: true },
+    mediaType: { type: String, enum: ['IMAGE', 'VIDEO'], default: 'IMAGE' },
     width: { type: Number, default: 1080 },
     height: { type: Number, default: 1350 },
     exifStripped: { type: Boolean, default: true },
@@ -28,6 +29,15 @@ const SocialPostSchema = new mongoose.Schema(
     authorName: { type: String, required: true },
     authorAvatar: { type: String, default: 'NT' },
     isKol: { type: Boolean, default: false },
+    postType: {
+      type: String,
+      enum: ['MOMENT', 'PLAN'],
+      default: 'MOMENT',
+      index: true,
+    },
+    sharedPlan: { type: mongoose.Schema.Types.Mixed, default: null },
+    clonedBy: { type: [String], default: [] },
+    cloneCount: { type: Number, default: 0 },
     caption: { type: String, required: true },
     category: {
       type: String,
@@ -89,7 +99,7 @@ const MessageSchema = new mongoose.Schema(
     senderName: { type: String, default: 'Traveler' },
     type: {
       type: String,
-      enum: ['TEXT', 'IMAGE', 'LOCATION_CARD', 'POST_CARD'],
+      enum: ['TEXT', 'IMAGE', 'VIDEO', 'LOCATION_CARD', 'POST_CARD'],
       default: 'TEXT',
     },
     content: { type: String, default: '' },
@@ -107,6 +117,7 @@ const SocialConversationSchema = new mongoose.Schema(
     title: { type: String, default: 'Direct Chat' },
     tripId: { type: String, default: null },
     participants: { type: [String], required: true, index: true },
+    adminIds: { type: [String], default: [] },
     participantNames: { type: mongoose.Schema.Types.Mixed, default: {} },
     messages: { type: [MessageSchema], default: [] },
     readBy: { type: [String], default: [] },
@@ -120,12 +131,33 @@ const SocialReportSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true },
     reporterId: { type: String, required: true },
-    targetType: { type: String, enum: ['POST', 'COMMENT', 'USER', 'MESSAGE'], required: true },
+    targetType: {
+      type: String,
+      enum: ['POST', 'COMMENT', 'USER', 'CONVERSATION', 'MESSAGE', 'BLUEPRINT'],
+      required: true,
+    },
     targetId: { type: String, required: true },
+    targetUserId: { type: String, default: null },
     reason: { type: String, required: true },
     details: { type: String, default: '' },
     status: { type: String, default: 'PENDING_REVIEW' },
+    action: { type: String, default: null },
+    resolutionNote: { type: String, default: '' },
+    resolvedBy: { type: String, default: null },
+    resolvedAt: { type: String, default: null },
     createdAt: { type: String, required: true },
+  },
+  { versionKey: false }
+);
+
+const SocialSanctionSchema = new mongoose.Schema(
+  {
+    userId: { type: String, required: true, unique: true, index: true },
+    socialBanned: { type: Boolean, default: false },
+    accountSuspended: { type: Boolean, default: false },
+    reason: { type: String, default: '' },
+    updatedBy: { type: String, default: null },
+    updatedAt: { type: String, required: true },
   },
   { versionKey: false }
 );
@@ -139,10 +171,13 @@ const SocialConversationModel =
   mongoose.model('SocialConversation', SocialConversationSchema);
 const SocialReportModel =
   mongoose.models.SocialReport || mongoose.model('SocialReport', SocialReportSchema);
+const SocialSanctionModel =
+  mongoose.models.SocialSanction || mongoose.model('SocialSanction', SocialSanctionSchema);
 
 module.exports = {
   SocialPostModel,
   SocialFriendshipModel,
   SocialConversationModel,
   SocialReportModel,
+  SocialSanctionModel,
 };

@@ -411,4 +411,78 @@ describe('TD-84 TDD RED: Production-Grade Travel Social Media Platform & Gamific
     expect(ugcXp.xpEarned).toBe(150);
     expect(ugcXp.newXpTotal).toBeGreaterThanOrEqual(150);
   });
+
+  test('RED-SOC-XP-01: POST /social/posts and POST /social/posts/:id/comments return full XP & currentLevel synced with GET /gamification/profile', async () => {
+    const xpUserId = 'user-xp-sync-001';
+    const xpToken = generateAccessToken({ userId: xpUserId, email: 'xpuser@nomadix.vn' });
+
+    const beforeProfile = await request(app)
+      .get('/api/v1/gamification/profile')
+      .set('Authorization', `Bearer ${xpToken}`);
+    expect(beforeProfile.status).toBe(200);
+    const startXp = beforeProfile.body.data.xp;
+
+    const postRes = await request(app)
+      .post('/api/v1/social/posts')
+      .set('Authorization', `Bearer ${xpToken}`)
+      .send({
+        caption: 'Sunrise at Ban Co Peak Da Nang!',
+        category: 'Adventure',
+        privacy: 'PUBLIC',
+        city: 'Da Nang',
+        placeName: 'Ban Co Peak',
+        rating: 5,
+      });
+
+    expect(postRes.status).toBe(201);
+    expect(postRes.body.data.xpAwarded).toBe(120);
+    expect(postRes.body.data.newXpTotal).toBe(startXp + 120);
+    expect(postRes.body.data.currentLevel).toEqual(
+      expect.objectContaining({
+        level: expect.any(Number),
+        title: expect.any(String),
+      })
+    );
+
+    const postId = postRes.body.data.id;
+    const commentRes = await request(app)
+      .post(`/api/v1/social/posts/${postId}/comments`)
+      .set('Authorization', `Bearer ${xpToken}`)
+      .send({ body: 'Amazing panorama view!' });
+
+    expect(commentRes.status).toBe(201);
+    expect(commentRes.body.data.xpAwarded).toBe(25);
+    expect(commentRes.body.data.newXpTotal).toBe(startXp + 145);
+    expect(commentRes.body.data.currentLevel).toEqual(
+      expect.objectContaining({
+        level: expect.any(Number),
+        title: expect.any(String),
+      })
+    );
+
+    const afterProfile = await request(app)
+      .get('/api/v1/gamification/profile')
+      .set('Authorization', `Bearer ${xpToken}`);
+    expect(afterProfile.status).toBe(200);
+    expect(afterProfile.body.data.xp).toBe(startXp + 145);
+    expect(afterProfile.body.data.level).toBe(commentRes.body.data.currentLevel.level);
+
+    // Base64 photo upload persists to served /uploads/social when Cloudinary uses mock keys
+    const png1x1 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const mediaRes = await request(app)
+      .post('/api/v1/social/media/upload')
+      .set('Authorization', `Bearer ${xpToken}`)
+      .send({ fileName: 'test_persist.png', fileData: png1x1 });
+    expect(mediaRes.status).toBe(201);
+    expect(mediaRes.body.data.url).toMatch(/^https?:\/\//);
+    if (mediaRes.body.data.url.includes('/uploads/social/')) {
+      const relPath = mediaRes.body.data.url.slice(mediaRes.body.data.url.indexOf('/uploads/'));
+      const fetchedImg = await request(app).get(relPath);
+      expect(fetchedImg.status).toBe(200);
+      expect(fetchedImg.headers['content-type']).toMatch(/image\/png/);
+      const fileOnDisk = path.join(rootDir, 'server', relPath);
+      if (fs.existsSync(fileOnDisk)) fs.unlinkSync(fileOnDisk);
+    }
+  });
 });

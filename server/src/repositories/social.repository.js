@@ -14,6 +14,7 @@ class SocialRepository {
     this.memFriendships = new Map();
     this.memConversations = new Map();
     this.memReports = [];
+    this.memSanctions = new Map();
   }
 
   setModels(models) {
@@ -76,6 +77,8 @@ class SocialRepository {
           doc.likedBy = updated.likedBy;
           doc.bookmarkedBy = updated.bookmarkedBy;
           doc.comments = updated.comments;
+          doc.clonedBy = updated.clonedBy || [];
+          doc.cloneCount = typeof updated.cloneCount === 'number' ? updated.cloneCount : (doc.clonedBy.length);
           await doc.save();
           return doc.toObject();
         }
@@ -173,6 +176,23 @@ class SocialRepository {
     return conv;
   }
 
+  async updateConversationParticipants(conversationId, participants) {
+    if (this.isMongoReady()) {
+      try {
+        const updated = await this.models.SocialConversationModel.findOneAndUpdate(
+          { id: conversationId },
+          { $set: { participants } },
+          { new: true }
+        ).lean();
+        if (updated) return updated;
+      } catch (_) {}
+    }
+    const conv = this.memConversations.get(conversationId);
+    if (!conv) return null;
+    conv.participants = participants;
+    return conv;
+  }
+
   async appendMessage(conversationId, msg, senderId) {
     if (this.isMongoReady()) {
       try {
@@ -218,7 +238,17 @@ class SocialRepository {
     return conv.readBy;
   }
 
-  // ---- REPORTS ----
+  // ---- REPORTS & TIERED SANCTIONS ----
+  async deletePost(postId) {
+    if (this.isMongoReady()) {
+      try {
+        await this.models.SocialPostModel.deleteOne({ id: postId });
+      } catch (_) {}
+    }
+    this.memPosts = this.memPosts.filter((p) => p.id !== postId);
+    return { deleted: true };
+  }
+
   async createReport(report) {
     if (this.isMongoReady()) {
       try {
@@ -226,8 +256,86 @@ class SocialRepository {
         return doc.toObject();
       } catch (_) {}
     }
-    this.memReports.push(report);
+    this.memReports.unshift(report);
     return report;
+  }
+
+  async listReports(status = null) {
+    if (this.isMongoReady()) {
+      try {
+        const filter = status ? { status } : {};
+        return await this.models.SocialReportModel.find(filter).sort({ createdAt: -1 }).lean();
+      } catch (_) {}
+    }
+    const items = status
+      ? this.memReports.filter((r) => r.status === status)
+      : [...this.memReports];
+    return items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  async findReportById(reportId) {
+    if (this.isMongoReady()) {
+      try {
+        const found = await this.models.SocialReportModel.findOne({ id: reportId }).lean();
+        if (found) return found;
+      } catch (_) {}
+    }
+    return this.memReports.find((r) => r.id === reportId) || null;
+  }
+
+  async updateReport(reportId, patch) {
+    if (this.isMongoReady()) {
+      try {
+        const updated = await this.models.SocialReportModel.findOneAndUpdate(
+          { id: reportId },
+          { $set: patch },
+          { new: true }
+        ).lean();
+        if (updated) return updated;
+      } catch (_) {}
+    }
+    const idx = this.memReports.findIndex((r) => r.id === reportId);
+    if (idx === -1) return null;
+    this.memReports[idx] = { ...this.memReports[idx], ...patch };
+    return this.memReports[idx];
+  }
+
+  async getUserSanction(userId) {
+    if (!userId) return null;
+    if (this.isMongoReady() && this.models.SocialSanctionModel) {
+      try {
+        const doc = await this.models.SocialSanctionModel.findOne({ userId }).lean();
+        if (doc) return doc;
+      } catch (_) {}
+    }
+    return this.memSanctions.get(userId) || null;
+  }
+
+  async upsertUserSanction(userId, patch) {
+    const existing = (await this.getUserSanction(userId)) || {
+      userId,
+      socialBanned: false,
+      accountSuspended: false,
+      reason: '',
+    };
+    const next = {
+      ...existing,
+      ...patch,
+      userId,
+      updatedAt: new Date().toISOString(),
+    };
+    if (this.isMongoReady() && this.models.SocialSanctionModel) {
+      try {
+        const doc = await this.models.SocialSanctionModel.findOneAndUpdate(
+          { userId },
+          { $set: next },
+          { upsert: true, new: true }
+        ).lean();
+        if (doc) return doc;
+      } catch (_) {}
+    }
+    this.memSanctions.set(userId, next);
+    return next;
   }
 }
 

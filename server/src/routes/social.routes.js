@@ -11,26 +11,35 @@ const presignSchema = z.object({
   fileName: z.string().max(255).optional(),
 });
 
-const uploadMediaSchema = z.object({
-  fileName: z.string().max(255).optional(),
-  fileData: z.string().optional().default(''),
-});
+const uploadMediaSchema = z
+  .object({
+    fileName: z.string().max(255).optional(),
+    fileData: z.string().optional(),
+    dataUri: z.string().optional(),
+  })
+  .transform((val) => ({
+    fileName: val.fileName,
+    fileData: val.fileData || val.dataUri || '',
+  }));
 
 const createPostSchema = z.object({
+  postType: z.enum(['MOMENT', 'PLAN']).default('MOMENT'),
   caption: z.string().min(1).max(3000),
   category: z.enum(['Food', 'Sights', 'Stay', 'Adventure', 'Drinks', 'Restaurant']).default('Sights'),
   rating: z.number().min(1).max(5).optional(),
   privacy: z.enum(['PUBLIC', 'FRIENDS_ONLY', 'PRIVATE']).default('PUBLIC'),
-  city: z.string().min(1).max(120).default('Đà Nẵng'),
-  placeName: z.string().min(1).max(180).default('Việt Nam'),
+  city: z.string().min(1).max(120).default('Da Nang'),
+  placeName: z.string().min(1).max(180).default('Vietnam'),
   placeId: z.string().optional(),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
   authorName: z.string().max(120).optional(),
+  sharedPlan: z.any().optional(),
   media: z
     .array(
       z.object({
         url: z.string().min(1),
+        mediaType: z.enum(['IMAGE', 'VIDEO']).optional(),
         width: z.number().optional(),
         height: z.number().optional(),
       })
@@ -52,10 +61,27 @@ const friendAcceptSchema = z.object({
 });
 
 const reportSchema = z.object({
-  targetType: z.enum(['POST', 'COMMENT', 'USER', 'MESSAGE']),
+  targetType: z.enum(['POST', 'COMMENT', 'USER', 'CONVERSATION', 'MESSAGE', 'BLUEPRINT']),
   targetId: z.string().min(1),
-  reason: z.enum(['SPAM', 'HARASSMENT', 'NUDITY', 'VIOLENCE', 'MISINFORMATION', 'OTHER']),
+  targetUserId: z.string().optional(),
+  alsoBlockUserId: z.string().optional(),
+  reason: z.enum([
+    'SPAM',
+    'HARASSMENT',
+    'THREATS',
+    'SENSITIVE_CONTENT',
+    'NUDITY',
+    'VIOLENCE',
+    'MISINFORMATION',
+    'FAKE_LOCATION',
+    'OTHER',
+  ]),
   details: z.string().max(1000).optional(),
+});
+
+const resolveReportSchema = z.object({
+  action: z.enum(['DISMISS', 'REMOVE_CONTENT', 'SOCIAL_BAN', 'ACCOUNT_BAN']),
+  resolutionNote: z.string().max(1000).optional().default(''),
 });
 
 const createConversationSchema = z.object({
@@ -66,10 +92,14 @@ const createConversationSchema = z.object({
 });
 
 const sendMessageSchema = z.object({
-  type: z.enum(['TEXT', 'IMAGE', 'LOCATION_CARD', 'POST_CARD']).default('TEXT'),
+  type: z.enum(['TEXT', 'IMAGE', 'VIDEO', 'LOCATION_CARD', 'POST_CARD']).default('TEXT'),
   content: z.string().max(4000).optional().default(''),
   senderName: z.string().max(120).optional(),
-  attachment: z.record(z.string(), z.any()).optional(),
+  attachment: z.record(z.string(), z.any()).nullable().optional(),
+});
+
+const addParticipantSchema = z.object({
+  userId: z.string().min(1),
 });
 
 function validateBody(schema) {
@@ -92,10 +122,10 @@ function validateBody(schema) {
 // 0. Real Registered Users Directory (for Friend Graph & 1-1 Direct Messaging)
 router.get('/users', optionalAuthenticate, async (req, res, next) => {
   try {
-    const data = await socialService.listDirectoryUsers(
-      req.user?.userId || null,
-      req.query.q || ''
-    );
+    const viewer = req.user
+      ? { userId: req.user.userId || req.user.id || null, email: req.user.email || null }
+      : null;
+    const data = await socialService.listDirectoryUsers(viewer, req.query.q || '');
     res.status(200).json({ success: true, data });
   } catch (err) {
     next(err);
@@ -117,8 +147,10 @@ router.post('/media/presign', authenticate, validateBody(presignSchema), (req, r
 
 router.post('/media/upload', authenticate, validateBody(uploadMediaSchema), async (req, res, next) => {
   try {
+    const baseUrl = `${req.protocol}://${req.get('host')}`;
     const data = await socialService.uploadRealMedia({
       userId: req.user.userId,
+      baseUrl,
       ...req.validatedBody,
     });
     res.status(201).json({ success: true, data });
@@ -154,6 +186,21 @@ router.get('/trending', optionalAuthenticate, async (req, res, next) => {
       lng,
       radiusKm: req.query.radiusKm || 20,
       category: req.query.category,
+      limit: req.query.limit,
+    });
+    res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 3b. Hot Planner Leaderboard (Shareable & Cloneable Travel Plans ranked by Clones + Engagement)
+router.get('/hot-planners', optionalAuthenticate, async (req, res, next) => {
+  try {
+    const data = await socialService.getHotPlanners({
+      viewerId: req.user?.userId || null,
+      city: req.query.city,
+      durationDays: req.query.durationDays,
       limit: req.query.limit,
     });
     res.status(200).json({ success: true, data });
@@ -215,6 +262,16 @@ router.post('/posts/:postId/bookmark', authenticate, async (req, res, next) => {
   }
 });
 
+// 6b. 1-Tap Clone Shared Travel Plan into Caller's Itinerary (+40 XP to Original Planner)
+router.post('/posts/:postId/clone', authenticate, async (req, res, next) => {
+  try {
+    const data = await socialService.clonePlanPost(req.user, req.params.postId, req.body || {});
+    res.status(201).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // 7. Canonical Friend Graph & Two-Way Block
 router.post('/friends/request', authenticate, validateBody(friendRequestSchema), async (req, res, next) => {
   try {
@@ -228,6 +285,15 @@ router.post('/friends/request', authenticate, validateBody(friendRequestSchema),
 router.post('/friends/accept', authenticate, validateBody(friendAcceptSchema), async (req, res, next) => {
   try {
     const data = await socialService.acceptFriendRequest(req.user.userId, req.validatedBody.requesterUserId);
+    res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/friends/decline', authenticate, validateBody(friendAcceptSchema), async (req, res, next) => {
+  try {
+    const data = await socialService.declineFriendRequest(req.user.userId, req.validatedBody.requesterUserId);
     res.status(200).json({ success: true, data });
   } catch (err) {
     next(err);
@@ -252,6 +318,15 @@ router.get('/friends', authenticate, async (req, res, next) => {
   }
 });
 
+router.get('/friends/requests', authenticate, async (req, res, next) => {
+  try {
+    const data = await socialService.listFriendRequests(req.user.userId);
+    res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/blocks', authenticate, validateBody(friendRequestSchema), async (req, res, next) => {
   try {
     const data = await socialService.blockUser(req.user.userId, req.validatedBody.targetUserId);
@@ -261,11 +336,29 @@ router.post('/blocks', authenticate, validateBody(friendRequestSchema), async (r
   }
 });
 
-// 8. Content Safety Report (App Store / Google Play UGC Compliance)
+// 8. Content Safety Reports & Tiered Moderation Enforcement (App Store / Google Play UGC Compliance)
 router.post('/reports', authenticate, validateBody(reportSchema), async (req, res, next) => {
   try {
     const data = await socialService.createReport(req.user.userId, req.validatedBody);
     res.status(201).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/reports', authenticate, async (req, res, next) => {
+  try {
+    const data = await socialService.listReports({ status: req.query.status || null });
+    res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/reports/:reportId', authenticate, validateBody(resolveReportSchema), async (req, res, next) => {
+  try {
+    const data = await socialService.resolveReport(req.user.userId, req.params.reportId, req.validatedBody);
+    res.status(200).json({ success: true, data });
   } catch (err) {
     next(err);
   }
@@ -316,5 +409,39 @@ router.post('/conversations/:conversationId/read', authenticate, async (req, res
     next(err);
   }
 });
+
+router.post(
+  '/conversations/:conversationId/participants',
+  authenticate,
+  validateBody(addParticipantSchema),
+  async (req, res, next) => {
+    try {
+      const data = await socialService.addGroupParticipant(
+        req.user.userId,
+        req.params.conversationId,
+        req.validatedBody.userId
+      );
+      res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete(
+  '/conversations/:conversationId/participants/me',
+  authenticate,
+  async (req, res, next) => {
+    try {
+      const data = await socialService.leaveGroupConversation(
+        req.user.userId,
+        req.params.conversationId
+      );
+      res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 module.exports = router;
