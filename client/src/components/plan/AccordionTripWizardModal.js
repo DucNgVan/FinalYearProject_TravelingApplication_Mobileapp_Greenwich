@@ -43,6 +43,7 @@ export default function AccordionTripWizardModal({
   // Form State
   const [selectedCountryCode, setSelectedCountryCode] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [tripTitle, setTripTitle] = useState('');
   const [selectedCity, setSelectedCity] = useState(MOCK_CITIES[0]); // Default Đà Nẵng
   const [dateMode, setDateMode] = useState('flexible'); // 'flexible' | 'specific'
   const [daysCount, setDaysCount] = useState(3);
@@ -65,6 +66,37 @@ export default function AccordionTripWizardModal({
   const [travelMode, setTravelMode] = useState('solo'); // 'solo' | 'group'
   const [travelersCount, setTravelersCount] = useState(1);
   const [budgetPerPerson, setBudgetPerPerson] = useState('2000000');
+  const [tripPace, setTripPace] = useState('BALANCED'); // 'RELAXED' | 'BALANCED' | 'PACKED'
+  const [anchorInput, setAnchorInput] = useState('');
+
+  const parseAnchorPointsText = (rawText) => {
+    if (!rawText || !String(rawText).trim()) return [];
+    return String(rawText)
+      .split(/[,;\n]+/)
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const dayMatch = entry.match(/day\s*(\d+)/i);
+        const dayNumber = dayMatch ? Math.max(1, Number(dayMatch[1])) : 1;
+        const timeMatch = entry.match(/(\d{1,2}:\d{2})/);
+        if (!timeMatch) return null;
+        const [hh, mm] = timeMatch[1].split(':');
+        const normalizedTime = `${String(Number(hh)).padStart(2, '0')}:${mm}`;
+        const cleanedTitle = entry
+          .replace(/day\s*\d+/i, '')
+          .replace(timeMatch[0], '')
+          .replace(/[-:@]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        return {
+          title: cleanedTitle || 'Fixed Anchor',
+          dayNumber,
+          time: normalizedTime,
+          durationMinutes: 60,
+        };
+      })
+      .filter(Boolean);
+  };
 
   const toggleCategoryExpand = (catId) => {
     setExpandedCategories((prev) => {
@@ -278,14 +310,40 @@ export default function AccordionTripWizardModal({
     if (onComplete) {
       const numBudgetPerPerson = parseFloat(String(budgetPerPerson).replace(/[^0-9]/g, '')) || 2000000;
       const count = travelMode === 'solo' ? 1 : Math.max(1, travelersCount);
+      const allCatalogSpots = (cityData?.categories || []).flatMap((cat) =>
+        (cat.spots || []).map((s) => ({
+          ...s,
+          category: s.category || cat.title || cat.id || 'Sights',
+        }))
+      );
+      const selectedSpotDetails = allCatalogSpots
+        .filter((s) => selectedSpots.has(s.id))
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          category: s.category || 'Sights',
+          lat: typeof s.lat === 'number' ? s.lat : Number(s.lat) || undefined,
+          lng: typeof s.lng === 'number' ? s.lng : Number(s.lng) || undefined,
+          address: s.address || s.subtitle || '',
+          duration: s.duration || 1.5,
+          rating: s.rating || 4.6,
+          image: s.image || null,
+        }));
+      const resolvedStayInfo = stayType === 'skip' ? null : (assignedHotel || cityData?.stay || null);
+      const parsedAnchors = parseAnchorPointsText(anchorInput);
       onComplete({
-        destination: selectedCity?.name || 'Đà Nẵng',
-        country: selectedCity?.country || 'Việt Nam',
+        customTitle: tripTitle.trim() || '',
+        destination: selectedCity?.name || 'Da Nang',
+        country: selectedCity?.country || 'Vietnam',
         daysCount,
+        tripPace,
+        anchorPoints: parsedAnchors,
         selectedInterests: Array.from(selectedInterests),
         selectedSpots: Array.from(selectedSpots),
+        selectedSpotDetails,
         stayType,
-        stayInfo: cityData?.stay || null,
+        stayInfo: resolvedStayInfo,
+        assignedHotel: stayType === 'skip' ? null : (assignedHotel || null),
         inviteRole,
         travelMode,
         travelersCount: count,
@@ -377,6 +435,22 @@ export default function AccordionTripWizardModal({
           <View style={styles.stepCard}>
             <Text style={styles.stepTitle}>Where?</Text>
 
+            {/* Optional Custom Plan Name */}
+            <View style={{ marginBottom: 12 }}>
+              <Text style={styles.sectionEyebrow}>Plan Name (Optional)</Text>
+              <View style={[styles.searchContainer, { marginBottom: 0 }]}>
+                <TextInput
+                  testID="wizard-trip-name-input"
+                  style={styles.searchInput}
+                  placeholder="e.g. Da Nang Summer Squad"
+                  placeholderTextColor={themeColors.textMuted || '#94A3B8'}
+                  value={tripTitle}
+                  onChangeText={setTripTitle}
+                  maxLength={80}
+                />
+              </View>
+            </View>
+
             {/* Destination Search Input */}
             <View style={styles.searchContainer}>
               <Text style={styles.searchIcon}>🔍</Text>
@@ -438,7 +512,7 @@ export default function AccordionTripWizardModal({
                   <Text style={styles.flagIcon}>🇻🇳</Text>
                 </View>
                 <View style={styles.savedInfo}>
-                  <Text style={styles.savedTitle}>Việt Nam</Text>
+                  <Text style={styles.savedTitle}>Vietnam</Text>
                   <Text style={styles.savedSub}>1 spot pinned</Text>
                 </View>
                 <Text style={styles.chevronIcon}>›</Text>
@@ -781,6 +855,76 @@ export default function AccordionTripWizardModal({
                 );
               })}
             </View>
+
+            {/* Trip Pace Selector (RELAXED / BALANCED / PACKED) */}
+            <Text style={[styles.wizardSectionSubtitle, { marginTop: 14 }]}>Trip pace & daily density</Text>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+              {[
+                { id: 'RELAXED', testId: 'wizard-pace-relaxed', label: 'Relaxed', sub: '2-3/day' },
+                { id: 'BALANCED', testId: 'wizard-pace-balanced', label: 'Balanced', sub: '3-4/day ★' },
+                { id: 'PACKED', testId: 'wizard-pace-packed', label: 'Packed', sub: '5-6/day' },
+              ].map((opt) => {
+                const active = tripPace === opt.id;
+                return (
+                  <TouchableOpacity
+                    key={opt.id}
+                    testID={opt.testId}
+                    onPress={() => setTripPace(opt.id)}
+                    activeOpacity={0.75}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 10,
+                      paddingHorizontal: 8,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : (isDark ? '#2A2D35' : '#E2E8F0'),
+                      backgroundColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : (isDark ? '#1C1D21' : '#F8FAFC'),
+                      alignItems: 'center',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: '800',
+                        color: active ? (isDark ? '#0E1B2C' : '#FFFFFF') : (isDark ? '#FFFFFF' : '#0E1B2C'),
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 10.5,
+                        marginTop: 2,
+                        color: active ? (isDark ? '#334155' : '#CBD5E1') : (isDark ? '#94A3B8' : '#64748B'),
+                      }}
+                    >
+                      {opt.sub}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Optional Fixed-Time Anchor Points */}
+            <Text style={[styles.wizardSectionSubtitle, { marginTop: 14 }]}>Fixed-time anchor points (optional)</Text>
+            <TextInput
+              testID="wizard-anchor-input"
+              value={anchorInput}
+              onChangeText={setAnchorInput}
+              placeholder="e.g. Check-in 14:00, AO Show 19:30, Day 2 Flight 16:00"
+              placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
+              style={{
+                marginTop: 6,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                backgroundColor: isDark ? '#1C1D21' : '#F8FAFC',
+                color: isDark ? '#FFFFFF' : '#0E1B2C',
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                fontSize: 12.5,
+              }}
+            />
 
             {/* Action Row */}
             <TouchableOpacity

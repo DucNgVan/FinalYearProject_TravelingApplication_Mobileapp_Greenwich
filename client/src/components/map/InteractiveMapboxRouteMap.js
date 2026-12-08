@@ -273,9 +273,9 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
 
       map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right');
 
-      const markerMap = {};
-      const popupMap = {};
-      const vehicleMarkers = {};
+      let activeStopId = STOPS.length > 0 ? STOPS[0].id : null;
+      let activePopup = null;
+      let routeBounds = null;
       const animatedFlowLayers = [];
 
       // 1. Clean Basemap: hide noisy commercial POIs, transit badges & minor road shields
@@ -371,14 +371,56 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
         } catch (e) {}
       }
 
-      // 4. Parabolic flyTo + glowing active pulse ring
+      function buildStopPopupHtml(stop) {
+        return (
+          '<div class="nx-popup-day">Day ' + stop.dayNum + ' · Stop ' + stop.index + '</div>' +
+          '<div class="nx-popup-title">' + stop.name.replace(/</g, '&lt;') + '</div>' +
+          '<div class="nx-popup-meta">' + stop.category.replace(/</g, '&lt;') + (stop.arrivalTime ? ' · ' + stop.arrivalTime : '') + '</div>'
+        );
+      }
+
+      function showPopupForStop(stop) {
+        if (!stop) return;
+        if (activePopup) {
+          try { activePopup.remove(); } catch (e) {}
+        }
+        activePopup = new mapboxgl.Popup({ offset: 18, closeButton: false })
+          .setLngLat([stop.lng, stop.lat])
+          .setHTML(buildStopPopupHtml(stop))
+          .addTo(map);
+      }
+
+      function updateActiveStopVisual(stopId) {
+        activeStopId = String(stopId || '');
+        try {
+          if (map.getLayer('nx-stops-halo')) {
+            map.setPaintProperty('nx-stops-halo', 'circle-radius', [
+              'case',
+              ['==', ['get', 'id'], activeStopId], 20,
+              15
+            ]);
+            map.setPaintProperty('nx-stops-halo', 'circle-opacity', [
+              'case',
+              ['==', ['get', 'id'], activeStopId], 0.32,
+              0.14
+            ]);
+          }
+          if (map.getLayer('nx-stops-circle')) {
+            map.setPaintProperty('nx-stops-circle', 'circle-radius', [
+              'case',
+              ['==', ['get', 'id'], activeStopId], 15,
+              13
+            ]);
+          }
+        } catch (e) {}
+      }
+
+      // 4. Parabolic flyTo + WebGL active ring highlight
       window.focusStop = function(stopId) {
         const target = STOPS.find(function(s) { return s.id === String(stopId); });
         if (!target) return;
-        Object.keys(markerMap).forEach(function(k) { markerMap[k].classList.remove('is-active'); });
-        if (markerMap[target.id]) markerMap[target.id].classList.add('is-active');
-        Object.keys(popupMap).forEach(function(k) { popupMap[k].remove(); });
-        if (popupMap[target.id]) popupMap[target.id].addTo(map);
+        updateActiveStopVisual(target.id);
+        showPopupForStop(target);
         map.flyTo({
           center: [target.lng, target.lat],
           zoom: Math.max(map.getZoom(), 13.8),
@@ -388,31 +430,36 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
         });
       };
 
-      function placeVehicleBadge(id, coords, color, isFlight) {
-        if (!coords || coords.length < 2) return;
-        if (vehicleMarkers[id]) {
-          vehicleMarkers[id].remove();
-          delete vehicleMarkers[id];
+      window.handleMapResize = function() {
+        try {
+          map.resize();
+          if (routeBounds) {
+            fitRouteCamera(routeBounds);
+          }
+        } catch (e) {}
+      };
+
+      function snapPolylineToStops(coords, segmentStops) {
+        if (!Array.isArray(coords) || coords.length < 2 || !Array.isArray(segmentStops) || segmentStops.length < 2) {
+          return coords;
         }
-        const midIdx = Math.floor(coords.length / 2);
-        const p1 = coords[Math.max(0, midIdx - 1)];
-        const p2 = coords[Math.min(coords.length - 1, midIdx + 1)];
-        const bearing = computeBearing(p1, p2);
-        const rotation = isFlight ? (bearing - 90) : bearing;
+        const firstStop = segmentStops[0];
+        const lastStop = segmentStops[segmentStops.length - 1];
+        const snapped = coords.slice();
+        const firstPt = [firstStop.lng, firstStop.lat];
+        const lastPt = [lastStop.lng, lastStop.lat];
+        if (haversineKm(snapped[0], firstPt) > 0.015) {
+          snapped.unshift(firstPt);
+        }
+        if (haversineKm(snapped[snapped.length - 1], lastPt) > 0.015) {
+          snapped.push(lastPt);
+        }
+        return snapped;
+      }
 
-        const wrap = document.createElement('div');
-        wrap.className = 'nx-vehicle-badge';
-        wrap.style.borderColor = color;
-        const icon = document.createElement('span');
-        icon.className = 'nx-vehicle-icon';
-        icon.style.color = color;
-        icon.style.transform = 'rotate(' + Math.round(rotation) + 'deg)';
-        icon.textContent = isFlight ? '✈' : '▲';
-        wrap.appendChild(icon);
-
-        vehicleMarkers[id] = new mapboxgl.Marker({ element: wrap, anchor: 'center' })
-          .setLngLat(coords[midIdx])
-          .addTo(map);
+      // Keep route layers BELOW WebGL stop pins so numbered badges always stay crisp on top
+      function getPinBeforeLayerId() {
+        return map.getLayer('nx-stops-halo') ? 'nx-stops-halo' : undefined;
       }
 
       // 3. 2-Layer Glow/Casing + Sharp Core + Animated Flowing Dash
@@ -424,10 +471,10 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
         };
         if (map.getSource(id)) {
           map.getSource(id).setData(geojson);
-          placeVehicleBadge(id, coordinates, color, isFlightOrBridge);
           return;
         }
         map.addSource(id, { type: 'geojson', data: geojson });
+        const beforeId = getPinBeforeLayerId();
 
         // Bottom Layer: Soft Blurred Glow / Casing for depth
         map.addLayer({
@@ -441,12 +488,12 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
             'line-opacity': IS_DARK ? 0.34 : 0.25,
             'line-blur': 3
           }
-        });
+        }, beforeId);
 
         // Core Layer: Crisp colored line (dashed for flights/inter-day arcs, solid for road routes)
         const corePaint = {
           'line-color': color,
-          'line-width': 2.8,
+          'line-width': 3.2,
           'line-opacity': 0.96
         };
         if (isFlightOrBridge) {
@@ -458,7 +505,7 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
           source: id,
           layout: { 'line-join': 'round', 'line-cap': 'round' },
           paint: corePaint
-        });
+        }, beforeId);
 
         // Subtle Animated Flow Highlight Overlay
         const flowLayerId = id + '-flow';
@@ -473,9 +520,8 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
             'line-opacity': isFlightOrBridge ? 0.55 : 0.42,
             'line-dasharray': [0, 4, 3]
           }
-        });
+        }, beforeId);
         animatedFlowLayers.push(flowLayerId);
-        placeVehicleBadge(id, coordinates, color, isFlightOrBridge);
       }
 
       // Smooth requestAnimationFrame dash flow animation
@@ -527,7 +573,7 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
               const data = await res.json();
               const coords = data && data.routes && data.routes[0] && data.routes[0].geometry && data.routes[0].geometry.coordinates;
               if (Array.isArray(coords) && coords.length >= 2) {
-                addOrUpdateRouteSource(sourceId, coords, color, false);
+                addOrUpdateRouteSource(sourceId, snapPolylineToStops(coords, segmentStops), color, false);
                 return;
               }
             }
@@ -542,7 +588,7 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
             const data = await res.json();
             const coords = data && data.routes && data.routes[0] && data.routes[0].geometry && data.routes[0].geometry.coordinates;
             if (Array.isArray(coords) && coords.length >= 2) {
-              addOrUpdateRouteSource(sourceId, coords, color, false);
+              addOrUpdateRouteSource(sourceId, snapPolylineToStops(coords, segmentStops), color, false);
             }
           }
         } catch (e) {}
@@ -580,52 +626,112 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
         map.resize();
         if (STOPS.length === 0) return;
 
-        // 1. Add custom HTML numbered markers with glowing pulse ring
+        // 1. Render numbered stop pins as NATIVE WebGL GeoJSON circle + symbol layers
+        //    so pins & route polylines share the EXACT same WebGL projection matrix (0.0px drift!)
         const bounds = new mapboxgl.LngLatBounds();
-        STOPS.forEach(function(stop, i) {
+        const stopFeatures = STOPS.map(function(stop) {
           bounds.extend([stop.lng, stop.lat]);
+          return {
+            type: 'Feature',
+            properties: {
+              id: stop.id,
+              indexLabel: String(stop.index),
+              name: stop.name,
+              category: stop.category,
+              color: stop.color,
+              dayNum: stop.dayNum
+            },
+            geometry: {
+              type: 'Point',
+              coordinates: [stop.lng, stop.lat]
+            }
+          };
+        });
+        routeBounds = bounds;
 
-          const wrap = document.createElement('div');
-          wrap.className = 'nx-marker-wrap' + (i === 0 ? ' is-start' : '');
-
-          const pulse = document.createElement('div');
-          pulse.className = 'nx-marker-pulse';
-          pulse.style.backgroundColor = stop.color;
-
-          const el = document.createElement('div');
-          el.className = 'nx-marker';
-          el.style.backgroundColor = stop.color;
-          el.textContent = String(stop.index);
-
-          wrap.appendChild(pulse);
-          wrap.appendChild(el);
-
-          const popupHtml =
-            '<div class="nx-popup-day">Day ' + stop.dayNum + ' · Stop ' + stop.index + '</div>' +
-            '<div class="nx-popup-title">' + stop.name.replace(/</g, '&lt;') + '</div>' +
-            '<div class="nx-popup-meta">' + stop.category.replace(/</g, '&lt;') + (stop.arrivalTime ? ' · ' + stop.arrivalTime : '') + '</div>';
-
-          const popup = new mapboxgl.Popup({ offset: 16, closeButton: false }).setHTML(popupHtml);
-          popup.setLngLat([stop.lng, stop.lat]);
-
-          wrap.addEventListener('click', function(ev) {
-            ev.stopPropagation();
-            window.focusStop(stop.id);
-            notifyNative({ type: 'SELECT_STOP', stopId: stop.id });
-          });
-
-          new mapboxgl.Marker({ element: wrap })
-            .setLngLat([stop.lng, stop.lat])
-            .setPopup(popup)
-            .addTo(map);
-
-          markerMap[stop.id] = wrap;
-          popupMap[stop.id] = popup;
+        map.addSource('nx-stops-source', {
+          type: 'geojson',
+          data: {
+            type: 'FeatureCollection',
+            features: stopFeatures
+          }
         });
 
-        // 2. Fit camera safely once immediately and once after WebView layout settles
+        map.addLayer({
+          id: 'nx-stops-halo',
+          type: 'circle',
+          source: 'nx-stops-source',
+          paint: {
+            'circle-radius': [
+              'case',
+              ['==', ['get', 'id'], activeStopId || ''], 20,
+              15
+            ],
+            'circle-color': ['get', 'color'],
+            'circle-opacity': [
+              'case',
+              ['==', ['get', 'id'], activeStopId || ''], 0.30,
+              0.14
+            ]
+          }
+        });
+
+        map.addLayer({
+          id: 'nx-stops-circle',
+          type: 'circle',
+          source: 'nx-stops-source',
+          paint: {
+            'circle-radius': [
+              'case',
+              ['==', ['get', 'id'], activeStopId || ''], 15,
+              13
+            ],
+            'circle-color': ['get', 'color'],
+            'circle-stroke-color': '#FFFFFF',
+            'circle-stroke-width': 2.8
+          }
+        });
+
+        map.addLayer({
+          id: 'nx-stops-label',
+          type: 'symbol',
+          source: 'nx-stops-source',
+          layout: {
+            'text-field': ['get', 'indexLabel'],
+            'text-size': 12,
+            'text-font': ['DIN Pro Bold', 'Arial Unicode MS Bold'],
+            'text-allow-overlap': true,
+            'text-ignore-placement': true
+          },
+          paint: {
+            'text-color': '#FFFFFF'
+          }
+        });
+
+        function handleStopLayerClick(ev) {
+          const feat = ev && ev.features && ev.features[0];
+          const sid = feat && feat.properties && feat.properties.id;
+          if (!sid) return;
+          window.focusStop(sid);
+          notifyNative({ type: 'SELECT_STOP', stopId: sid });
+        }
+        map.on('click', 'nx-stops-circle', handleStopLayerClick);
+        map.on('click', 'nx-stops-label', handleStopLayerClick);
+
+        // 2. Fit camera safely once immediately, on layout settle, and on ANY WebView resize!
         fitRouteCamera(bounds);
         setTimeout(function() { fitRouteCamera(bounds); }, 250);
+        window.addEventListener('resize', function() {
+          window.handleMapResize();
+        });
+        if (typeof ResizeObserver !== 'undefined') {
+          try {
+            const ro = new ResizeObserver(function() {
+              window.handleMapResize();
+            });
+            ro.observe(document.getElementById('map'));
+          } catch (e) {}
+        }
 
         // 3. Render Dual-Engine Routes (Bezier Arcs for long-haul/preview + Real Road Routes for driving)
         const byDay = buildDayGroups(STOPS);
@@ -716,6 +822,16 @@ export default function InteractiveMapboxRouteMap({
       webViewRef.current.injectJavaScript(`window.focusStop && window.focusStop(${safeId}); true;`);
     }
   }, [focusedStopId]);
+
+  useEffect(() => {
+    if (webViewRef.current?.injectJavaScript) {
+      const timer = setTimeout(() => {
+        webViewRef.current?.injectJavaScript?.('window.handleMapResize && window.handleMapResize(); true;');
+      }, 120);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [isExpanded]);
 
   const handleMessage = (event) => {
     try {

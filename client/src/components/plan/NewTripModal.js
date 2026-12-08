@@ -8,6 +8,8 @@ import {
   TextInput,
   ScrollView,
   Dimensions,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useThemeStore } from '../../stores/theme.store';
 import LucideIcon from '../common/LucideIcon';
@@ -110,6 +112,8 @@ export default function NewTripModal({ visible, onClose, onCreateTrip }) {
     onClose?.();
   };
 
+  if (!visible) return null;
+
   return (
     <Modal
       visible={visible}
@@ -117,7 +121,8 @@ export default function NewTripModal({ visible, onClose, onCreateTrip }) {
       animationType="slide"
       onRequestClose={onClose}
     >
-      <View
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[
           styles.container,
           { backgroundColor: isDark ? '#121316' : '#F8FAFC' },
@@ -611,7 +616,7 @@ export default function NewTripModal({ visible, onClose, onCreateTrip }) {
           minDate={new Date().toISOString().split('T')[0]}
           testID="newtrip-calendar-modal"
         />
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

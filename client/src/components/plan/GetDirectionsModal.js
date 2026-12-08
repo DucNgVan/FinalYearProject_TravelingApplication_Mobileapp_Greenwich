@@ -38,9 +38,11 @@ export default function GetDirectionsModal({ visible, place, onClose }) {
     onClose?.();
   };
 
+  if (!visible) return null;
+
   return (
     <Modal
-      visible={visible}
+      visible={true}
       transparent
       animationType="slide"
       onRequestClose={onClose}

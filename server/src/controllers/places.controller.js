@@ -1,4 +1,5 @@
 const PlacesService = require('../services/places.service');
+const { runMultiAgentPlanner } = require('../agents/planner/orchestrator');
 
 const placesService = new PlacesService();
 
@@ -30,7 +31,7 @@ class PlacesController {
 
   async createUgcPlace(req, res, next) {
     try {
-      const place = placesService.createUgcPlace({
+      const place = await placesService.createUgcPlace({
         ...req.body,
         authorName: req.body?.authorName || req.user?.fullName || 'Nomadix Explorer',
       });
@@ -45,7 +46,7 @@ class PlacesController {
 
   async checkInPlace(req, res, next) {
     try {
-      const place = placesService.checkInPlace(req.params.placeId);
+      const place = await placesService.checkInPlace(req.params.placeId);
       return res.status(200).json({
         success: true,
         data: place,
@@ -57,7 +58,7 @@ class PlacesController {
 
   async cacheSelectedPlace(req, res, next) {
     try {
-      const place = placesService.cacheSelectedExternalPlace(req.body);
+      const place = await placesService.cacheSelectedExternalPlace(req.body);
       return res.status(201).json({
         success: true,
         data: place,
@@ -71,6 +72,18 @@ class PlacesController {
     try {
       const { places, durationDays } = req.body;
       const plan = placesService.clusterPlacesIntoDays(places, durationDays);
+      return res.status(200).json({
+        success: true,
+        data: plan,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async generateMultiAgentPlan(req, res, next) {
+    try {
+      const plan = await runMultiAgentPlanner(req.body || {});
       return res.status(200).json({
         success: true,
         data: plan,

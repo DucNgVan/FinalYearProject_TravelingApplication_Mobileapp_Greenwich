@@ -733,12 +733,13 @@ export default function PlanMapDiscovery({
       </ScrollView>
 
       {/* 9. City Picker Modal */}
-      <Modal
-        visible={showCityPicker}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setShowCityPicker(false)}
-      >
+      {showCityPicker ? (
+        <Modal
+          visible={true}
+          transparent={true}
+          animationType="slide"
+          onRequestClose={() => setShowCityPicker(false)}
+        >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
@@ -778,7 +779,8 @@ export default function PlanMapDiscovery({
             </ScrollView>
           </View>
         </View>
-      </Modal>
+        </Modal>
+      ) : null}
     </View>
   );
 }

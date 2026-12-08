@@ -9,6 +9,10 @@ export const usePlacesStore = create((set, get) => ({
   isLoading: false,
   error: null,
   aiPlan: null,
+  multiAgentPlan: null,
+  agentTrace: [],
+  isGeneratingMultiAgent: false,
+  activePlanningCity: '',
   ugcPlaces: [],
   localPlacesCache: {},
   lastTierMeta: null,
@@ -72,6 +76,58 @@ export const usePlacesStore = create((set, get) => ({
       set({
         error: err.response?.data?.error?.message || err.message || 'Failed to generate AI plan',
         isLoading: false,
+      });
+      return null;
+    }
+  },
+
+  generateMultiAgentPlan: async ({
+    city = 'Da Nang',
+    daysCount = 2,
+    budgetPerPerson = 3000000,
+    travelMode = 'solo',
+    travelersCount = 1,
+    tripPace = 'BALANCED',
+    startDate,
+    vibes = ['Sights', 'Food'],
+    selectedSpots = [],
+    anchorPoints = [],
+    stayInfo = null,
+    preferencesNote = '',
+  } = {}) => {
+    set({ isGeneratingMultiAgent: true, activePlanningCity: city, error: null });
+    try {
+      const response = await apiClient.post(
+        '/places/multi-agent-plan',
+        {
+          city,
+          daysCount,
+          budgetPerPerson,
+          travelMode,
+          travelersCount,
+          tripPace,
+          ...(startDate ? { startDate } : {}),
+          vibes,
+          selectedSpots,
+          anchorPoints,
+          stayInfo,
+          preferencesNote,
+        },
+        { timeout: 55000 }
+      );
+      const plan = response?.data?.data || response?.data || response;
+      set({
+        multiAgentPlan: plan,
+        agentTrace: Array.isArray(plan?.trace) ? plan.trace : [],
+        isGeneratingMultiAgent: false,
+        activePlanningCity: '',
+      });
+      return plan;
+    } catch (err) {
+      set({
+        error: err?.message || 'Multi-Agent Planner could not generate itinerary',
+        isGeneratingMultiAgent: false,
+        activePlanningCity: '',
       });
       return null;
     }
@@ -145,5 +201,9 @@ export const usePlacesStore = create((set, get) => ({
       isLoading: false,
       error: null,
       aiPlan: null,
+      multiAgentPlan: null,
+      agentTrace: [],
+      isGeneratingMultiAgent: false,
+      activePlanningCity: '',
     }),
 }));

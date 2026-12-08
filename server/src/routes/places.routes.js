@@ -28,4 +28,7 @@ router.post('/cache-select', optionalAuthenticate, placesController.cacheSelecte
 // POST /api/v1/places/ai-plan - AI clustering of selected places into daily itinerary
 router.post('/ai-plan', validate(placesAiPlanSchema), placesController.generateAiPlan);
 
+// POST /api/v1/places/multi-agent-plan - 5-Agent Gemini + Weather + Budget + Critic Planner
+router.post('/multi-agent-plan', optionalAuthenticate, placesController.generateMultiAgentPlan);
+
 module.exports = router;

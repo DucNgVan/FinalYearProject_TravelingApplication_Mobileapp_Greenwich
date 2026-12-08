@@ -67,8 +67,8 @@ class PlacesService {
    */
   async searchPlacesTiered({ city = 'Da Nang', category = 'all', query = '' } = {}) {
     const curatedHits = placeUgcRepository.searchCurated({ city, category, query });
-    const ugcHits = placeUgcRepository.searchUgc({ city, category, query });
-    const cachedExternalHits = placeUgcRepository.searchCachedExternal({ city, category, query });
+    const ugcHits = await placeUgcRepository.searchUgc({ city, category, query });
+    const cachedExternalHits = await placeUgcRepository.searchCachedExternal({ city, category, query });
 
     const localCombined = [...curatedHits, ...ugcHits, ...cachedExternalHits];
 
@@ -96,11 +96,13 @@ class PlacesService {
 
     // Complete local miss -> Tier 2 On-Demand External Provider + Auto-cache
     const externalResults = await this.searchPlaces({ city, category, query });
-    const tagged = (externalResults || []).map((p) =>
-      placeUgcRepository.cacheExternalPlace({
-        ...p,
-        city: p.city || city,
-      })
+    const tagged = await Promise.all(
+      (externalResults || []).map((p) =>
+        placeUgcRepository.cacheExternalPlace({
+          ...p,
+          city: p.city || city,
+        })
+      )
     );
 
     return {
@@ -118,22 +120,22 @@ class PlacesService {
     };
   }
 
-  createUgcPlace(payload) {
+  async createUgcPlace(payload) {
     if (!payload?.name || !String(payload.name).trim()) {
       const err = new Error('Place name is required');
       err.code = 'VALIDATION_ERROR';
       err.statusCode = 400;
       throw err;
     }
-    const created = placeUgcRepository.createUgcPlace(payload);
+    const created = await placeUgcRepository.createUgcPlace(payload);
     if (payload.createdBy) {
       gamificationService.awardSocialXp(payload.createdBy, 'UGC_PLACE_CONTRIBUTED').catch(() => {});
     }
     return { ...created, xpAwarded: 150 };
   }
 
-  checkInPlace(placeId) {
-    const updated = placeUgcRepository.incrementCheckIn(placeId);
+  async checkInPlace(placeId) {
+    const updated = await placeUgcRepository.incrementCheckIn(placeId);
     if (!updated) {
       const err = new Error('Place not found');
       err.code = 'NOT_FOUND';
@@ -143,7 +145,7 @@ class PlacesService {
     return updated;
   }
 
-  cacheSelectedExternalPlace(payload) {
+  async cacheSelectedExternalPlace(payload) {
     if (!payload?.name || !String(payload.name).trim()) {
       const err = new Error('Place name is required');
       err.code = 'VALIDATION_ERROR';
@@ -216,13 +218,17 @@ class PlacesService {
       return count > 0 ? sum / count : Infinity;
     };
 
+    const maxPerDay = Math.ceil(items.length / totalDays) + 1;
+
     while (clusters.length > totalDays) {
       let minDistance = Infinity;
       let bestI = -1;
       let bestJ = -1;
 
+      // Pass 1: Prefer merging closest clusters that stay within balanced daily capacity
       for (let i = 0; i < clusters.length; i++) {
         for (let j = i + 1; j < clusters.length; j++) {
+          if (clusters[i].length + clusters[j].length > maxPerDay) continue;
           const dist = computeClusterDistance(clusters[i], clusters[j]);
           if (dist < minDistance) {
             minDistance = dist;
@@ -232,11 +238,56 @@ class PlacesService {
         }
       }
 
+      // Pass 2: Fallback if every remaining pair exceeds maxPerDay
+      if (bestI === -1 || bestJ === -1) {
+        for (let i = 0; i < clusters.length; i++) {
+          for (let j = i + 1; j < clusters.length; j++) {
+            const dist = computeClusterDistance(clusters[i], clusters[j]);
+            if (dist < minDistance) {
+              minDistance = dist;
+              bestI = i;
+              bestJ = j;
+            }
+          }
+        }
+      }
+
       if (bestI === -1 || bestJ === -1) break;
 
       const mergedCluster = [...clusters[bestI], ...clusters[bestJ]];
       clusters = clusters.filter((_, idx) => idx !== bestI && idx !== bestJ);
       clusters.push(mergedCluster);
+    }
+
+    // Final geo-aware balance pass: guarantee no day has severe skew (diff <= 2)
+    if (clusters.length > 1 && items.length >= clusters.length * 2) {
+      let guard = 0;
+      while (guard < 15) {
+        guard += 1;
+        let maxIdx = 0;
+        let minIdx = 0;
+        for (let i = 1; i < clusters.length; i++) {
+          if (clusters[i].length > clusters[maxIdx].length) maxIdx = i;
+          if (clusters[i].length < clusters[minIdx].length) minIdx = i;
+        }
+        if (clusters[maxIdx].length - clusters[minIdx].length <= 2) break;
+
+        const targetCentroid = {
+          lat: clusters[minIdx].reduce((s, p) => s + p.lat, 0) / clusters[minIdx].length,
+          lng: clusters[minIdx].reduce((s, p) => s + p.lng, 0) / clusters[minIdx].length,
+        };
+        let pickIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < clusters[maxIdx].length; i++) {
+          const d = calculateHaversineDistance(clusters[maxIdx][i], targetCentroid);
+          if (d < bestDist) {
+            bestDist = d;
+            pickIdx = i;
+          }
+        }
+        const [moved] = clusters[maxIdx].splice(pickIdx, 1);
+        if (moved) clusters[minIdx].push(moved);
+      }
     }
 
     // Sort clusters by the earliest original index to maintain natural user selection order
