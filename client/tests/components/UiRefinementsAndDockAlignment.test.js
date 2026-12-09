@@ -95,7 +95,7 @@ describe('UI Refinements & Dock Alignment (TDD RED)', () => {
     expect(queryByText(/🏝️|🏔️|💎/)).toBeNull();
   });
 
-  test('RED-UI-05: App.js dock evenly distributes 5 columns (wrapping Home in flex:1) and increases tab label spacing', () => {
+  test('RED-UI-05: App.js dock evenly distributes 5 columns (wrapping Explore/Home in flex:1) and increases tab label spacing', () => {
     const { getByTestId } = render(<App />);
     const flightsLabel = getByTestId('tab-label-flights');
     const flatLabelStyle = StyleSheet.flatten(flightsLabel.props.style);

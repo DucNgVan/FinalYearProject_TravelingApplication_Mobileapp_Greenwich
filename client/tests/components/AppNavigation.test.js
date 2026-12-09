@@ -74,7 +74,7 @@ describe('Component Test: App Root Navigation & Auth Guard', () => {
     expect(getByText(/Let's go →/i)).toBeTruthy();
   });
 
-  test('RED-FE-APP-02: when authenticated, displays bottom tabs (Flights, Hotels, Plan, Profile)', () => {
+  test('RED-FE-APP-02: when authenticated, displays 5 utility bottom tabs (Flights, Hotels, Explore, Plan, Profile)', () => {
     useAuthStore.mockReturnValue({
       isAuthenticated: true,
       isGuest: false,
@@ -84,12 +84,14 @@ describe('Component Test: App Root Navigation & Auth Guard', () => {
       logout: jest.fn(),
     });
 
-    const { getByText, queryByText, getAllByText, getByTestId } = render(<App />);
+    const { queryByText, queryByTestId, getAllByText, getByTestId } = render(<App />);
 
-    // Should show the functional bottom tabs
+    // Should show the 5 travel utility bottom tabs (no outer Chat tab)
     expect(getByTestId('tab-btn-flights')).toBeTruthy();
     expect(getByTestId('tab-btn-hotels')).toBeTruthy();
+    expect(getByTestId('tab-btn-home')).toBeTruthy();
     expect(getByTestId('tab-btn-plan')).toBeTruthy();
+    expect(queryByTestId('tab-btn-chat')).toBeNull();
     expect(getAllByText('Profile').length).toBeGreaterThanOrEqual(1);
 
     // Should NOT show login screen
@@ -114,7 +116,7 @@ describe('Component Test: App Root Navigation & Auth Guard', () => {
     expect(getAllByText(/No Travel Plan Yet|Trip Itinerary|My Saved Trips/i).length).toBeGreaterThan(0);
   });
 
-  test('RED-FE-APP-04: allows switching to Hotels and Flights tabs and calling logout', () => {
+  test('RED-FE-APP-04: allows switching to Flights/Hotels and calling logout', () => {
     const mockLogout = jest.fn();
     useAuthStore.mockReturnValue({
       isAuthenticated: true,
@@ -125,15 +127,14 @@ describe('Component Test: App Root Navigation & Auth Guard', () => {
 
     const { getByText, getAllByText, getByTestId } = render(<App />);
 
-    // Switch to Hotel tab
-    fireEvent.press(getByTestId('tab-btn-hotels'));
-    expect(getByText(/Where to stay/i)).toBeTruthy();
-
-    // Switch to Flight tab
+    // Switch to Flights & Hotels tabs directly from 5-tab utility dock
     fireEvent.press(getByTestId('tab-btn-flights'));
     expect(getAllByText(/Find Flights/i).length).toBeGreaterThanOrEqual(1);
 
-    // Switch to Home then Profile and click Logout
+    fireEvent.press(getByTestId('tab-btn-hotels'));
+    expect(getByText(/Where to stay/i)).toBeTruthy();
+
+    // Switch to Explore then Profile and click Logout
     fireEvent.press(getByTestId('tab-btn-home'));
     fireEvent.press(getAllByText('Profile')[0]);
     fireEvent.press(getByText('Log Out'));

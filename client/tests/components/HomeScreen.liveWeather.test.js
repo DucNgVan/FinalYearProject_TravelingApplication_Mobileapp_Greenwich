@@ -31,11 +31,11 @@ describe('Frontend Test: HomeScreen Live Weather Integration', () => {
   });
 
   it('RED-FE-WTH-01: fetches and renders live weather from weather endpoint on mount', async () => {
-    const { getByText, getByTestId } = render(<HomeScreen />);
+    const { getAllByText, getByTestId } = render(<HomeScreen />);
 
     await waitFor(() => {
       expect(getByTestId('gps-weather-card')).toBeTruthy();
-      expect(getByText('Da Nang')).toBeTruthy();
+      expect(getAllByText('Da Nang').length).toBeGreaterThanOrEqual(1);
     });
   });
 });

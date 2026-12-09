@@ -42,14 +42,15 @@ describe('Component Test: App 4-Tab Navigation (Flight, Hotel, Plan, Account)', 
     });
   });
 
-  test('RED-FE-NAV-4TAB-01: renders 5 bottom tabs: Flights, Hotels, Home, Plan, Profile (Group consolidated into Plan)', () => {
-    const { getByText, queryByText, getByTestId } = render(<App initialHasCompletedOnboarding={true} />);
+  test('RED-FE-NAV-4TAB-01: renders 5 balanced utility bottom tabs: Flights, Hotels, Explore, Plan, Profile', () => {
+    const { queryByText, queryByTestId, getByTestId } = render(<App initialHasCompletedOnboarding={true} />);
 
     expect(getByTestId('tab-btn-flights')).toBeTruthy();
     expect(getByTestId('tab-btn-hotels')).toBeTruthy();
     expect(getByTestId('tab-btn-home')).toBeTruthy();
     expect(getByTestId('tab-btn-plan')).toBeTruthy();
     expect(getByTestId('tab-btn-profile')).toBeTruthy();
+    expect(queryByTestId('tab-btn-chat')).toBeNull();
     expect(queryByText('Group')).toBeNull();
   });
 

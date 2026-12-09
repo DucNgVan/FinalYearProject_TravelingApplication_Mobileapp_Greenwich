@@ -12,14 +12,15 @@ describe('Bottom Navigation 5-Tab Layout with Profile (RED Phase)', () => {
     });
   });
 
-  test('RED-NAV-01: renders 5 balanced bottom tabs in order: Flights, Hotels, Home, Plan, Profile', () => {
-    const { getByTestId } = render(<App initialHasCompletedOnboarding={true} />);
+  test('RED-NAV-01: renders 5 balanced utility bottom tabs in order: Flights, Hotels, Explore, Plan, Profile', () => {
+    const { getByTestId, queryByTestId } = render(<App initialHasCompletedOnboarding={true} />);
 
     expect(getByTestId('tab-btn-flights')).toBeTruthy();
     expect(getByTestId('tab-btn-hotels')).toBeTruthy();
     expect(getByTestId('tab-btn-home')).toBeTruthy();
     expect(getByTestId('tab-btn-plan')).toBeTruthy();
     expect(getByTestId('tab-btn-profile')).toBeTruthy();
+    expect(queryByTestId('tab-btn-chat')).toBeNull();
   });
 
   test('RED-NAV-02: pressing Profile tab button in dock opens ProfileScreen', () => {

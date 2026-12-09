@@ -20,7 +20,7 @@ describe('Component Test: Mockup Harmonization (Matching nomadix_app_mockup.html
     const homeTabBtn = getByTestId('tab-btn-home');
     expect(homeTabBtn).toBeTruthy();
     expect(getByTestId('center-home-logo-n')).toBeTruthy();
-    expect(getByText('Home')).toBeTruthy();
+    expect(getByTestId('tab-label-home').props.children).toMatch(/Explore|Home/i);
   });
 
   test('RED-FE-MOCKUP-02: App navigates to Profile from bottom dock profile button', () => {
@@ -44,7 +44,7 @@ describe('Component Test: Mockup Harmonization (Matching nomadix_app_mockup.html
     // 1. Header with [N] logo, NOMADIX, Smart Squad Travel, Bell
     expect(getAllByText('N').length).toBeGreaterThan(0);
     expect(getByText(/NOMADIX/i)).toBeTruthy();
-    expect(getByText(/Smart Squad Travel/i)).toBeTruthy();
+    expect(getByText(/Privacy-First Travel Planner|Privacy-First Trip Blueprints|Smart Squad Travel/i)).toBeTruthy();
     expect(getByTestId('home-bell-btn')).toBeTruthy();
 
     // 2. Hero Card (Berlin 2026 or Suggested Expedition)

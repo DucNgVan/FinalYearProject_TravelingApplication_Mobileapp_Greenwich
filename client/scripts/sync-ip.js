@@ -1,5 +1,6 @@
 const os = require('os');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 
 /**
@@ -92,12 +93,49 @@ function syncIp(envFilePath = path.resolve(__dirname, '../.env'), port = 5001) {
   return activeIp;
 }
 
+/**
+ * Performs a fast 1.5s pre-flight health check against the local Nomadix backend
+ * when starting the client from terminal so the developer is warned immediately
+ * if the backend isn't running on port 5001.
+ */
+function checkBackendHealth(ip, port = 5001, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { host: ip, port, path: '/health', timeout: timeoutMs },
+      (res) => {
+        res.resume();
+        resolve({ ok: res.statusCode === 200, statusCode: res.statusCode });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve({ ok: false, reason: 'timeout' });
+    });
+    req.on('error', (err) => {
+      resolve({ ok: false, reason: err.code || err.message });
+    });
+  });
+}
+
 if (require.main === module) {
-  syncIp();
+  const activeIp = syncIp();
+  checkBackendHealth(activeIp, 5001).then((res) => {
+    if (res.ok) {
+      console.log(`[Nomadix Pre-Flight] ✅ Backend reachable at http://${activeIp}:5001/health`);
+    } else {
+      console.warn(
+        `\n[Nomadix Pre-Flight] ⚠️  WARNING: Cannot connect to backend at http://${activeIp}:5001/health (${res.reason || res.statusCode}).`
+      );
+      console.warn(
+        `[Nomadix Pre-Flight] 👉 Please start backend first: cd server && node src/server.js\n`
+      );
+    }
+  });
 }
 
 module.exports = {
   getLanIp,
   updateEnvContent,
   syncIp,
+  checkBackendHealth,
 };

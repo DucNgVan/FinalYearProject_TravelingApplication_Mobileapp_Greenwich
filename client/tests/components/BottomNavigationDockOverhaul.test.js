@@ -47,7 +47,7 @@ describe('TDD Suite: Bottom Navigation Dock Overhaul (1-Color Vector Icons & Whi
     expect(homeBtnStyle.borderWidth || 0).toBe(0);
 
     // Label must be dark text #0F172A
-    const homeLabel = getByText('Home');
+    const homeLabel = getByTestId('tab-label-home');
     const labelStyle = Array.isArray(homeLabel.props.style)
       ? Object.assign({}, ...homeLabel.props.style)
       : homeLabel.props.style;
@@ -59,7 +59,7 @@ describe('TDD Suite: Bottom Navigation Dock Overhaul (1-Color Vector Icons & Whi
 
     expect(getByTestId('lucide-icon-plane')).toBeTruthy();
     expect(getByTestId('lucide-icon-hotel')).toBeTruthy();
-    expect(getByTestId('lucide-icon-map')).toBeTruthy();
+    expect(getAllByTestId('lucide-icon-map').length).toBeGreaterThanOrEqual(1);
     expect(getAllByTestId('lucide-icon-users').length).toBeGreaterThanOrEqual(1);
   });
 
@@ -75,11 +75,11 @@ describe('TDD Suite: Bottom Navigation Dock Overhaul (1-Color Vector Icons & Whi
       : flightsLabel.props.style;
     expect(flightsStyle.color).toBe('#0F172A');
 
-    // Hotels is inactive
-    const hotelsLabel = getByTestId('tab-label-hotels');
-    const hotelsStyle = Array.isArray(hotelsLabel.props.style)
-      ? Object.assign({}, ...hotelsLabel.props.style)
-      : hotelsLabel.props.style;
-    expect(hotelsStyle.color).toBe('#64748B');
+    // Plan is inactive
+    const planLabel = getByTestId('tab-label-plan');
+    const planStyle = Array.isArray(planLabel.props.style)
+      ? Object.assign({}, ...planLabel.props.style)
+      : planLabel.props.style;
+    expect(planStyle.color).toBe('#64748B');
   });
 });

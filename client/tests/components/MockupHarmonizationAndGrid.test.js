@@ -95,7 +95,7 @@ describe('TDD Suite: Mockup Harmonization & 8px Grid System', () => {
       : homeBtn.props.style;
     expect(homeBtnStyle.borderWidth || 0).toBe(0);
 
-    const homeLabel = getByText('Home');
+    const homeLabel = getByTestId('tab-label-home');
     const labelStyle = Array.isArray(homeLabel.props.style)
       ? Object.assign({}, ...homeLabel.props.style)
       : homeLabel.props.style;
