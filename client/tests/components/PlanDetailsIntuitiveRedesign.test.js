@@ -23,6 +23,9 @@ describe('TDD RED: Plan Details Intuitive 4-Tab UX/UI Redesign', () => {
       { userId: 'u2', fullName: 'Alex', role: 'EDITOR', status: 'ACCEPTED' },
       { userId: 'u3', fullName: 'Sarah', role: 'VIEWER', status: 'ACCEPTED' },
     ],
+    packingList: [
+      { id: 'pck-1', title: 'Passport & Travel Documents', category: 'Documents', assignee: 'All Squad', checked: true },
+    ],
     days: [
       {
         dayIndex: 1,
@@ -141,8 +144,8 @@ describe('TDD RED: Plan Details Intuitive 4-Tab UX/UI Redesign', () => {
     expect(stop2DirectionsBtn).toBeTruthy();
     fireEvent.press(stop2DirectionsBtn);
 
-    // Sticky bottom action bar exists outside scroll clutter
-    expect(getByTestId('itinerary-sticky-footer')).toBeTruthy();
+    // Sticky bottom bar removed per TD-106 for extra viewport room; stop photo button available inline
+    expect(getByTestId('itinerary-stop-photo-btn-stop-2')).toBeTruthy();
   });
 
   test('RED-PLAN-UX-04: Expenses tab collapses Add Expense form by default behind + Log Expense button and displays Recent Expenses history list', () => {

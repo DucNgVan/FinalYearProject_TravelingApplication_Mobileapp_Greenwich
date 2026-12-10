@@ -20,7 +20,7 @@ import LucideIcon from '../common/LucideIcon';
 
 const MEMORY_CATEGORIES = ['Sights', 'Drinks', 'Restaurant'];
 
-export default function TripMemoriesTab({ trip }) {
+export default function TripMemoriesTab({ trip, onOpenPrivacyModal }) {
   const { mode } = useThemeStore();
   const isDark = mode === 'dark';
   const authUser = useAuthStore((s) => s.user);
@@ -28,6 +28,7 @@ export default function TripMemoriesTab({ trip }) {
   const memories = useMemoryStore((s) => s.memoriesByTrip[String(tripId)]) || [];
   const fetchMemories = useMemoryStore((s) => s.fetchMemories);
   const addMemory = useMemoryStore((s) => s.addMemory);
+  const updateMemoryPrivacy = useMemoryStore((s) => s.updateMemoryPrivacy);
   const deleteMemory = useMemoryStore((s) => s.deleteMemory);
   const createUgcPlace = usePlacesStore((s) => s.createUgcPlace);
 
@@ -37,7 +38,8 @@ export default function TripMemoriesTab({ trip }) {
   const [category, setCategory] = useState('Sights');
   const [gpsLocation, setGpsLocation] = useState(null);
   const [isFetchingGps, setIsFetchingGps] = useState(false);
-  const [contributeUgc, setContributeUgc] = useState(true);
+  // STRICTLY Private by Default (Opt-In = false)
+  const [allowAnonymousPoiPhoto, setAllowAnonymousPoiPhoto] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
 
   useEffect(() => {
@@ -135,16 +137,19 @@ export default function TripMemoriesTab({ trip }) {
       authorName,
       title: photoTitle.trim() || loc.locationName,
       category,
+      city: trip?.destinationCity || 'Da Nang',
       photoUri,
       note: note.trim(),
       locationName: loc.locationName,
       address: loc.address,
       lat: loc.lat,
       lng: loc.lng,
+      visibility: 'PRIVATE',
+      allowAnonymousPoiPhoto,
     });
 
-    // Tier 3 OnDetour UGC Crowdsourcing: enrich shared places DB with real GPS hidden gem
-    if (contributeUgc && loc.lat && loc.lng && typeof createUgcPlace === 'function') {
+    // Pillar 4: Opt-In Anonymous POI Grounding (ONLY when user explicitly opts in)
+    if (allowAnonymousPoiPhoto && loc.lat && loc.lng && typeof createUgcPlace === 'function') {
       createUgcPlace({
         name: photoTitle.trim() || loc.locationName,
         city: trip?.destinationCity || 'Da Nang',
@@ -152,7 +157,7 @@ export default function TripMemoriesTab({ trip }) {
         address: loc.address,
         lat: loc.lat,
         lng: loc.lng,
-        authorName,
+        authorName: 'Anonymous Verified Traveler',
       });
     }
 
@@ -160,10 +165,11 @@ export default function TripMemoriesTab({ trip }) {
     setPhotoTitle('');
     setNote('');
     setGpsLocation(null);
+    setAllowAnonymousPoiPhoto(false);
     setSaveMessage(
-      contributeUgc && loc.lat
-        ? 'Memory saved & GPS spot pinned to Nomadix Places!'
-        : 'Memory saved!'
+      allowAnonymousPoiPhoto
+        ? 'Private memory saved + anonymous POI photo verified for map & AI.'
+        : 'Private memory saved (Squad Only).'
     );
     setTimeout(() => setSaveMessage(''), 2500);
   };
@@ -344,27 +350,31 @@ export default function TripMemoriesTab({ trip }) {
           })}
         </View>
 
-        {/* Tier 3 UGC Contribution Toggle + Save CTA */}
+        {/* Pillar 4: Explicit Opt-In Anonymous POI Toggle (OFF by default — Private by Default) */}
         <View style={styles.composerFooter}>
-          <TouchableOpacity
-            testID="memory-ugc-toggle"
-            style={styles.ugcToggleRow}
-            onPress={() => setContributeUgc((prev) => !prev)}
-            activeOpacity={0.75}
-          >
-            <View
-              style={[
-                styles.ugcCheckbox,
-                { borderColor: contributeUgc ? '#0B7A75' : mutedColor },
-                contributeUgc && { backgroundColor: '#0B7A75' },
-              ]}
+          <View testID="memory-ugc-toggle" style={{ flex: 1 }}>
+            <TouchableOpacity
+              testID="memory-optin-poi-toggle"
+              accessibilityRole="switch"
+              accessibilityState={{ checked: allowAnonymousPoiPhoto }}
+              style={styles.ugcToggleRow}
+              onPress={() => setAllowAnonymousPoiPhoto((prev) => !prev)}
+              activeOpacity={0.75}
             >
-              {contributeUgc && <Text style={styles.ugcCheckmark}>✓</Text>}
-            </View>
-            <Text style={[styles.ugcToggleLabel, { color: mutedColor }]}>
-              Pin GPS spot to Places DB
-            </Text>
-          </TouchableOpacity>
+              <View
+                style={[
+                  styles.ugcCheckbox,
+                  { borderColor: allowAnonymousPoiPhoto ? '#0B7A75' : mutedColor },
+                  allowAnonymousPoiPhoto && { backgroundColor: '#0B7A75' },
+                ]}
+              >
+                {allowAnonymousPoiPhoto && <Text style={styles.ugcCheckmark}>✓</Text>}
+              </View>
+              <Text style={[styles.ugcToggleLabel, { color: mutedColor }]}>
+                Allow anonymous place photo (GPS + timestamp) for live map &amp; AI
+              </Text>
+            </TouchableOpacity>
+          </View>
 
           <TouchableOpacity
             testID="memory-save-btn"
@@ -394,11 +404,29 @@ export default function TripMemoriesTab({ trip }) {
         ) : null}
       </View>
 
-      {/* Saved Trip Memories Journal */}
-      <View style={styles.listHeader}>
+      {/* Saved Trip Memories Journal + Privacy & Web Recap Link CTA */}
+      <View style={[styles.listHeader, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
         <Text style={[styles.listTitle, { color: textColor }]}>
-          Trip Memories ({memories.length})
+          Private Group Memories ({memories.length})
         </Text>
+        {typeof onOpenPrivacyModal === 'function' ? (
+          <TouchableOpacity
+            testID="memory-open-recap-btn"
+            onPress={onOpenPrivacyModal}
+            style={{
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor,
+              backgroundColor: cardBg,
+            }}
+          >
+            <Text style={{ fontSize: 11.5, fontWeight: '800', color: textColor }}>
+              Privacy &amp; Web Recap
+            </Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
       {memories.length > 0 &&
@@ -429,6 +457,43 @@ export default function TripMemoriesTab({ trip }) {
                   <Text style={[styles.memCategoryText, { color: textColor }]}>{mem.category}</Text>
                 </View>
               ) : null}
+              <TouchableOpacity
+                testID={`memory-privacy-chip-${idx}`}
+                onPress={() => {
+                  const isShared = mem.visibility === 'PUBLIC_BLUEPRINT' || mem.allowAnonymousPoiPhoto;
+                  if (typeof updateMemoryPrivacy === 'function') {
+                    updateMemoryPrivacy(tripId, mem.id, {
+                      visibility: 'PRIVATE',
+                      allowAnonymousPoiPhoto: isShared ? false : true,
+                    });
+                  }
+                }}
+                style={[
+                  styles.memCategoryBadge,
+                  {
+                    marginLeft: 4,
+                    borderColor: mem.allowAnonymousPoiPhoto || mem.visibility === 'PUBLIC_BLUEPRINT' ? '#10B981' : borderColor,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.memCategoryText,
+                    {
+                      color:
+                        mem.allowAnonymousPoiPhoto || mem.visibility === 'PUBLIC_BLUEPRINT'
+                          ? '#10B981'
+                          : mutedColor,
+                    },
+                  ]}
+                >
+                  {mem.allowAnonymousPoiPhoto
+                    ? 'POI Verified • Revoke'
+                    : mem.visibility === 'PUBLIC_BLUEPRINT'
+                    ? 'Blueprint • Revoke'
+                    : 'Private'}
+                </Text>
+              </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => deleteMemory(tripId, mem.id)}
                 style={{ paddingLeft: 8 }}

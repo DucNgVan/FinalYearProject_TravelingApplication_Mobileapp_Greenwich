@@ -169,24 +169,16 @@ describe('TDD RED Phase: Global Destinations & Color Harmonization Verification'
     expect(flatDay2Style.borderColor).toBe('#E2E8F0');
   });
 
-  test('RED-COLOR-05: Bottom bar buttons adhere to reference image principles (Start Trip is #0F172A, Re-Pick is #FFFFFF with #E2E8F0 border)', () => {
-    const { getByTestId } = render(<PlanScreen />);
+  test('RED-COLOR-05: Header Privacy & Invite actions adhere to reference monochrome palette (#0E1B2C / #FFFFFF) without sticky bottom bar clutter', () => {
+    const { getByTestId, queryByTestId } = render(<PlanScreen />);
 
-    const startTripBtn = getByTestId('itinerary-start-trip-btn');
-    const repickBtn = getByTestId('itinerary-repick-spots-btn');
+    expect(queryByTestId('itinerary-start-trip-btn')).toBeNull();
+    expect(queryByTestId('itinerary-repick-spots-btn')).toBeNull();
 
-    const flatStartTripStyle = Array.isArray(startTripBtn.props.style)
-      ? Object.assign({}, ...startTripBtn.props.style.filter(Boolean))
-      : startTripBtn.props.style;
-    const flatRepickStyle = Array.isArray(repickBtn.props.style)
-      ? Object.assign({}, ...repickBtn.props.style.filter(Boolean))
-      : repickBtn.props.style;
-
-    // Primary CTA Start Trip must be #0F172A (not green #2E7D5B)
-    expect(flatStartTripStyle.backgroundColor).toBe('#0F172A');
-
-    // Secondary Re-Pick Spots must be #FFFFFF with #E2E8F0 border
-    expect(flatRepickStyle.backgroundColor).toBe('#FFFFFF');
-    expect(flatRepickStyle.borderColor).toBe('#E2E8F0');
+    const inviteBtn = getByTestId('trip-detail-invite-btn');
+    const flatInviteStyle = Array.isArray(inviteBtn.props.style)
+      ? Object.assign({}, ...inviteBtn.props.style.filter(Boolean))
+      : inviteBtn.props.style;
+    expect(['#0E1B2C', '#0F172A']).toContain(flatInviteStyle.backgroundColor);
   });
 });

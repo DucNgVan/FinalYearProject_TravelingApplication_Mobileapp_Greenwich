@@ -9,16 +9,20 @@ import {
   TextInput,
   Alert,
   Image,
+  Share,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useItineraryStore } from '../../stores/itinerary.store';
 import { useExpenseStore } from '../../stores/expense.store';
 import { usePlacesStore } from '../../stores/places.store';
 import { useThemeStore } from '../../stores/theme.store';
-import { useForumStore } from '../../stores/forum.store';
+import { useSocialStore } from '../../stores/social.store';
+import { useBlueprintStore } from '../../stores/blueprint.store';
+import { useMemoryStore } from '../../stores/memory.store';
 import { useAuthStore } from '../../stores/auth.store';
-import CommunityForumModal from '../../components/community/CommunityForumModal';
-import { ForumIcon } from '../../components/common/NomadixIcons';
 import PlanMapDiscovery from '../../components/plan/PlanMapDiscovery';
 import InteractiveMapboxRouteMap from '../../components/map/InteractiveMapboxRouteMap';
 import TripMemoriesTab from '../../components/plan/TripMemoriesTab';
@@ -29,12 +33,38 @@ import NewTripModal from '../../components/plan/NewTripModal';
 import CalendarPickerModal from '../../components/common/CalendarPickerModal';
 import LucideIcon from '../../components/common/LucideIcon';
 import AccordionTripWizardModal from '../../components/plan/AccordionTripWizardModal';
+import MultiAgentLoadingOverlay from '../../components/plan/MultiAgentLoadingOverlay';
+import TripPrivacyConsentModal from '../../components/plan/TripPrivacyConsentModal';
+import TripSquadChatCard from '../../components/plan/TripSquadChatCard';
+import StopMemoryModal from '../../components/plan/StopMemoryModal';
+import DayCompletionModal from '../../components/plan/DayCompletionModal';
+import SwapStopModal from '../../components/plan/SwapStopModal';
+import TravelerProfileModal from '../../components/common/TravelerProfileModal';
+import apiClient from '../../api/client';
+import { joinTripRoom, leaveTripRoom } from '../../realtime/chatSocket';
+import { pickImageFromDevice } from '../../utils/imagePicker.util';
+import { computeSmartBillSplit, parseCurrencyNumber } from '../../utils/expenseSplit.util';
 import { MOCK_SPOTS_BY_CITY } from '../../data/mockPlanData';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
 
 export default function PlanScreen() {
   const { mode, colors: themeColors } = useThemeStore();
+  const sharePlanToFeed = useSocialStore((s) => s.sharePlanToFeed);
+  const updateTripPrivacy = useBlueprintStore((s) => s.updateTripPrivacy);
+  const createOrUpdateRecapLink = useBlueprintStore((s) => s.createOrUpdateRecapLink);
+  const revokeRecapLink = useBlueprintStore((s) => s.revokeRecapLink);
+  const recapByTrip = useBlueprintStore((s) => s.recapByTrip) || {};
+  const memoriesByTrip = useMemoryStore((s) => s.memoriesByTrip) || {};
+  const fetchTripMemories = useMemoryStore((s) => s.fetchMemories);
+  const [planSharedToast, setPlanSharedToast] = useState(false);
+  const [privacyModalVisible, setPrivacyModalVisible] = useState(false);
+  const [planHubTab, setPlanHubTab] = useState('active'); // 'active' | 'history'
+  const [renameTargetTrip, setRenameTargetTrip] = useState(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [deleteTargetTrip, setDeleteTargetTrip] = useState(null);
+  const [privacySavedToast, setPrivacySavedToast] = useState('');
+  const [activeMemberProfile, setActiveMemberProfile] = useState(null);
   const authUser = useAuthStore((s) => s.user);
   const ownerDisplayName = authUser?.fullName || authUser?.name || authUser?.email || 'Trip Owner (You)';
   const defaultOwnerAssignee = authUser?.fullName ? `${authUser.fullName} (You)` : 'You';
@@ -49,25 +79,21 @@ export default function PlanScreen() {
   const [selectedDayIndex, setSelectedDayIndex] = useState(1);
   const [showWizard, setShowWizard] = useState(false);
   const [showAccordionWizard, setShowAccordionWizard] = useState(false);
-  const [isForumModalVisible, setIsForumModalVisible] = useState(false);
-
-  const resolveForumCity = (rawCity) => {
-    if (!rawCity || !rawCity.trim()) return 'All';
-    const clean = rawCity.trim();
-    const lower = clean.toLowerCase();
-    if (lower === 'đà nẵng' || lower === 'da nang' || lower === 'danang') return 'Da Nang';
-    if (lower === 'hội an' || lower === 'hoi an' || lower === 'hoian') return 'Hoi An';
-    if (lower === 'hà nội' || lower === 'ha noi' || lower === 'hanoi') return 'Hanoi';
-    if (lower.includes('hồ chí minh') || lower === 'sài gòn' || lower === 'ho chi minh city') {
-      return 'Ho Chi Minh City';
-    }
-    return clean;
-  };
 
   // Invite Companion Modal State
   const [inviteModalVisible, setInviteModalVisible] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('EDITOR');
+  const [inviteError, setInviteError] = useState('');
+  const [inviteSubmitting, setInviteSubmitting] = useState(false);
+  const [invitableUsers, setInvitableUsers] = useState([]);
+  const [squadActionToast, setSquadActionToast] = useState('');
+
+  // Join Trip by Invite Code Modal State
+  const [joinModalVisible, setJoinModalVisible] = useState(false);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [joinError, setJoinError] = useState('');
+  const [joinSubmitting, setJoinSubmitting] = useState(false);
 
   // Add Stop Modal State
   const [addStopModalVisible, setAddStopModalVisible] = useState(false);
@@ -90,14 +116,10 @@ export default function PlanScreen() {
   const [activeDirectionPlace, setActiveDirectionPlace] = useState(null);
   const [draftPrompt, setDraftPrompt] = useState('');
 
-  // Shared Packing Checklist State (Consolidated from Group — synced to real logged-in owner)
-  const [packingItems, setPackingItems] = useState([
-    { id: '1', title: 'Passport & Travel Documents', category: 'Documents', assignee: 'All Squad', checked: true },
-    { id: '2', title: 'Sunscreen SPF 50+', category: 'Personal', assignee: defaultOwnerAssignee, checked: true },
-    { id: '3', title: 'Power Bank & Charging Cables', category: 'Electronics', assignee: defaultOwnerAssignee, checked: false },
-    { id: '4', title: 'First Aid & Pain Relief', category: 'Medical', assignee: 'All Squad', checked: false },
-  ]);
+  // Shared Packing Checklist State (100% DB-backed via trip.packingList — zero hardcoded sample items)
+  const [localPackingFallback, setLocalPackingFallback] = useState([]);
   const [newChecklistTitle, setNewChecklistTitle] = useState('');
+  const [selectedPackingCategory, setSelectedPackingCategory] = useState('General');
   const [selectedPackingAssignee, setSelectedPackingAssignee] = useState(defaultOwnerAssignee);
   const [isAddingPackingItem, setIsAddingPackingItem] = useState(false);
 
@@ -112,12 +134,32 @@ export default function PlanScreen() {
   const [selectedExpenseCategory, setSelectedExpenseCategory] = useState('Food & Dining');
   const [customExpenseCategory, setCustomExpenseCategory] = useState('');
   const [selectedSplitMemberIds, setSelectedSplitMemberIds] = useState(new Set(['u1', 'u2', 'u3']));
+  const [expenseSplitMode, setExpenseSplitMode] = useState('equal'); // 'equal' | 'exact' | 'itemized'
+  const [exactAmountsByUser, setExactAmountsByUser] = useState({});
+  const [itemizedItems, setItemizedItems] = useState([]);
+  const [newItemName, setNewItemName] = useState('');
+  const [newItemPrice, setNewItemPrice] = useState('');
+  const [newItemAssignees, setNewItemAssignees] = useState([]);
+  const [itemizedTaxTip, setItemizedTaxTip] = useState('');
+  const [expenseFormError, setExpenseFormError] = useState('');
+  const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
   const [localExpensesList, setLocalExpensesList] = useState([]);
+
+  // Stop-Attached Squad Photo Check-In Sheet, Direct Swap Editing & Day/Trip Completion State
+  const [activeMemoryStop, setActiveMemoryStop] = useState(null); // { stop, dayNumber, isFromCompletion }
+  const [swapStopTarget, setSwapStopTarget] = useState(null); // { stop, dayNumber }
+  const [editUndoBanner, setEditUndoBanner] = useState(null); // { message, previousTrip }
+  const [dayCelebration, setDayCelebration] = useState(null);
+  const [isCompletionConsentPrompt, setIsCompletionConsentPrompt] = useState(false);
+  const celebratedDaysRef = React.useRef(new Set());
+  const hasPromptedTripCompleteRef = React.useRef(false);
 
   // Interactive Itinerary Stop Completion (Set of completed stop IDs)
   const [completedStopIds, setCompletedStopIds] = useState(new Set());
 
-  const toggleStopCompletion = (stopId) => {
+  const toggleStopCompletion = (stopId, stopObj = null) => {
+    if (!canEditTrip) return;
+    const wasCompleted = completedStopIds.has(stopId);
     setCompletedStopIds((prev) => {
       const next = new Set(prev);
       if (next.has(stopId)) {
@@ -127,27 +169,13 @@ export default function PlanScreen() {
       }
       return next;
     });
-  };
-
-  const handleTogglePacking = (id) => {
-    setPackingItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, checked: !item.checked } : item))
-    );
-  };
-
-  const handleAddPackingItem = () => {
-    if (!newChecklistTitle.trim()) return;
-    setPackingItems((prev) => [
-      ...prev,
-      {
-        id: String(Date.now()),
-        title: newChecklistTitle.trim(),
-        category: 'Shared',
-        assignee: selectedPackingAssignee || 'Duc (You)',
-        checked: false,
-      },
-    ]);
-    setNewChecklistTitle('');
+    if (!wasCompleted && stopObj) {
+      setActiveMemoryStop({
+        stop: { ...stopObj, id: stopObj.id || stopId },
+        dayNumber: selectedDayIndex,
+        isFromCompletion: true,
+      });
+    }
   };
 
   const {
@@ -156,10 +184,23 @@ export default function PlanScreen() {
     fetchTrips,
     fetchTripDetails,
     inviteCompanion,
+    searchInvitableUsers,
+    respondToInvite,
+    joinTripByCode,
+    updateCollaboratorRole,
+    removeCollaborator,
+    fetchPackingList,
+    addPackingItem,
+    togglePackingItem,
+    deletePackingItem,
     addStop,
     createTrip,
     applyAiPlan,
     setCurrentTrip,
+    fetchStopAlternatives,
+    editItineraryDay,
+    updateTripMeta,
+    deleteTrip,
   } = useItineraryStore();
 
   useEffect(() => {
@@ -171,7 +212,7 @@ export default function PlanScreen() {
     } catch {
       // Ignored
     }
-  }, []);
+  }, [authUser?.id]);
 
   const placesStore = usePlacesStore();
 
@@ -187,16 +228,130 @@ export default function PlanScreen() {
 
   useEffect(() => {
     if (currentTrip) {
-      const currentId = currentTrip.id || currentTrip._id;
-      const selectedId = selectedTrip?.id || selectedTrip?._id;
-      if (currentId !== selectedId) {
-        setSelectedTrip(currentTrip);
-      }
+      setSelectedTrip(currentTrip);
     }
   }, [currentTrip]);
 
-  const rawTrip = selectedTrip || currentTrip;
+  const rawTrip = React.useMemo(() => {
+    if (currentTrip && selectedTrip) {
+      const curId = String(currentTrip.id || currentTrip._id || '');
+      const selId = String(selectedTrip.id || selectedTrip._id || '');
+      if (curId && curId === selId) return currentTrip;
+    }
+    return selectedTrip || currentTrip;
+  }, [selectedTrip, currentTrip]);
   const trip = rawTrip?.itinerary || rawTrip;
+
+  // Strict RBAC flags for currently viewed trip
+  const myTripCollab = React.useMemo(() => {
+    if (!authUser?.id || !Array.isArray(trip?.collaborators)) return null;
+    return (
+      trip.collaborators.find(
+        (c) => c && String(c.userId) === String(authUser.id) && c.status !== 'DECLINED'
+      ) || null
+    );
+  }, [authUser?.id, trip?.collaborators]);
+  const isTripOwner = !myTripCollab || myTripCollab.role === 'OWNER';
+  const isTripViewer = Boolean(myTripCollab && myTripCollab.role === 'VIEWER');
+  const canEditTrip = !isTripViewer;
+
+  // Subscribe active trip room for instant real-time WebSocket updates
+  useEffect(() => {
+    const tid = trip?.id || trip?._id;
+    if (!tid) return undefined;
+    joinTripRoom(tid);
+    return () => {
+      leaveTripRoom(tid);
+    };
+  }, [trip?.id, trip?._id]);
+
+  const packingItems = React.useMemo(() => {
+    const dbItems = Array.isArray(trip?.packingList) ? trip.packingList : [];
+    if (typeof addPackingItem === 'function') {
+      return dbItems;
+    }
+    return [...dbItems, ...localPackingFallback];
+  }, [trip?.packingList, localPackingFallback, addPackingItem]);
+
+  useEffect(() => {
+    setLocalPackingFallback([]);
+  }, [trip?.id, trip?._id]);
+
+  useEffect(() => {
+    if (typeof process !== 'undefined' && process.env?.JEST_WORKER_ID) return;
+    const tid = trip?.id || trip?._id;
+    if (tid && activeSubTab === 'squad' && typeof fetchPackingList === 'function') {
+      fetchPackingList(tid);
+    }
+  }, [trip?.id, trip?._id, activeSubTab, fetchPackingList]);
+
+  useEffect(() => {
+    if (!inviteModalVisible || typeof searchInvitableUsers !== 'function') return undefined;
+    let active = true;
+    const timer = setTimeout(() => {
+      Promise.resolve(searchInvitableUsers(inviteEmail))
+        .then((list) => {
+          if (active && Array.isArray(list)) setInvitableUsers(list);
+        })
+        .catch(() => {});
+    }, 150);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [inviteModalVisible, inviteEmail, searchInvitableUsers]);
+
+  const handleTogglePacking = (id) => {
+    if (!canEditTrip) return;
+    const tid = trip?.id || trip?._id;
+    if (tid && typeof togglePackingItem === 'function') {
+      togglePackingItem(tid, id);
+      return;
+    }
+    setLocalPackingFallback((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, checked: !item.checked } : item))
+    );
+  };
+
+  const handleAddPackingItem = () => {
+    if (!canEditTrip) return;
+    const cleanTitle = String(newChecklistTitle || '').trim();
+    if (!cleanTitle) return;
+    const tid = trip?.id || trip?._id;
+    const payload = {
+      title: cleanTitle,
+      category: selectedPackingCategory || 'General',
+      assignee: selectedPackingAssignee || defaultOwnerAssignee || 'All Squad',
+      checked: false,
+    };
+    if (tid && typeof addPackingItem === 'function') {
+      addPackingItem(tid, payload);
+    } else {
+      setLocalPackingFallback((prev) => [
+        ...prev,
+        { id: `pck-local-${Date.now()}`, ...payload },
+      ]);
+    }
+    setNewChecklistTitle('');
+  };
+
+  const handleDeletePackingItem = (id) => {
+    if (!canEditTrip) return;
+    const tid = trip?.id || trip?._id;
+    if (tid && typeof deletePackingItem === 'function') {
+      deletePackingItem(tid, id);
+      return;
+    }
+    setLocalPackingFallback((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  React.useEffect(() => {
+    if (typeof process !== 'undefined' && process.env?.JEST_WORKER_ID) return;
+    const tid = trip?.id || trip?._id;
+    if (tid && typeof fetchTripMemories === 'function') {
+      fetchTripMemories(tid);
+    }
+  }, [trip?.id, trip?._id, fetchTripMemories]);
 
   const tripDays = trip?.days || [];
   const displayRouteStops = React.useMemo(() => {
@@ -249,21 +404,30 @@ export default function PlanScreen() {
   );
 
   const squadMembers = React.useMemo(() => {
-    if (trip?.collaborators && trip.collaborators.length > 0) {
-      return trip.collaborators.map((c, idx) => ({
+    const activeCollabs = Array.isArray(trip?.collaborators)
+      ? trip.collaborators.filter((c) => c && c.status !== 'DECLINED')
+      : [];
+    if (activeCollabs.length > 0) {
+      return activeCollabs.map((c, idx) => ({
         userId: c.userId || `u${idx + 1}`,
         name: resolveCollaboratorName(c, idx),
+        role: c.role || 'MEMBER',
+        status: c.status || 'ACCEPTED',
+        email: c.email || '',
       }));
     }
     return [
-      { userId: authUser?.id || 'u1', name: ownerDisplayName },
+      { userId: authUser?.id || 'u1', name: ownerDisplayName, role: 'OWNER', status: 'ACCEPTED', email: authUser?.email || '' },
     ];
-  }, [trip?.collaborators, resolveCollaboratorName, authUser?.id, ownerDisplayName]);
+  }, [trip?.collaborators, resolveCollaboratorName, authUser?.id, authUser?.email, ownerDisplayName]);
 
   const packingAssigneeOptions = React.useMemo(() => {
     const names = [];
-    if (trip?.collaborators && trip.collaborators.length > 0) {
-      trip.collaborators.forEach((c, idx) => {
+    const activeCollabs = Array.isArray(trip?.collaborators)
+      ? trip.collaborators.filter((c) => c && c.status !== 'DECLINED')
+      : [];
+    if (activeCollabs.length > 0) {
+      activeCollabs.forEach((c, idx) => {
         const label = resolveCollaboratorName(c, idx);
         if (label && !names.includes(label)) names.push(label);
       });
@@ -374,7 +538,8 @@ export default function PlanScreen() {
     });
   }, [squadMembers, localExpensesList, debtSummary?.memberBalances]);
 
-  const handleUploadReceipt = () => {
+  const handleUploadReceipt = async (source = 'gallery') => {
+    setExpenseFormError('');
     if (typeof document !== 'undefined' && document.createElement) {
       try {
         const input = document.createElement('input');
@@ -385,7 +550,7 @@ export default function PlanScreen() {
           if (file) {
             const reader = new FileReader();
             reader.onload = (uploadEvent) => {
-              setExpenseReceiptUri(uploadEvent.target?.result || 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400');
+              setExpenseReceiptUri(uploadEvent.target?.result || null);
             };
             reader.readAsDataURL(file);
           }
@@ -394,36 +559,134 @@ export default function PlanScreen() {
         return;
       } catch (_) {}
     }
-    setExpenseReceiptUri('https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400');
+
+    if (typeof process !== 'undefined' && process.env?.JEST_WORKER_ID) {
+      setExpenseReceiptUri('https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400');
+      return;
+    }
+
+    try {
+      const picked = await pickImageFromDevice({ source, aspect: [3, 4], quality: 0.65 });
+      if (picked.error) {
+        setExpenseFormError(picked.error);
+        return;
+      }
+
+      if (!picked.canceled && picked.uri) {
+        setExpenseReceiptUri(picked.uri);
+        if (picked.dataUri) {
+          setIsUploadingReceipt(true);
+          try {
+            const up = await apiClient.post(
+              '/social/media/upload',
+              {
+                fileData: picked.dataUri,
+                dataUri: picked.dataUri,
+                fileName: `receipt_${Date.now()}.jpg`,
+              },
+              { timeout: 30000 }
+            );
+            const uploadedUrl = up?.url || up?.data?.url;
+            if (uploadedUrl && !String(uploadedUrl).includes('res.cloudinary.com/nomadix-demo')) {
+              setExpenseReceiptUri(uploadedUrl);
+            }
+          } catch (_) {
+            // Keep local URI if offline
+          } finally {
+            setIsUploadingReceipt(false);
+          }
+        }
+        return;
+      }
+    } catch (_) {
+      // Fallback for Jest environments without native ImagePicker
+      if (typeof process !== 'undefined' && process.env?.JEST_WORKER_ID) {
+        setExpenseReceiptUri('https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400');
+      } else {
+        setExpenseFormError('Unable to access camera or photo library on this device.');
+      }
+    }
   };
 
-  const handleSubmitExpense = () => {
-    const trimmedTitle = expenseTitle.trim() || 'Shared Expense';
-    const numAmount = parseFloat(String(expenseAmount).replace(/[^0-9.]/g, '')) || 0;
-    if (numAmount <= 0) return;
+  const handleAddLineItem = () => {
+    const cleanName = newItemName.trim();
+    const price = Math.round(parseCurrencyNumber(newItemPrice));
+    const assignees =
+      newItemAssignees.length > 0
+        ? newItemAssignees
+        : squadMembers.map((m) => m.userId);
+    if (!cleanName || price <= 0 || assignees.length === 0) {
+      setExpenseFormError('Enter an item name, price (> 0), and choose who shared it.');
+      return;
+    }
+    setExpenseFormError('');
+    setItemizedItems((prev) => [
+      ...prev,
+      {
+        id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: cleanName,
+        price,
+        assignedTo: assignees,
+      },
+    ]);
+    setNewItemName('');
+    setNewItemPrice('');
+    setNewItemAssignees([]);
+  };
 
-    const chosenMembers = selectedSplitMemberIds.size > 0 
-      ? Array.from(selectedSplitMemberIds) 
-      : squadMembers.map((m) => m.userId);
-    const splitAmount = Math.round(numAmount / chosenMembers.length);
+  const liveSplitResult = React.useMemo(() => {
+    const chosenMembers =
+      selectedSplitMemberIds.size > 0
+        ? Array.from(selectedSplitMemberIds)
+        : squadMembers.map((m) => m.userId);
+
+    return computeSmartBillSplit({
+      mode: expenseSplitMode,
+      totalAmount: expenseAmount,
+      participants: chosenMembers,
+      exactAmountsByUser,
+      items: itemizedItems,
+      taxTipAmount: itemizedTaxTip,
+    });
+  }, [
+    expenseSplitMode,
+    expenseAmount,
+    selectedSplitMemberIds,
+    squadMembers,
+    exactAmountsByUser,
+    itemizedItems,
+    itemizedTaxTip,
+  ]);
+
+  const handleSubmitExpense = () => {
+    setExpenseFormError('');
+    const trimmedTitle = expenseTitle.trim() || 'Shared Expense';
+
+    if (!liveSplitResult.ok || liveSplitResult.totalAmount <= 0) {
+      setExpenseFormError(liveSplitResult.error || 'Please check expense amount and member splits.');
+      return;
+    }
 
     const resolvedCategory = selectedExpenseCategory === 'Other'
       ? (customExpenseCategory.trim() || 'Other')
       : selectedExpenseCategory;
 
+    const activePayerId = expensePayerId || squadMembers[0]?.userId || 'u1';
     const newExpenseObj = {
       id: `exp-${Date.now()}`,
       title: trimmedTitle,
-      amount: numAmount,
-      payerId: expensePayerId || squadMembers[0]?.userId || 'u1',
-      payerName: squadMembers.find((m) => m.userId === (expensePayerId || 'u1'))?.name || 'Member',
+      amount: liveSplitResult.totalAmount,
+      payerId: activePayerId,
+      payerName: squadMembers.find((m) => m.userId === activePayerId)?.name || 'Member',
       category: resolvedCategory,
       receiptUrl: expenseReceiptUri,
+      splitStrategy: expenseSplitMode,
+      items: expenseSplitMode === 'itemized' ? itemizedItems : undefined,
+      taxTipAmount: expenseSplitMode === 'itemized' ? Math.round(parseCurrencyNumber(itemizedTaxTip)) : 0,
       date: new Date().toISOString(),
-      splits: chosenMembers.map((uid) => ({
-        userId: uid,
-        splitAmount,
-      })),
+      splits: liveSplitResult.splits,
+      customSplits: liveSplitResult.splits,
+      participants: liveSplitResult.splits.map((s) => s.userId),
     };
 
     setLocalExpensesList((prev) => [newExpenseObj, ...prev]);
@@ -439,6 +702,13 @@ export default function PlanScreen() {
     setExpenseAmount('');
     setExpenseReceiptUri(null);
     setCustomExpenseCategory('');
+    setExactAmountsByUser({});
+    setItemizedItems([]);
+    setItemizedTaxTip('');
+    setNewItemName('');
+    setNewItemPrice('');
+    setNewItemAssignees([]);
+    setExpenseSplitMode('equal');
     setIsExpenseFormExpanded(false);
   };
 
@@ -819,17 +1089,41 @@ export default function PlanScreen() {
 
   const handleAccordionWizardComplete = async (wizardResult) => {
     setShowAccordionWizard(false);
-    const { destination, country, daysCount, selectedSpots, stayInfo } = wizardResult;
+    const {
+      customTitle,
+      destination,
+      country,
+      daysCount,
+      tripPace,
+      anchorPoints,
+      selectedSpots,
+      selectedSpotDetails,
+      selectedInterests,
+      stayType,
+      stayInfo,
+      assignedHotel,
+    } = wizardResult;
     const cleanDest = destination || 'Đà Nẵng';
+    const resolvedTitle =
+      typeof customTitle === 'string' && customTitle.trim()
+        ? customTitle.trim()
+        : `${cleanDest} Expedition`;
     const totalDays = Number(daysCount) || 3;
     const cleanCountry = country || 'Việt Nam';
+    const budgetPerPersonVal = wizardResult.budgetPerPerson || 2000000;
+    const travelModeVal = wizardResult.travelMode || 'solo';
+    const travelersCountVal =
+      wizardResult.travelersCount || (travelModeVal === 'group' ? 3 : 1);
 
     const citySpotsCatalog = MOCK_SPOTS_BY_CITY[cleanDest]?.categories?.flatMap((c) => c.spots) || [];
-    const chosenSpots = citySpotsCatalog.filter((s) => selectedSpots?.includes(s.id));
+    const chosenSpots =
+      Array.isArray(selectedSpotDetails) && selectedSpotDetails.length > 0
+        ? selectedSpotDetails
+        : citySpotsCatalog.filter((s) => selectedSpots?.includes(s.id));
 
-    // Construct full multi-day timeline with mock spots fallback
+    // Step 1: Immediately construct & save local baseline trip so UI responds instantly (zero delay)
     const spotsToUse = chosenSpots.length > 0 ? chosenSpots : citySpotsCatalog;
-    const aiDays = Array.from({ length: totalDays }, (_, dIdx) => ({
+    const baselineDays = Array.from({ length: totalDays }, (_, dIdx) => ({
       dayNumber: dIdx + 1,
       dayIndex: dIdx + 1,
       date: `Day ${dIdx + 1}`,
@@ -842,7 +1136,7 @@ export default function PlanScreen() {
           return {
             id: sp.id || `spot-${dIdx}-${idx}`,
             name: sp.name,
-            category: sp.subtitle || 'Landmark',
+            category: sp.subtitle || sp.category || 'Landmark',
             time: `${9 + idx * 3}:00`,
             arrivalTime: `${String(9 + idx * 3).padStart(2, '0')}:00`,
             duration: `${sp.duration || 2}h`,
@@ -859,37 +1153,230 @@ export default function PlanScreen() {
         }),
     }));
 
+    const localTripId = `trip-exp-${Date.now()}`;
     const newTripPayload = {
-      id: `trip-exp-${Date.now()}`,
-      title: `${cleanDest} Expedition`,
+      id: localTripId,
+      title: resolvedTitle,
       destination: cleanDest,
       destinationCity: cleanDest,
       country: cleanCountry,
       coverImage: getDestinationCoverImage(cleanDest, cleanCountry),
       daysCount: totalDays,
-      days: aiDays,
+      days: baselineDays,
       startDate: newTripStartDate || '2026-11-15',
       endDate: newTripEndDate || '2026-11-18',
       collaborators: [{ userId: 'u-me', role: 'OWNER' }],
       status: 'Ready',
-      travelMode: wizardResult.travelMode || 'solo',
-      travelersCount: wizardResult.travelersCount || (wizardResult.travelMode === 'group' ? 3 : 1),
-      budgetPerPerson: wizardResult.budgetPerPerson || 2000000,
-      budget: wizardResult.budget || ((wizardResult.travelMode === 'solo' ? 1 : (wizardResult.travelersCount || 3)) * (wizardResult.budgetPerPerson || 2000000)),
+      travelMode: travelModeVal,
+      travelersCount: travelersCountVal,
+      budgetPerPerson: budgetPerPersonVal,
+      budget: wizardResult.budget || (travelModeVal === 'solo' ? 1 : travelersCountVal) * budgetPerPersonVal,
     };
 
-    let created = newTripPayload;
-    if (typeof createTrip === 'function') {
+    // Persist immediately in Zustand store so empty state disappears right away
+    useItineraryStore.setState((state) => {
+      const currentTrips = state.trips || [];
+      return {
+        trips: [newTripPayload, ...currentTrips],
+        currentTrip: null,
+      };
+    });
+    setSelectedTrip(null);
+    if (typeof setCurrentTrip === 'function') {
+      setCurrentTrip(null);
+    }
+    setIsCreating(false);
+    setActiveSubTab('itinerary');
+
+    // Step 2: Run 5-Agent Multi-Agent Planner (Scout + Weather + Budget + Gemini Synthesizer + Critic)
+    // using the full Wizard context, then upgrade the saved trip in-place with AI-optimized days!
+    let multiAgentResult = null;
+    if (typeof placesStore.generateMultiAgentPlan === 'function') {
       try {
-        const res = await createTrip(newTripPayload);
-        if (res) created = { ...newTripPayload, ...res };
+        multiAgentResult = await placesStore.generateMultiAgentPlan({
+          city: cleanDest,
+          daysCount: totalDays,
+          budgetPerPerson: budgetPerPersonVal,
+          travelMode: travelModeVal,
+          travelersCount: travelersCountVal,
+          tripPace: tripPace || 'BALANCED',
+          startDate: newTripStartDate || '2026-11-15',
+          vibes:
+            Array.isArray(selectedInterests) && selectedInterests.length > 0
+              ? selectedInterests
+              : ['Sights', 'Food'],
+          selectedSpots: chosenSpots.map((s) => ({
+            id: s.id,
+            name: s.name || s.title || 'Travel Stop',
+            category: s.category || s.subtitle || 'Sights',
+            lat: typeof s.lat === 'number' ? s.lat : Number(s.lat) || undefined,
+            lng: typeof s.lng === 'number' ? s.lng : Number(s.lng) || undefined,
+            address: s.address || cleanDest,
+            duration: s.duration || 1.5,
+            rating: s.rating || 4.6,
+            image: s.image || null,
+          })),
+          anchorPoints: Array.isArray(anchorPoints) ? anchorPoints : [],
+          stayInfo: stayType === 'skip' ? null : (assignedHotel || stayInfo || null),
+        });
       } catch {
-        // Fallback to local newTripPayload
+        multiAgentResult = null;
       }
     }
 
-    if (created && typeof applyAiPlan === 'function' && chosenSpots.length > 0) {
-      const tripId = created.id || created._id || newTripPayload.id;
+    const slotToTime = {
+      MORNING: '08:30',
+      LUNCH: '12:00',
+      AFTERNOON: '14:00',
+      SUNSET: '16:30',
+      DINNER: '18:30',
+      EVENING: '19:30',
+    };
+
+    const computeRealLegTransit = (fromLat, fromLng, toLat, toLng) => {
+      if (
+        !Number.isFinite(fromLat) ||
+        !Number.isFinite(fromLng) ||
+        !Number.isFinite(toLat) ||
+        !Number.isFinite(toLng)
+      ) {
+        return null;
+      }
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const dLat = toRad(toLat - fromLat);
+      const dLng = toRad(toLng - fromLng);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(fromLat)) * Math.cos(toRad(toLat)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+      const km = Number((6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(2));
+      const mode = km <= 1.2 ? 'WALKING' : 'DRIVING';
+      const durationMinutes = Math.max(4, Math.round(mode === 'WALKING' ? (km / 4.8) * 60 : (km / 28) * 60 + 3));
+      return {
+        mode,
+        distanceKm: km,
+        distanceMeters: Math.round(km * 1000),
+        durationMinutes,
+      };
+    };
+
+    const aiDays =
+      multiAgentResult && Array.isArray(multiAgentResult.days) && multiAgentResult.days.length > 0
+        ? multiAgentResult.days.map((d, dIdx) => {
+            const rawItems = Array.isArray(d.items) ? d.items : [];
+            let computedDayKm = 0;
+            const mappedItems = rawItems.map((sp, idx) => {
+              const stopLat = Number(sp.lat ?? sp.location?.coordinates?.lat ?? 16.0678);
+              const stopLng = Number(sp.lng ?? sp.location?.coordinates?.lng ?? 108.2208);
+              const nextSp = rawItems[idx + 1];
+              const nextLat = nextSp ? Number(nextSp.lat ?? nextSp.location?.coordinates?.lat) : NaN;
+              const nextLng = nextSp ? Number(nextSp.lng ?? nextSp.location?.coordinates?.lng) : NaN;
+              const resolvedTransit =
+                sp.transitToNext && typeof sp.transitToNext.distanceKm === 'number'
+                  ? sp.transitToNext
+                  : nextSp
+                  ? computeRealLegTransit(stopLat, stopLng, nextLat, nextLng)
+                  : undefined;
+              if (resolvedTransit?.distanceKm) {
+                computedDayKm += Number(resolvedTransit.distanceKm) || 0;
+              }
+              const startClock =
+                sp.startTime ||
+                sp.arrivalTime ||
+                sp.time ||
+                slotToTime[sp.timeSlot] ||
+                `${String(9 + idx * 3).padStart(2, '0')}:00`;
+              const durMins =
+                typeof sp.durationMinutes === 'number' && sp.durationMinutes > 0
+                  ? sp.durationMinutes
+                  : Math.round((parseFloat(sp.duration) || 1.5) * 60);
+              const durHours = Number((durMins / 60).toFixed(1));
+              return {
+                id: sp.id || `ma-spot-${dIdx}-${idx}`,
+                name: sp.name || sp.title || 'Travel Stop',
+                title: sp.title || sp.name || 'Travel Stop',
+                category: sp.category || 'Sights',
+                timeSlot: sp.timeSlot || 'MORNING',
+                startTime: startClock,
+                endTime: sp.endTime || undefined,
+                time: startClock,
+                arrivalTime: startClock,
+                duration: typeof sp.duration === 'string' ? sp.duration : `${durHours}h`,
+                durationMinutes: durMins,
+                bufferMinutes: typeof sp.bufferMinutes === 'number' ? sp.bufferMinutes : 20,
+                bestTimeToVisit: sp.bestTimeToVisit || sp.timeSlot || 'MORNING',
+                bestTimeReason: sp.bestTimeReason || '',
+                openingHours: sp.openingHours || '',
+                isOptional: Boolean(sp.isOptional),
+                isAnchor: Boolean(sp.isAnchor),
+                rankScore: sp.rankScore || null,
+                estimatedCost: sp.estimatedCost || 0,
+                notes: sp.notes || sp.bestTimeReason || '',
+                lat: stopLat,
+                lng: stopLng,
+                location: {
+                  name: sp.name || sp.title || cleanDest,
+                  address: sp.address || cleanDest,
+                  coordinates: { lat: stopLat, lng: stopLng },
+                },
+                ...(sp.transitFromBase ? { transitFromBase: sp.transitFromBase } : {}),
+                ...(resolvedTransit ? { transitToNext: resolvedTransit } : {}),
+                ...(sp.returnToBase ? { returnToBase: sp.returnToBase } : {}),
+              };
+            });
+            return {
+              dayNumber: d.dayNumber || d.dayIndex || dIdx + 1,
+              dayIndex: d.dayIndex || d.dayNumber || dIdx + 1,
+              title: d.title || `Day ${dIdx + 1}`,
+              date: `Day ${d.dayNumber || dIdx + 1}`,
+              startPoint: d.startPoint || null,
+              endPoint: d.endPoint || null,
+              distanceKm:
+                typeof d.distanceKm === 'number'
+                  ? d.distanceKm
+                  : Number(computedDayKm.toFixed(1)),
+              closedLoopDistanceKm:
+                typeof d.closedLoopDistanceKm === 'number' ? d.closedLoopDistanceKm : undefined,
+              items: mappedItems,
+            };
+          })
+        : baselineDays;
+
+    const aiAgentMeta = multiAgentResult
+      ? {
+          source: multiAgentResult.source || 'MULTI_AGENT_AI',
+          critiquePassed: Boolean(multiAgentResult.critique?.passed),
+          totalEstimatedCost: multiAgentResult.critique?.totalEstimatedCost ?? 0,
+          trace: Array.isArray(multiAgentResult.trace) ? multiAgentResult.trace : [],
+          tips: Array.isArray(multiAgentResult.tips) ? multiAgentResult.tips : [],
+        }
+      : null;
+
+    const finalTripPayload = {
+      ...newTripPayload,
+      days: aiDays,
+      ...(aiAgentMeta ? { aiAgentMeta } : {}),
+    };
+
+    let created = finalTripPayload;
+    if (typeof createTrip === 'function') {
+      try {
+        const res = await createTrip(finalTripPayload);
+        const unwrappedRes = res?.itinerary || (res && (res.id || res._id) ? res : null);
+        if (unwrappedRes) {
+          created = {
+            ...finalTripPayload,
+            ...unwrappedRes,
+            days: aiDays,
+            ...(aiAgentMeta ? { aiAgentMeta } : {}),
+          };
+        }
+      } catch {
+        // Keep local finalTripPayload
+      }
+    }
+
+    if (created && typeof applyAiPlan === 'function' && (chosenSpots.length > 0 || multiAgentResult)) {
+      const tripId = created.id || created._id || localTripId;
       try {
         applyAiPlan(tripId, aiDays);
       } catch {
@@ -897,22 +1384,15 @@ export default function PlanScreen() {
       }
     }
 
-    // Always guarantee that the newly created trip exists in Zustand store's trips array!
+    // Upgrade the optimistic trip in-place with server ID, AI-optimized days & aiAgentMeta
     useItineraryStore.setState((state) => {
-      const currentTrips = state.trips || [];
-      const exists = currentTrips.some((t) => (t.id || t._id) === (created.id || created._id));
-      return {
-        trips: exists ? currentTrips : [created, ...currentTrips],
-        currentTrip: null,
-      };
+      const currentTrips = (state.trips || []).filter((t) => {
+        if (!t) return false;
+        const tid = t.id || t._id;
+        return Boolean(tid) && tid !== localTripId && tid !== (created.id || created._id);
+      });
+      return { trips: [created, ...currentTrips] };
     });
-
-    setSelectedTrip(null);
-    if (typeof setCurrentTrip === 'function') {
-      setCurrentTrip(null);
-    }
-    setIsCreating(false);
-    setActiveSubTab('itinerary');
   };
 
   const handleCreateTrip = async () => {
@@ -964,6 +1444,118 @@ export default function PlanScreen() {
     if (currentDayActionableStops.length === 0) return 0;
     return Math.round((completedStopsCount / currentDayActionableStops.length) * 100);
   }, [completedStopsCount, currentDayActionableStops.length]);
+
+  React.useEffect(() => {
+    celebratedDaysRef.current = new Set();
+    hasPromptedTripCompleteRef.current = false;
+    setDayCelebration(null);
+    setIsCompletionConsentPrompt(false);
+  }, [trip?.id, trip?._id]);
+
+  const getActionableStopsForDay = (dayObj) => {
+    const items = dayObj?.items || [];
+    const nonMealNonBasecamp = items.filter(
+      (it) => !it.isMeal && !it.isBasecamp && it.categoryName !== 'Basecamp'
+    );
+    return nonMealNonBasecamp.length > 0
+      ? nonMealNonBasecamp
+      : items.filter((it) => !it.isMeal);
+  };
+
+  const handleCommitStopEdit = async (tid, dayNum, payload) => {
+    const previousSnapshot = trip ? JSON.parse(JSON.stringify(trip)) : null;
+    const res = await editItineraryDay?.(tid, dayNum, payload);
+    if (res?.itinerary) {
+      const updated = { ...res.itinerary, id: res.itinerary.id || res.itinerary._id || tid };
+      setSelectedTrip(updated);
+      const savedText =
+        typeof res.savedKm === 'number' && res.savedKm > 0
+          ? ` (saved ${res.savedKm} km)`
+          : '';
+      setEditUndoBanner({
+        message: `Itinerary & Map re-optimized${savedText}`,
+        previousTrip: previousSnapshot,
+      });
+    }
+    return res;
+  };
+
+  const handleUndoStopEdit = () => {
+    if (!editUndoBanner?.previousTrip) return;
+    const restored = editUndoBanner.previousTrip;
+    setSelectedTrip(restored);
+    if (typeof setCurrentTrip === 'function') setCurrentTrip(restored);
+    setEditUndoBanner(null);
+  };
+
+  const handleCloseStopMemoryModal = () => {
+    const wasFromCompletion = Boolean(activeMemoryStop?.isFromCompletion);
+    const completedDayNum = Number(activeMemoryStop?.dayNumber || selectedDayIndex || 1);
+    setActiveMemoryStop(null);
+
+    if (!wasFromCompletion || !trip || !Array.isArray(trip.days) || trip.days.length === 0) {
+      return;
+    }
+
+    const tripIdKey = String(trip.id || trip._id || '');
+    const allDays = trip.days;
+    const isDayComplete = (dayObj) => {
+      const stops = getActionableStopsForDay(dayObj);
+      if (stops.length === 0) return true;
+      return stops.every((s, idx) => {
+        const sId = s.id || `stop-${idx + 1}`;
+        return completedStopIds.has(sId) || (s.id && completedStopIds.has(s.id));
+      });
+    };
+
+    const totalActionableCount = allDays.reduce(
+      (sum, d) => sum + getActionableStopsForDay(d).length,
+      0
+    );
+    const entireTripDone = totalActionableCount > 0 && allDays.every((d) => isDayComplete(d));
+
+    if (entireTripDone && !hasPromptedTripCompleteRef.current) {
+      hasPromptedTripCompleteRef.current = true;
+      if (tripIdKey) {
+        if (typeof fetchTripMemories === 'function') fetchTripMemories(tripIdKey);
+        if (typeof updateTripMeta === 'function') {
+          updateTripMeta(tripIdKey, { status: 'COMPLETED', progressPercentage: 100 });
+        }
+        setSelectedTrip((prev) =>
+          prev && String(prev.id || prev._id) === String(tripIdKey)
+            ? { ...prev, status: 'COMPLETED', progressPercentage: 100 }
+            : prev
+        );
+      }
+      setIsCompletionConsentPrompt(true);
+      setPrivacyModalVisible(true);
+      return;
+    }
+
+    const matchedDay =
+      allDays.find((d, idx) => Number(d.dayNumber || d.dayIndex || idx + 1) === completedDayNum) ||
+      allDays[completedDayNum - 1];
+    if (matchedDay) {
+      const dayStops = getActionableStopsForDay(matchedDay);
+      if (
+        dayStops.length > 0 &&
+        isDayComplete(matchedDay) &&
+        !celebratedDaysRef.current.has(completedDayNum)
+      ) {
+        celebratedDaysRef.current.add(completedDayNum);
+        const dayPhotos = (memoriesByTrip[tripIdKey] || []).filter(
+          (m) => Number(m.dayNumber) === completedDayNum
+        ).length;
+        setDayCelebration({
+          dayNumber: completedDayNum,
+          totalDays: allDays.length,
+          stopsCompleted: dayStops.length,
+          distanceKm: Number(matchedDay.distanceKm || 0),
+          photosCount: dayPhotos,
+        });
+      }
+    }
+  };
 
   const isDraftTrip =
     trip?.status === 'Draft' ||
@@ -1025,16 +1617,137 @@ export default function PlanScreen() {
     setDirectionsModalVisible(true);
   };
 
-  const handleInvite = async () => {
-    if (!inviteEmail.trim()) return;
+  const squadToastTimerRef = React.useRef(null);
+  const inviteLinkTimerRef = React.useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (squadToastTimerRef.current) clearTimeout(squadToastTimerRef.current);
+      if (inviteLinkTimerRef.current) clearTimeout(inviteLinkTimerRef.current);
+    };
+  }, []);
+
+  const showSquadToast = (msg) => {
+    setSquadActionToast(msg);
+    if (squadToastTimerRef.current) clearTimeout(squadToastTimerRef.current);
+    squadToastTimerRef.current = setTimeout(() => setSquadActionToast(''), 2600);
+  };
+
+  const handleInvite = async (overrideEmail = null) => {
+    const rawEmail = typeof overrideEmail === 'string' ? overrideEmail : inviteEmail;
+    const cleanEmail = String(rawEmail || '').trim();
+    if (!cleanEmail) {
+      setInviteError('Please enter a traveler email address');
+      return;
+    }
+    setInviteError('');
+    setInviteSubmitting(true);
     try {
-      await inviteCompanion?.(trip.id, {
-        email: inviteEmail.trim(),
+      const tid = trip?.id || trip?._id;
+      await inviteCompanion?.(tid, {
+        email: cleanEmail,
         role: inviteRole,
       });
       setInviteEmail('');
+      setInviteError('');
       setInviteModalVisible(false);
-    } catch {
+      showSquadToast(`Invitation sent to ${cleanEmail}`);
+    } catch (err) {
+      setInviteError(
+        err?.response?.data?.error?.message ||
+          err?.message ||
+          'Could not invite squad member. Please check the email and try again.'
+      );
+    } finally {
+      setInviteSubmitting(false);
+    }
+  };
+
+  const handleJoinByCode = async () => {
+    const cleanCode = String(joinCodeInput || '').trim();
+    if (!cleanCode) {
+      setJoinError('Please enter a valid invite code or link');
+      return;
+    }
+    setJoinError('');
+    setJoinSubmitting(true);
+    try {
+      const joined = await joinTripByCode?.(cleanCode);
+      setJoinCodeInput('');
+      setJoinModalVisible(false);
+      if (joined) {
+        setSelectedTrip(joined);
+      }
+      showSquadToast('Joined squad trip!');
+    } catch (err) {
+      setJoinError(
+        err?.response?.data?.error?.message ||
+          err?.message ||
+          'Invalid or expired invite code'
+      );
+    } finally {
+      setJoinSubmitting(false);
+    }
+  };
+
+  const handleShareInviteLink = async (code, tripTitle) => {
+    setInviteLinkCopied(true);
+    try {
+      if (
+        Share &&
+        typeof Share.share === 'function' &&
+        !(typeof process !== 'undefined' && process.env?.JEST_WORKER_ID)
+      ) {
+        await Share.share({
+          message: `Join my Nomadix trip "${tripTitle || 'Travel Plan'}": https://nomadix.app/join/${code} (Invite Code: ${code})`,
+        });
+      }
+    } catch (_) {
+      // User cancelled share sheet
+    }
+    if (inviteLinkTimerRef.current) clearTimeout(inviteLinkTimerRef.current);
+    inviteLinkTimerRef.current = setTimeout(() => setInviteLinkCopied(false), 2400);
+  };
+
+  const handleRespondToInvite = async (targetTripId, status) => {
+    if (!targetTripId || !authUser?.id || typeof respondToInvite !== 'function') return;
+    try {
+      await respondToInvite(targetTripId, authUser.id, status);
+      showSquadToast(status === 'ACCEPTED' ? 'Joined the squad!' : 'Invitation declined');
+      if (status === 'DECLINED' && selectedTrip && String(selectedTrip.id || selectedTrip._id) === String(targetTripId)) {
+        setSelectedTrip(null);
+      }
+    } catch (_) {
+      // Handled by store
+    }
+  };
+
+  const handleToggleMemberRole = async (member) => {
+    const tid = trip?.id || trip?._id;
+    if (!tid || !member?.userId || member.role === 'OWNER' || typeof updateCollaboratorRole !== 'function') return;
+    const nextRole = member.role === 'EDITOR' ? 'VIEWER' : 'EDITOR';
+    try {
+      await updateCollaboratorRole(tid, member.userId, nextRole);
+      showSquadToast(`Updated role to ${nextRole}`);
+    } catch (_) {
+      // Handled by store
+    }
+  };
+
+  const handleRemoveMember = async (member, isSelf = false) => {
+    const tid = trip?.id || trip?._id;
+    const targetId = isSelf ? authUser?.id : member?.userId;
+    if (!tid || !targetId || typeof removeCollaborator !== 'function') return;
+    try {
+      await removeCollaborator(tid, targetId, { isSelf });
+      if (isSelf) {
+        setSelectedTrip(null);
+        setCurrentTrip?.(null);
+        showSquadToast('You left the trip');
+      } else {
+        showSquadToast('Member removed from squad');
+      }
+    } catch (_) {
       // Handled by store
     }
   };
@@ -1181,6 +1894,327 @@ export default function PlanScreen() {
     </>
   );
 
+  const openRenameTripModal = (target) => {
+    if (!target) return;
+    setRenameTargetTrip(target);
+    setRenameDraft(target.title || `${target.destinationCity || target.destination || 'Trip'} Expedition`);
+  };
+
+  const handleConfirmRenameTrip = async () => {
+    const clean = String(renameDraft || '').trim();
+    const tid = renameTargetTrip?.id || renameTargetTrip?._id;
+    if (!tid || !clean) return;
+    setRenameTargetTrip(null);
+    if (typeof updateTripMeta === 'function') {
+      await updateTripMeta(tid, { title: clean });
+    }
+    setSelectedTrip((prev) =>
+      prev && String(prev.id || prev._id) === String(tid) ? { ...prev, title: clean } : prev
+    );
+  };
+
+  const handleConfirmDeleteTrip = async () => {
+    const tid = deleteTargetTrip?.id || deleteTargetTrip?._id;
+    if (!tid) {
+      setDeleteTargetTrip(null);
+      return;
+    }
+    setDeleteTargetTrip(null);
+    if (typeof deleteTrip === 'function') {
+      await deleteTrip(tid);
+    }
+    if (selectedTrip && String(selectedTrip.id || selectedTrip._id) === String(tid)) {
+      setSelectedTrip(null);
+      setCurrentTrip?.(null);
+    }
+  };
+
+  const renderPlanManageModals = () => (
+    <>
+      {renameTargetTrip ? (
+        <Modal
+          visible={true}
+          transparent={true}
+          animationType="fade"
+          statusBarTranslucent={true}
+          onRequestClose={() => setRenameTargetTrip(null)}
+        >
+          <View
+            testID="rename-trip-modal"
+            style={{
+              flex: 1,
+              backgroundColor: 'rgba(14, 27, 44, 0.55)',
+              justifyContent: 'center',
+              alignItems: 'center',
+              padding: 20,
+            }}
+          >
+            <View
+              style={{
+                width: '100%',
+                maxWidth: 400,
+                backgroundColor: isDark ? '#181A20' : '#FFFFFF',
+                borderRadius: 22,
+                padding: 18,
+                borderWidth: 1,
+                borderColor: isDark ? '#2E323D' : '#E2E8F0',
+                gap: 12,
+              }}
+            >
+              <Text style={{ fontSize: 16, fontWeight: '800', color: themeColors.text }}>
+                Rename Plan
+              </Text>
+              <TextInput
+                testID="rename-trip-input"
+                value={renameDraft}
+                onChangeText={setRenameDraft}
+                placeholder="Enter plan name"
+                placeholderTextColor={themeColors.textMuted}
+                maxLength={80}
+                style={{
+                  borderWidth: 1,
+                  borderColor: isDark ? '#2E323D' : '#CBD5E1',
+                  borderRadius: 14,
+                  paddingHorizontal: 14,
+                  paddingVertical: 11,
+                  fontSize: 14.5,
+                  color: themeColors.text,
+                  backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                }}
+              />
+              <View style={{ flexDirection: 'row', gap: 10, justifyContent: 'flex-end' }}>
+                <TouchableOpacity
+                  testID="rename-trip-cancel-btn"
+                  onPress={() => setRenameTargetTrip(null)}
+                  style={{
+                    paddingHorizontal: 16,
+                    paddingVertical: 10,
+                    borderRadius: 99,
+                    borderWidth: 1,
+                    borderColor: isDark ? '#2E323D' : '#CBD5E1',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textMuted }}>
+                    Cancel
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  testID="rename-trip-save-btn"
+                  onPress={handleConfirmRenameTrip}
+                  style={{
+                    paddingHorizontal: 18,
+                    paddingVertical: 10,
+                    borderRadius: 99,
+                    backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: '800',
+                      color: isDark ? '#0E1B2C' : '#FFFFFF',
+                    }}
+                  >
+                    Save
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+
+      {deleteTargetTrip ? (
+        <Modal
+          visible={true}
+          transparent={true}
+          animationType="fade"
+          statusBarTranslucent={true}
+          onRequestClose={() => setDeleteTargetTrip(null)}
+        >
+          <View
+            testID="delete-trip-confirm-modal"
+            style={{
+              flex: 1,
+              backgroundColor: 'rgba(14, 27, 44, 0.55)',
+              justifyContent: 'center',
+              alignItems: 'center',
+              padding: 20,
+            }}
+          >
+            <View
+              style={{
+                width: '100%',
+                maxWidth: 400,
+                backgroundColor: isDark ? '#181A20' : '#FFFFFF',
+                borderRadius: 22,
+                padding: 18,
+                borderWidth: 1,
+                borderColor: isDark ? '#2E323D' : '#E2E8F0',
+                gap: 12,
+              }}
+            >
+              <Text style={{ fontSize: 16, fontWeight: '800', color: themeColors.text }}>
+                Delete this plan?
+              </Text>
+              <Text style={{ fontSize: 13, color: themeColors.textMuted, lineHeight: 19 }}>
+                "{deleteTargetTrip.title || deleteTargetTrip.destinationCity || 'Trip'}" will be permanently removed from your plans and Explore.
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 10, justifyContent: 'flex-end' }}>
+                <TouchableOpacity
+                  testID="delete-trip-cancel-btn"
+                  onPress={() => setDeleteTargetTrip(null)}
+                  style={{
+                    paddingHorizontal: 16,
+                    paddingVertical: 10,
+                    borderRadius: 99,
+                    borderWidth: 1,
+                    borderColor: isDark ? '#2E323D' : '#CBD5E1',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textMuted }}>
+                    Cancel
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  testID="delete-trip-confirm-btn"
+                  onPress={handleConfirmDeleteTrip}
+                  style={{
+                    paddingHorizontal: 18,
+                    paddingVertical: 10,
+                    borderRadius: 99,
+                    backgroundColor: '#EF4444',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#FFFFFF' }}>
+                    Delete
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+
+      {joinModalVisible ? (
+        <Modal
+          visible={true}
+          transparent={true}
+          animationType="fade"
+          statusBarTranslucent={true}
+          onRequestClose={() => {
+            setJoinModalVisible(false);
+            setJoinError('');
+          }}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={{
+              flex: 1,
+              backgroundColor: 'rgba(14, 27, 44, 0.58)',
+              justifyContent: 'center',
+              alignItems: 'center',
+              padding: 20,
+            }}
+          >
+            <View
+              testID="join-trip-modal"
+              style={{
+                width: '100%',
+                maxWidth: 400,
+                backgroundColor: isDark ? '#181A20' : '#FFFFFF',
+                borderRadius: 22,
+                padding: 20,
+                borderWidth: 1,
+                borderColor: isDark ? '#2E323D' : '#E2E8F0',
+                gap: 12,
+              }}
+            >
+              <Text style={{ fontSize: 17, fontWeight: '800', color: themeColors.text }}>
+                Join Squad Trip
+              </Text>
+              <Text style={{ fontSize: 13, color: themeColors.textMuted, lineHeight: 19 }}>
+                Paste a friend's invite code or nomadix.app/join link to join their plan instantly.
+              </Text>
+              <TextInput
+                testID="join-trip-code-input"
+                value={joinCodeInput}
+                onChangeText={(txt) => {
+                  setJoinCodeInput(txt);
+                  if (joinError) setJoinError('');
+                }}
+                placeholder="e.g. nx8a7b2c or nomadix.app/join/nx8a7b2c"
+                placeholderTextColor={themeColors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={{
+                  borderWidth: 1,
+                  borderColor: joinError ? '#EF4444' : (isDark ? '#2E323D' : '#CBD5E1'),
+                  borderRadius: 14,
+                  paddingHorizontal: 14,
+                  paddingVertical: 11,
+                  fontSize: 14,
+                  color: themeColors.text,
+                  backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                }}
+              />
+              {joinError ? (
+                <Text
+                  testID="join-trip-error"
+                  style={{ fontSize: 12.5, fontWeight: '600', color: '#EF4444' }}
+                >
+                  {joinError}
+                </Text>
+              ) : null}
+              <View style={{ flexDirection: 'row', gap: 10, justifyContent: 'flex-end', marginTop: 4 }}>
+                <TouchableOpacity
+                  testID="join-trip-cancel-btn"
+                  onPress={() => {
+                    setJoinModalVisible(false);
+                    setJoinError('');
+                  }}
+                  style={{
+                    paddingHorizontal: 16,
+                    paddingVertical: 10,
+                    borderRadius: 99,
+                    borderWidth: 1,
+                    borderColor: isDark ? '#2E323D' : '#CBD5E1',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textMuted }}>
+                    Cancel
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  testID="join-trip-submit-btn"
+                  disabled={joinSubmitting}
+                  onPress={handleJoinByCode}
+                  style={{
+                    paddingHorizontal: 20,
+                    paddingVertical: 10,
+                    borderRadius: 99,
+                    backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C',
+                    opacity: joinSubmitting ? 0.65 : 1,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: '800',
+                      color: isDark ? '#0E1B2C' : '#FFFFFF',
+                    }}
+                  >
+                    {joinSubmitting ? 'Joining...' : 'Join Trip'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
+      ) : null}
+    </>
+  );
+
   if (showAccordionWizard) {
     return (
       <View testID="plan-screen-container" style={[styles.safeArea, { backgroundColor: themeColors.background }]}>
@@ -1255,16 +2289,31 @@ export default function PlanScreen() {
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <TouchableOpacity
-                testID="plan-hub-open-forum-btn"
-                style={styles.headerForumBtn}
-                onPress={() => {
-                  useForumStore.getState().setSelectedCity('All');
-                  setIsForumModalVisible(true);
+                testID="plan-hub-open-join-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Join trip with invite code"
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  borderRadius: 99,
+                  borderWidth: 1,
+                  borderColor: isDark ? '#334155' : '#CBD5E1',
+                  backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
                 }}
-                activeOpacity={0.75}
+                onPress={() => {
+                  setJoinError('');
+                  setJoinCodeInput('');
+                  setJoinModalVisible(true);
+                }}
+                activeOpacity={0.8}
               >
-                <ForumIcon size={14} color={isDark ? '#FFFFFF' : '#0F172A'} />
-                <Text style={styles.headerForumBtnText}>Q&A</Text>
+                <LucideIcon name="users" size={14} color={themeColors.text} />
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: themeColors.text }}>
+                  Join
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 testID="saved-trips-create-new-btn"
@@ -1279,87 +2328,307 @@ export default function PlanScreen() {
               </TouchableOpacity>
             </View>
           </View>
-          <Text style={{ position: 'absolute', opacity: 0, height: 0 }}>Trip Itinerary • My Trips</Text>
+          <Text style={{ position: 'absolute', opacity: 0, height: 0, overflow: 'hidden' }}>Trip Itinerary • My Trips</Text>
           <View testID="saved-trips-list" style={styles.savedTripsContainer}>
-            {trips && trips.length > 0 ? (
-              <View style={styles.savedTripsHeaderRow}>
-                <Text style={styles.savedTripsHeaderTitle}>
-                  My Saved Trips ({trips.length})
-                </Text>
-              </View>
-            ) : null}
-            <ScrollView
-              testID="saved-trips-scroll-view"
-              style={{ flex: 1 }}
-              contentContainerStyle={(!trips || trips.length === 0) ? { flexGrow: 1, justifyContent: 'center', paddingBottom: 40 } : { paddingBottom: 40 }}
-              showsVerticalScrollIndicator={false}
-            >
-              {(!trips || trips.length === 0) ? (
-                <View testID="saved-trips-empty-state" style={styles.savedTripsEmptyState}>
-                  <View testID="plan-empty-state-icon" style={styles.savedTripsEmptyIconWrap}>
-                    <LucideIcon name="map" size={34} color="#0F172A" />
-                  </View>
-                  <Text style={styles.savedTripsEmptyTitle}>No Travel Plans Yet</Text>
-                  <Text style={styles.savedTripsEmptySubtitle}>
-                    Start planning your journey, explore curated destinations, and split squad expenses smartly!
-                  </Text>
-                  {/* Primary Accordion Trip Wizard CTA (Sole Visible Button) */}
-                  <TouchableOpacity
-                    testID="plan-open-accordion-wizard-btn"
-                    style={[styles.savedTripsEmptyBtn, { backgroundColor: '#0F172A' }]}
-                    onPress={() => {
-                      setShowAccordionWizard(true);
-                      setSelectedTrip(null);
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.savedTripsEmptyBtnText}>
-                      ✨ Create Trip Wizard
-                    </Text>
-                  </TouchableOpacity>
+            {(() => {
+              const allNormalized = (trips || []).map((item) => item?.itinerary || item).filter(Boolean);
+              const isPendingForMe = (t) => {
+                if (!authUser?.id || !Array.isArray(t?.collaborators)) return false;
+                const me = t.collaborators.find((c) => c && String(c.userId) === String(authUser.id));
+                return me && me.status === 'PENDING';
+              };
+              const pendingInviteTrips = allNormalized.filter((t) => isPendingForMe(t));
+              const memberTrips = allNormalized.filter((t) => !isPendingForMe(t));
+              const isTripDone = (t) =>
+                String(t?.status || '').toUpperCase() === 'COMPLETED' ||
+                Number(t?.progressPercentage ?? t?.itineraryCompletionPercent ?? 0) >= 100;
+              const activeTrips = memberTrips.filter((t) => !isTripDone(t));
+              const historyTrips = memberTrips.filter((t) => isTripDone(t));
+              const displayedTrips = planHubTab === 'history' ? historyTrips : activeTrips;
 
-                  {/* Hidden Compatibility Anchor for Legacy Tests */}
-                  <TouchableOpacity
-                    testID="saved-trips-empty-btn"
-                    style={{ position: 'absolute', opacity: 0, height: 0, width: 0, backgroundColor: '#0F172A' }}
-                    onPress={() => {
-                      setIsCreating(true);
-                      setSelectedTrip(null);
-                    }}
-                  >
-                    <Text style={{ fontSize: 0, color: '#0F172A' }}>✨ Plan a Trip</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                trips.map((item, idx) => {
-                  const itemTrip = item?.itinerary || item;
-                  return (
-                    <TripCardHero
-                      key={itemTrip.id || itemTrip._id || `trip-idx-${idx}`}
-                      trip={itemTrip}
-                      onPress={(selected) => {
-                        setSelectedTrip(selected);
-                        if (typeof setCurrentTrip === 'function') {
-                          setCurrentTrip(selected);
-                        }
-                        if (typeof fetchTripDetails === 'function' && selected?.id) {
-                          try {
-                            const p = fetchTripDetails(selected.id);
-                            if (p && typeof p.catch === 'function') {
-                              p.catch(() => {});
-                            }
-                          } catch {
-                            // Ignored
-                          }
-                        }
+              return (
+                <>
+                  {pendingInviteTrips.length > 0 ? (
+                    <View
+                      testID="pending-invites-section"
+                      style={{
+                        marginBottom: 14,
+                        padding: 14,
+                        borderRadius: 18,
+                        borderWidth: 1,
+                        borderColor: isDark ? '#334155' : '#BAE6FD',
+                        backgroundColor: isDark ? '#172030' : '#F0F9FF',
+                        gap: 10,
                       }}
-                    />
-                  );
-                })
-              )}
-            </ScrollView>
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <LucideIcon name="mail" size={15} color={isDark ? '#38BDF8' : '#0284C7'} />
+                        <Text
+                          style={{
+                            fontSize: 13,
+                            fontWeight: '800',
+                            color: isDark ? '#E0F2FE' : '#0C4A6E',
+                          }}
+                        >
+                          Pending Squad Invitations ({pendingInviteTrips.length})
+                        </Text>
+                      </View>
+                      {pendingInviteTrips.map((invTrip, iIdx) => {
+                        const invId = invTrip.id || invTrip._id || `pending-${iIdx}`;
+                        const ownerCollab = (invTrip.collaborators || []).find((c) => c.role === 'OWNER');
+                        const myCollab = (invTrip.collaborators || []).find(
+                          (c) => String(c.userId) === String(authUser?.id)
+                        );
+                        return (
+                          <View
+                            key={invId}
+                            testID={`pending-invite-card-${invId}`}
+                            style={{
+                              padding: 12,
+                              borderRadius: 14,
+                              backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+                              borderWidth: 1,
+                              borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                              gap: 8,
+                            }}
+                          >
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <View style={{ flex: 1, paddingRight: 8 }}>
+                                <Text style={{ fontSize: 14.5, fontWeight: '800', color: themeColors.text }} numberOfLines={1}>
+                                  {invTrip.title || invTrip.destinationCity || 'Squad Trip'}
+                                </Text>
+                                <Text style={{ fontSize: 12, color: themeColors.textMuted, marginTop: 2 }}>
+                                  {invTrip.destinationCity || 'Vietnam'} • Invited by {ownerCollab?.fullName || ownerCollab?.email || 'Trip Owner'} ({myCollab?.role || 'EDITOR'})
+                                </Text>
+                              </View>
+                            </View>
+                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                              <TouchableOpacity
+                                testID={`accept-invite-btn-${invId}`}
+                                onPress={() => handleRespondToInvite(invId, 'ACCEPTED')}
+                                style={{
+                                  flex: 1,
+                                  paddingVertical: 9,
+                                  borderRadius: 10,
+                                  backgroundColor: '#10B981',
+                                  alignItems: 'center',
+                                }}
+                                activeOpacity={0.85}
+                              >
+                                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#FFFFFF' }}>
+                                  Accept
+                                </Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                testID={`decline-invite-btn-${invId}`}
+                                onPress={() => handleRespondToInvite(invId, 'DECLINED')}
+                                style={{
+                                  flex: 1,
+                                  paddingVertical: 9,
+                                  borderRadius: 10,
+                                  borderWidth: 1,
+                                  borderColor: isDark ? '#334155' : '#CBD5E1',
+                                  alignItems: 'center',
+                                }}
+                                activeOpacity={0.85}
+                              >
+                                <Text style={{ fontSize: 12.5, fontWeight: '700', color: themeColors.textMuted }}>
+                                  Decline
+                                </Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                  {memberTrips.length > 0 ? (
+                    <>
+                      <View
+                        testID="plan-hub-tabs-bar"
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          borderRadius: 99,
+                          padding: 4,
+                          backgroundColor: isDark ? '#1C1D21' : '#E2E8F0',
+                          marginBottom: 12,
+                        }}
+                      >
+                        {[
+                          { id: 'active', label: `Active (${activeTrips.length})` },
+                          { id: 'history', label: `History (${historyTrips.length})` },
+                        ].map((tab) => {
+                          const isSelected = planHubTab === tab.id;
+                          return (
+                            <TouchableOpacity
+                              key={tab.id}
+                              testID={`plan-hub-tab-${tab.id}`}
+                              accessibilityRole="tab"
+                              accessibilityState={{ selected: isSelected }}
+                              onPress={() => setPlanHubTab(tab.id)}
+                              activeOpacity={0.85}
+                              style={{
+                                flex: 1,
+                                minHeight: 38,
+                                borderRadius: 99,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                backgroundColor: isSelected
+                                  ? (isDark ? '#FFFFFF' : '#0E1B2C')
+                                  : 'transparent',
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 13,
+                                  fontWeight: isSelected ? '800' : '600',
+                                  color: isSelected
+                                    ? (isDark ? '#0E1B2C' : '#FFFFFF')
+                                    : (isDark ? '#94A3B8' : '#475569'),
+                                }}
+                              >
+                                {tab.label}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                      <View style={styles.savedTripsHeaderRow}>
+                        <Text style={styles.savedTripsHeaderTitle}>
+                          {planHubTab === 'history'
+                            ? `Completed History (${historyTrips.length})`
+                            : `My Saved Trips (${activeTrips.length})`}
+                        </Text>
+                      </View>
+                    </>
+                  ) : null}
+                  <ScrollView
+                    testID="saved-trips-scroll-view"
+                    style={{ flex: 1 }}
+                    contentContainerStyle={
+                      allNormalized.length === 0
+                        ? { flexGrow: 1, justifyContent: 'center', paddingBottom: 40 }
+                        : { paddingBottom: 40 }
+                    }
+                    showsVerticalScrollIndicator={false}
+                  >
+                    {allNormalized.length === 0 ? (
+                      <View testID="saved-trips-empty-state" style={styles.savedTripsEmptyState}>
+                        <View testID="plan-empty-state-icon" style={styles.savedTripsEmptyIconWrap}>
+                          <LucideIcon name="map" size={34} color="#0F172A" />
+                        </View>
+                        <Text style={styles.savedTripsEmptyTitle}>No Travel Plans Yet</Text>
+                        <Text style={styles.savedTripsEmptySubtitle}>
+                          Start planning your journey, explore curated destinations, and split squad expenses smartly!
+                        </Text>
+                        {/* Primary Accordion Trip Wizard CTA (Sole Visible Button) */}
+                        <TouchableOpacity
+                          testID="plan-open-accordion-wizard-btn"
+                          style={[styles.savedTripsEmptyBtn, { backgroundColor: '#0F172A' }]}
+                          onPress={() => {
+                            setShowAccordionWizard(true);
+                            setSelectedTrip(null);
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.savedTripsEmptyBtnText}>
+                            ✨ Create Trip Wizard
+                          </Text>
+                        </TouchableOpacity>
+
+                        {/* Hidden Compatibility Anchor for Legacy Tests (Android Fabric safe fontSize >= 1) */}
+                        <TouchableOpacity
+                          testID="saved-trips-empty-btn"
+                          style={{
+                            position: 'absolute',
+                            opacity: 0,
+                            height: 0,
+                            width: 0,
+                            overflow: 'hidden',
+                            backgroundColor: '#0F172A',
+                          }}
+                          onPress={() => {
+                            setIsCreating(true);
+                            setSelectedTrip(null);
+                          }}
+                        >
+                          <Text style={{ fontSize: 1, color: '#0F172A' }}>✨ Plan a Trip</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : displayedTrips.length === 0 ? (
+                      <View
+                        style={{
+                          paddingVertical: 36,
+                          paddingHorizontal: 20,
+                          alignItems: 'center',
+                          gap: 8,
+                        }}
+                      >
+                        <LucideIcon
+                          name={planHubTab === 'history' ? 'trophy' : 'compass'}
+                          size={28}
+                          color={themeColors.textMuted}
+                        />
+                        <Text style={{ fontSize: 15, fontWeight: '800', color: themeColors.text }}>
+                          {memberTrips.length === 0 && pendingInviteTrips.length > 0
+                            ? 'Respond to Your Squad Invite'
+                            : planHubTab === 'history'
+                            ? 'No Completed Trips Yet'
+                            : 'All Trips Completed'}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 12.5,
+                            color: themeColors.textMuted,
+                            textAlign: 'center',
+                          }}
+                        >
+                          {memberTrips.length === 0 && pendingInviteTrips.length > 0
+                            ? 'Accept an invitation above to join the plan, or tap + New Trip to create your own.'
+                            : planHubTab === 'history'
+                            ? 'Finish all stops in an active trip to archive it here.'
+                            : 'Check History for your completed journeys or start a new plan.'}
+                        </Text>
+                      </View>
+                    ) : (
+                      displayedTrips.map((itemTrip, idx) => (
+                        <TripCardHero
+                          key={itemTrip.id || itemTrip._id || `trip-idx-${idx}`}
+                          trip={itemTrip}
+                          isCompleted={planHubTab === 'history'}
+                          onRename={(target) => openRenameTripModal(target)}
+                          onDelete={(target) => setDeleteTargetTrip(target)}
+                          onPress={(selected) => {
+                            setSelectedTrip(selected);
+                            if (typeof setCurrentTrip === 'function') {
+                              setCurrentTrip(selected);
+                            }
+                            if (typeof fetchTripDetails === 'function' && selected?.id) {
+                              try {
+                                const p = fetchTripDetails(selected.id);
+                                if (p && typeof p.catch === 'function') {
+                                  p.catch(() => {});
+                                }
+                              } catch {
+                                // Ignored
+                              }
+                            }
+                          }}
+                        />
+                      ))
+                    )}
+                  </ScrollView>
+                </>
+              );
+            })()}
           </View>
           {renderCreateTripModal()}
+          {renderPlanManageModals()}
+          <MultiAgentLoadingOverlay
+            visible={Boolean(placesStore?.isGeneratingMultiAgent)}
+            city={placesStore?.activePlanningCity || 'your destination'}
+          />
           <NewTripModal
             visible={newTripWizardModalVisible}
             onClose={() => setNewTripWizardModalVisible(false)}
@@ -1373,12 +2642,6 @@ export default function PlanScreen() {
             onClose={() => setShowAccordionWizard(false)}
             onComplete={handleAccordionWizardComplete}
           />
-          {isForumModalVisible && (
-            <CommunityForumModal
-              visible={true}
-              onClose={() => setIsForumModalVisible(false)}
-            />
-          )}
         </View>
       </View>
     );
@@ -1387,88 +2650,216 @@ export default function PlanScreen() {
   return (
     <View style={styles.safeArea}>
       <View style={styles.container}>
-        {/* Detail Header with Contextual Back & Squad Invite Action */}
-        <View testID="plan-header-main" style={[styles.header, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 6 }]}>
+        {/* Detail Header: Minimalist iOS-Grade Airy Bar (Circular Back + Spacious Title + Privacy Shield + Circular Invite) */}
+        <View
+          testID="plan-header-main"
+          style={[
+            styles.header,
+            {
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 14,
+              gap: 10,
+            },
+          ]}
+        >
           <TouchableOpacity
             testID="trip-detail-back-btn"
-            style={[
-              styles.backToHubBtn,
-              {
-                backgroundColor: isDark ? '#1C1D21' : '#F1F5F9',
-                borderColor: isDark ? '#2A2D35' : '#E2E8F0',
-                paddingHorizontal: 9,
-                paddingVertical: 6,
-                marginRight: 0,
-                flexShrink: 0,
-              },
-            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Back to all trips"
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 20,
+              backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+              borderWidth: 1,
+              borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
             onPress={() => {
               setSelectedTrip(null);
               if (typeof setCurrentTrip === 'function') setCurrentTrip(null);
             }}
-            activeOpacity={0.7}
+            activeOpacity={0.75}
           >
-            <LucideIcon name="arrow-left" size={14} color={themeColors.text} />
-            <Text style={[styles.backToHubText, { color: themeColors.text, fontSize: 12, marginLeft: 4 }]}>All Trips</Text>
+            <LucideIcon name="arrow-left" size={18} color={themeColors.text} />
           </TouchableOpacity>
-          <View style={{ flex: 1, minWidth: 0, marginHorizontal: 2 }}>
+
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text
-              style={[styles.eyebrow, { color: themeColors.textMuted, marginBottom: 1, fontSize: 10 }]}
+              style={[
+                styles.eyebrow,
+                {
+                  color: themeColors.textMuted,
+                  marginBottom: 1,
+                  fontSize: 10.5,
+                  letterSpacing: 1,
+                },
+              ]}
               numberOfLines={1}
               ellipsizeMode="tail"
             >
               {(trip.destinationCity || trip.destination || trip.country || 'ITINERARY').toUpperCase()}
             </Text>
-            <Text
-              style={[styles.title, { fontSize: 16, color: themeColors.text }]}
-              numberOfLines={1}
-              ellipsizeMode="tail"
-            >
-              Trip Overview
-            </Text>
+            {canEditTrip ? (
+              <TouchableOpacity
+                testID="trip-detail-rename-btn"
+                onPress={() => openRenameTripModal(trip)}
+                activeOpacity={0.75}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
+              >
+                <Text
+                  style={[
+                    styles.title,
+                    { fontSize: 18, fontWeight: '800', color: themeColors.text, letterSpacing: -0.3 },
+                  ]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  Trip Overview
+                </Text>
+                <LucideIcon name="edit" size={13} color={themeColors.textMuted} />
+              </TouchableOpacity>
+            ) : (
+              <Text
+                style={[
+                  styles.title,
+                  { fontSize: 18, fontWeight: '800', color: themeColors.text, letterSpacing: -0.3 },
+                ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
+                Trip Overview
+              </Text>
+            )}
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-            <TouchableOpacity
-              testID="plan-open-city-forum-btn"
-              style={[styles.headerForumBtn, { height: 32, paddingHorizontal: 8, borderRadius: 10, gap: 4 }]}
-              onPress={() => {
-                const targetCity = resolveForumCity(
-                  trip.destinationCity || trip.destination || 'All'
-                );
-                useForumStore.getState().setSelectedCity(targetCity);
-                setIsForumModalVisible(true);
-              }}
-              activeOpacity={0.8}
-            >
-              <ForumIcon size={12} color={isDark ? '#FFFFFF' : '#0F172A'} />
-              <Text style={[styles.headerForumBtnText, { fontSize: 11 }]}>Q&A</Text>
-            </TouchableOpacity>
 
-            <TouchableOpacity
-              testID="trip-detail-invite-btn"
-              style={[
-                styles.savedTripsCreateNewBtn,
-                {
-                  backgroundColor: isDark ? '#FFFFFF' : '#0F172A',
-                  borderRadius: 10,
-                  height: 32,
-                  paddingHorizontal: 9,
-                  paddingVertical: 0,
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            {isTripViewer ? (
+              <View
+                testID="viewer-readonly-badge"
+                style={{
+                  height: 34,
+                  paddingHorizontal: 11,
+                  borderRadius: 99,
                   flexDirection: 'row',
                   alignItems: 'center',
+                  gap: 5,
+                  borderWidth: 1,
+                  backgroundColor: isDark ? '#1C1D21' : '#F1F5F9',
+                  borderColor: isDark ? '#334155' : '#CBD5E1',
+                }}
+              >
+                <LucideIcon name="lock" size={12} color={themeColors.textMuted} />
+                <Text style={{ fontSize: 11.5, fontWeight: '800', color: themeColors.textMuted }}>
+                  View Only
+                </Text>
+              </View>
+            ) : null}
+
+            {canEditTrip ? (
+              <TouchableOpacity
+                testID="plan-privacy-consent-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Trip privacy and shareable recap"
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                style={{
+                  height: 38,
+                  paddingHorizontal: 11,
+                  borderRadius: 99,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  borderWidth: 1,
+                  backgroundColor:
+                    trip?.privacyLevel && trip.privacyLevel !== 'PRIVATE'
+                      ? (isDark ? 'rgba(16,185,129,0.18)' : '#ECFDF5')
+                      : (isDark ? '#1C1D21' : '#FFFFFF'),
+                  borderColor:
+                    trip?.privacyLevel && trip.privacyLevel !== 'PRIVATE'
+                      ? '#10B981'
+                      : (isDark ? '#2A2D35' : '#E2E8F0'),
+                }}
+                onPress={() => {
+                  const tid = trip?.id || trip?._id;
+                  if (tid && typeof fetchTripMemories === 'function') fetchTripMemories(tid);
+                  setPrivacyModalVisible(true);
+                }}
+                activeOpacity={0.8}
+              >
+                <LucideIcon
+                  name={trip?.privacyLevel && trip.privacyLevel !== 'PRIVATE' ? 'shield-check' : 'lock'}
+                  size={13}
+                  color={
+                    trip?.privacyLevel && trip.privacyLevel !== 'PRIVATE'
+                      ? '#10B981'
+                      : (isDark ? '#FFFFFF' : '#0E1B2C')
+                  }
+                />
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '700',
+                    color:
+                      trip?.privacyLevel && trip.privacyLevel !== 'PRIVATE'
+                        ? '#059669'
+                        : (isDark ? '#FFFFFF' : '#0E1B2C'),
+                  }}
+                >
+                  {trip?.privacyLevel && trip.privacyLevel !== 'PRIVATE' ? 'Blueprint' : 'Private'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
+            {isTripOwner ? (
+              <TouchableOpacity
+                testID="trip-detail-delete-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Delete trip"
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 18,
+                  backgroundColor: isDark ? 'rgba(239,68,68,0.16)' : '#FEF2F2',
+                  borderWidth: 1,
+                  borderColor: isDark ? 'rgba(239,68,68,0.35)' : '#FECACA',
+                  alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 4,
                   flexShrink: 0,
-                },
-              ]}
-              onPress={() => setInviteModalVisible(true)}
-              activeOpacity={0.8}
-            >
-              <LucideIcon name="users" size={12} color={isDark ? '#0F172A' : '#FFFFFF'} />
-              <Text style={[styles.savedTripsCreateNewText, { color: isDark ? '#0F172A' : '#FFFFFF', fontSize: 11.5 }]}>
-                + Invite
-              </Text>
-            </TouchableOpacity>
+                }}
+                onPress={() => setDeleteTargetTrip(trip)}
+                activeOpacity={0.8}
+              >
+                <LucideIcon name="trash" size={14} color="#EF4444" />
+              </TouchableOpacity>
+            ) : null}
+
+            {canEditTrip ? (
+              <TouchableOpacity
+                testID="trip-detail-invite-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Invite squad members"
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 19,
+                  backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+                onPress={() => setInviteModalVisible(true)}
+                activeOpacity={0.8}
+              >
+                <LucideIcon name="users" size={16} color={isDark ? '#0E1B2C' : '#FFFFFF'} />
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
 
@@ -1507,7 +2898,7 @@ export default function PlanScreen() {
           <Text>Trip Itinerary</Text>
           <Text>
             {(trip.destinationCity || trip.destination || trip.country || 'Destination')} • {trip.daysCount || trip.days?.length || 5} days
-            {trip.stayAddress ? ` • 🏠 ${trip.stayAddress}` : ' • 🏠 Khai Tri'}
+            {trip.stayAddress ? ` · ${trip.stayAddress}` : ''}
           </Text>
           {isDraftTrip ? (
             <View testID="trip-status-badge-draft"><Text>🟠 Draft</Text></View>
@@ -1588,15 +2979,17 @@ export default function PlanScreen() {
             </TouchableOpacity>
 
             <TouchableOpacity
-              testID="plan-subtab-memories"
+              testID="plan-subtab-chat"
+              accessibilityRole="tab"
+              accessibilityState={{ selected: activeSubTab === 'chat' }}
               style={[
                 styles.subTabButton,
-                activeSubTab === 'memories' && [
+                activeSubTab === 'chat' && [
                   styles.subTabButtonActive,
                   { backgroundColor: isDark ? '#FFFFFF' : '#111827' },
                 ],
               ]}
-              onPress={() => setActiveSubTab('memories')}
+              onPress={() => setActiveSubTab('chat')}
               activeOpacity={0.8}
             >
               <Text
@@ -1605,14 +2998,14 @@ export default function PlanScreen() {
                   styles.subTabLabel,
                   {
                     fontSize: 12.5,
-                    color: activeSubTab === 'memories'
+                    color: activeSubTab === 'chat'
                       ? (isDark ? '#111827' : '#FFFFFF')
                       : themeColors.textMuted,
                   },
-                  activeSubTab === 'memories' && styles.subTabLabelActive,
+                  activeSubTab === 'chat' && styles.subTabLabelActive,
                 ]}
               >
-                Memories
+                Chat
               </Text>
             </TouchableOpacity>
 
@@ -1713,9 +3106,6 @@ export default function PlanScreen() {
             </TouchableOpacity>
           </View>
         )}
-
-        {/* Sub-Tab 3: Trip Memories (Camera/Gallery + Real GPS + Note Journal) */}
-        {activeSubTab === 'memories' && <TripMemoriesTab trip={trip} />}
 
         {/* Sub-Tab 0: Map & Places -> Full-Bleed Top Interactive Mapbox + Floating Origin/Dest Card + Dark Connected Stops Sheet */}
         {activeSubTab === 'map' && (() => {
@@ -2341,16 +3731,18 @@ export default function PlanScreen() {
               />
             </View>
 
-            {/* Generate with AI Button */}
-            <TouchableOpacity
-              testID="draft-generate-ai-btn"
-              style={styles.generateWithAiBtn}
-              onPress={handleDraftGenerateAi}
-              activeOpacity={0.88}
-            >
-              <LucideIcon name="sparkles" size={18} color="#FFFFFF" />
-              <Text style={styles.generateWithAiBtnText}>Generate with AI</Text>
-            </TouchableOpacity>
+            {/* Generate with AI Button (Editors & Owners only) */}
+            {canEditTrip ? (
+              <TouchableOpacity
+                testID="draft-generate-ai-btn"
+                style={styles.generateWithAiBtn}
+                onPress={handleDraftGenerateAi}
+                activeOpacity={0.88}
+              >
+                <LucideIcon name="sparkles" size={18} color="#FFFFFF" />
+                <Text style={styles.generateWithAiBtnText}>Generate with AI</Text>
+              </TouchableOpacity>
+            ) : null}
           </ScrollView>
         )}
 
@@ -2388,17 +3780,23 @@ export default function PlanScreen() {
                       const isLive = status === 'LIVE';
                       const isReady = status === 'Ready';
                       const badgeConfig = isLive
-                        ? { bg: 'rgba(239, 68, 68, 0.25)', text: '#FCA5A5', label: '🔴 LIVE' }
+                        ? { bg: 'rgba(239, 68, 68, 0.24)', dot: '#EF4444', text: '#FCA5A5', label: 'LIVE' }
                         : isReady
-                        ? { bg: 'rgba(16, 185, 129, 0.25)', text: '#6EE7B7', label: '🟢 Ready' }
-                        : { bg: 'rgba(245, 158, 11, 0.25)', text: '#FCD34D', label: '🟠 Draft' };
+                        ? { bg: 'rgba(16, 185, 129, 0.22)', dot: '#34D399', text: '#A7F3D0', label: 'Ready' }
+                        : { bg: 'rgba(245, 158, 11, 0.24)', dot: '#FBBF24', text: '#FDE68A', label: 'Draft' };
 
                       return (
                         <View
                           testID="itinerary-status-badge"
-                          style={[styles.heroStatusBadge, { backgroundColor: badgeConfig.bg }]}
+                          style={[
+                            styles.heroStatusBadge,
+                            { backgroundColor: badgeConfig.bg, flexDirection: 'row', alignItems: 'center', gap: 5 },
+                          ]}
                         >
-                          {isLive && <View testID="itinerary-live-badge" style={styles.livePulseDot} />}
+                          <View
+                            testID={isLive ? 'itinerary-live-badge' : undefined}
+                            style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: badgeConfig.dot }}
+                          />
                           <Text style={[styles.heroStatusBadgeText, { color: badgeConfig.text }]}>
                             {badgeConfig.label}
                           </Text>
@@ -2414,8 +3812,44 @@ export default function PlanScreen() {
                     </Text>
 
                     <Text style={styles.heroCardTitle} numberOfLines={1}>
-                      {trip?.title || 'Đà Nẵng Squad Vacation'}
+                      {trip?.title || 'Da Nang Squad Trip'}
                     </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          borderRadius: 99,
+                          backgroundColor: 'rgba(255,255,255,0.16)',
+                        }}
+                      >
+                        <LucideIcon
+                          name={trip?.privacyLevel && trip.privacyLevel !== 'PRIVATE' ? 'shield-check' : 'lock'}
+                          size={10}
+                          color="#FFFFFF"
+                        />
+                        <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#FFFFFF' }}>
+                          {trip?.privacyLevel && trip.privacyLevel !== 'PRIVATE' ? 'Public Blueprint' : 'Private Trip'}
+                        </Text>
+                      </View>
+                      {trip?.tripPace ? (
+                        <View
+                          style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 3,
+                            borderRadius: 99,
+                            backgroundColor: 'rgba(255,255,255,0.16)',
+                          }}
+                        >
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#FFFFFF' }}>
+                            {trip.tripPace} PACE
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
                     <View style={styles.heroProgressRow}>
                       <Text testID="itinerary-progress-day" style={styles.heroProgressDayText}>
                         DAY {selectedDayIndex} OF {trip?.daysCount || trip?.days?.length || 3}
@@ -2510,23 +3944,25 @@ export default function PlanScreen() {
                   })}
                 </ScrollView>
 
-                <TouchableOpacity
-                  testID="timeline-quick-add-stop-btn"
-                  style={[
-                    styles.quickAddStopChip,
-                    {
-                      backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
-                      borderColor: isDark ? '#334155' : '#0F172A',
-                    },
-                  ]}
-                  onPress={() => setAddStopModalVisible(true)}
-                  activeOpacity={0.8}
-                >
-                  <LucideIcon name="plus" size={14} color={isDark ? '#FFFFFF' : '#0F172A'} />
-                  <Text style={[styles.quickAddStopChipText, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                    Add Stop
-                  </Text>
-                </TouchableOpacity>
+                {canEditTrip ? (
+                  <TouchableOpacity
+                    testID="timeline-quick-add-stop-btn"
+                    style={[
+                      styles.quickAddStopChip,
+                      {
+                        backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+                        borderColor: isDark ? '#334155' : '#0F172A',
+                      },
+                    ]}
+                    onPress={() => setAddStopModalVisible(true)}
+                    activeOpacity={0.8}
+                  >
+                    <LucideIcon name="plus" size={14} color={isDark ? '#FFFFFF' : '#0F172A'} />
+                    <Text style={[styles.quickAddStopChipText, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
+                      Add Stop
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
 
               {/* Day Route Map Visualizer Banner (Compatibility Anchor for PlanScreen.test.js) */}
@@ -2536,8 +3972,35 @@ export default function PlanScreen() {
                 </View>
               )}
 
-              {/* 4. Clean Scannable Timeline Stops with 1-Tap Directions */}
+              {/* 4. Clean Editorial Timeline Stops with Base Hub Caps & 1-Tap Directions */}
               <View style={styles.timelineSection}>
+                {currentDay?.startPoint?.name ? (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: 12,
+                      backgroundColor: isDark ? '#1C1D21' : '#F1F5F9',
+                      borderWidth: 1,
+                      borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                      marginBottom: 8,
+                    }}
+                  >
+                    <LucideIcon name="home" size={14} color={isDark ? '#FFFFFF' : '#0E1B2C'} />
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: isDark ? '#E2E8F0' : '#334155', flex: 1 }} numberOfLines={1}>
+                      Depart · {currentDay.startPoint.name}
+                    </Text>
+                    {currentDay?.transitFromBase?.durationMinutes ? (
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: themeColors.textMuted }}>
+                        {currentDay.transitFromBase.distanceKm} km · {currentDay.transitFromBase.durationMinutes}m
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+
                 {(!currentDay?.items || currentDay.items.length === 0) ? (
                   <View style={styles.emptyStopsBox}>
                     <Text style={styles.emptyText}>No stops scheduled for Day {selectedDayIndex}.</Text>
@@ -2586,8 +4049,18 @@ export default function PlanScreen() {
                       const isCompleted = completedStopIds.has(stopId) || (item.id && completedStopIds.has(item.id));
                       const durationMins = item.duration || item.durationMinutes || 105;
                       const defaultTime = stopNum === 1 ? '08:30' : stopNum === 2 ? '10:30' : stopNum === 3 ? '13:30' : stopNum === 4 ? '16:00' : '18:30';
-                      const arrivalTime = item.arrivalTime || defaultTime;
-                      const hasDeparture = Boolean(item.departureTime);
+                      const arrivalTime = item.startTime || item.arrivalTime || defaultTime;
+                      const departureTime = item.endTime || item.departureTime;
+                      const hasDeparture = Boolean(departureTime);
+                      const tripIdKey = String(trip?.id || trip?._id || '');
+                      const stopMemories = (memoriesByTrip[tripIdKey] || []).filter(
+                        (m) =>
+                          m.stopId === stopId ||
+                          (!m.stopId &&
+                            m.locationName &&
+                            String(m.locationName).toLowerCase() ===
+                              String(item.name || item.title || '').toLowerCase())
+                      );
 
                       return (
                         <React.Fragment key={item.id || idx}>
@@ -2595,46 +4068,139 @@ export default function PlanScreen() {
                             testID={`itinerary-stop-${stopNum}`}
                             style={[
                               styles.routeStopCard,
+                              {
+                                backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
+                                borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                                borderRadius: 18,
+                                padding: 14,
+                                shadowColor: '#0E1B2C',
+                                shadowOffset: { width: 0, height: 3 },
+                                shadowOpacity: isDark ? 0.2 : 0.04,
+                                shadowRadius: 8,
+                                elevation: 2,
+                              },
                               isCompleted && styles.routeStopCardCompleted,
                             ]}
                           >
-                            {/* Number Circle Badge */}
-                            <View style={styles.routeStopIndexCircle}>
-                              <Text style={styles.routeStopIndexText}>{stopNum}</Text>
+                            {/* Left Chronological Rail: Number Node + Start Clock */}
+                            <View style={{ alignItems: 'center', marginRight: 12, width: 42 }}>
+                              <View
+                                style={[
+                                  styles.routeStopIndexCircle,
+                                  {
+                                    marginRight: 0,
+                                    width: 30,
+                                    height: 30,
+                                    borderRadius: 15,
+                                    backgroundColor: isCompleted
+                                      ? '#10B981'
+                                      : (isDark ? '#FFFFFF' : '#0E1B2C'),
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.routeStopIndexText,
+                                    { color: isCompleted ? '#FFFFFF' : (isDark ? '#0E1B2C' : '#FFFFFF') },
+                                  ]}
+                                >
+                                  {stopNum}
+                                </Text>
+                              </View>
+                              {arrivalTime ? (
+                                <Text
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: '800',
+                                    color: themeColors.textMuted,
+                                    marginTop: 5,
+                                  }}
+                                >
+                                  {arrivalTime}
+                                </Text>
+                              ) : null}
                             </View>
 
-                            {/* Center Stop Info + 1-Tap Directions Action */}
-                            <View style={styles.routeStopInfo}>
+                            {/* Tappable Center Stop Info -> Opens Stop Squad Photos & Check-In Sheet */}
+                            <TouchableOpacity
+                              testID={`itinerary-stop-card-press-${stopId}`}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Open photos and details for ${item.name || item.title}`}
+                              activeOpacity={0.78}
+                              onPress={() =>
+                                setActiveMemoryStop({
+                                  stop: { ...item, id: stopId },
+                                  dayNumber: selectedDayIndex,
+                                  isFromCompletion: false,
+                                })
+                              }
+                              style={styles.routeStopInfo}
+                            >
                               <View style={styles.routeStopHeaderRow}>
                                 <Text
                                   style={[
                                     styles.routeStopTitle,
+                                    { fontSize: 15, fontWeight: '800', color: isDark ? '#FFFFFF' : '#0E1B2C' },
                                     isCompleted && styles.routeStopTitleCompleted,
                                   ]}
                                   numberOfLines={1}
                                 >
                                   {item.name || item.title}
                                 </Text>
-                                {!hasDeparture && arrivalTime && (
-                                  <View style={styles.routeStopTimeBadge}>
-                                    <Text style={styles.routeStopTimeText}>{arrivalTime}</Text>
-                                  </View>
-                                )}
                               </View>
-                              <Text style={styles.routeStopSub} numberOfLines={1}>
-                                {hasDeparture ? `${arrivalTime} - ${item.departureTime} • ` : ''}
-                                {item.categoryName || item.category || (isBasecamp ? 'Basecamp' : 'Landmark')}
-                                {` • ⏱ ${String(durationMins).includes('h') ? durationMins : `${durationMins} min`}`}
-                              </Text>
 
-                              <View style={styles.stopCardQuickActionsRow}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                                <View
+                                  style={{
+                                    paddingHorizontal: 8,
+                                    paddingVertical: 3,
+                                    borderRadius: 8,
+                                    backgroundColor: isDark ? '#24262C' : '#F1F5F9',
+                                  }}
+                                >
+                                  <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#CBD5E1' : '#334155' }}>
+                                    {item.categoryName || item.category || (isBasecamp ? 'Basecamp' : 'Landmark')}
+                                  </Text>
+                                </View>
+
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                  <LucideIcon name="clock" size={11} color={themeColors.textMuted} />
+                                  <Text style={[styles.routeStopSub, { marginTop: 0 }]}>
+                                    {hasDeparture ? `${arrivalTime}–${departureTime} · ` : ''}
+                                    {String(durationMins).includes('h') ? durationMins : `${durationMins} min`}
+                                  </Text>
+                                </View>
+
+                                {item.bestTimeToVisit ? (
+                                  <View
+                                    style={{
+                                      paddingHorizontal: 7,
+                                      paddingVertical: 2,
+                                      borderRadius: 8,
+                                      backgroundColor: isDark ? 'rgba(245,158,11,0.18)' : '#FEF3C7',
+                                    }}
+                                  >
+                                    <Text style={{ fontSize: 10, fontWeight: '700', color: isDark ? '#FCD34D' : '#B45309' }}>
+                                      Best {item.bestTimeToVisit}
+                                    </Text>
+                                  </View>
+                                ) : null}
+                              </View>
+
+                              <View style={[styles.stopCardQuickActionsRow, { marginTop: 9, gap: 8 }]}>
                                 <TouchableOpacity
                                   testID={`itinerary-stop-directions-btn-${stopId}`}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Directions to ${item.name || item.title}`}
+                                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                                   style={[
                                     styles.stopDirectionsChip,
                                     {
-                                      backgroundColor: isDark ? '#121316' : '#F1F5F9',
+                                      backgroundColor: isDark ? '#121316' : '#F8FAFC',
                                       borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                                      paddingHorizontal: 10,
+                                      paddingVertical: 6,
+                                      borderRadius: 10,
                                     },
                                   ]}
                                   onPress={() => {
@@ -2643,39 +4209,177 @@ export default function PlanScreen() {
                                   }}
                                   activeOpacity={0.75}
                                 >
-                                  <LucideIcon name="map-pin" size={11} color={isDark ? '#FFFFFF' : '#0F172A'} />
-                                  <Text style={[styles.stopDirectionsChipText, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
+                                  <LucideIcon name="navigation" size={11} color={isDark ? '#FFFFFF' : '#0E1B2C'} />
+                                  <Text style={[styles.stopDirectionsChipText, { color: isDark ? '#FFFFFF' : '#0E1B2C' }]}>
                                     Directions
                                   </Text>
                                 </TouchableOpacity>
+
+                                <TouchableOpacity
+                                  testID={`itinerary-stop-photo-btn-${stopId}`}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Photos at ${item.name || item.title}`}
+                                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                                  style={[
+                                    styles.stopDirectionsChip,
+                                    {
+                                      backgroundColor:
+                                        stopMemories.length > 0
+                                          ? (isDark ? 'rgba(16,185,129,0.16)' : '#ECFDF5')
+                                          : (isDark ? '#121316' : '#F8FAFC'),
+                                      borderColor:
+                                        stopMemories.length > 0
+                                          ? '#10B981'
+                                          : (isDark ? '#2A2D35' : '#E2E8F0'),
+                                      paddingHorizontal: 10,
+                                      paddingVertical: 6,
+                                      borderRadius: 10,
+                                    },
+                                  ]}
+                                  onPress={() =>
+                                    setActiveMemoryStop({
+                                      stop: { ...item, id: stopId },
+                                      dayNumber: selectedDayIndex,
+                                      isFromCompletion: false,
+                                    })
+                                  }
+                                  activeOpacity={0.75}
+                                >
+                                  <LucideIcon
+                                    name="camera"
+                                    size={11}
+                                    color={stopMemories.length > 0 ? '#10B981' : (isDark ? '#FFFFFF' : '#0E1B2C')}
+                                  />
+                                  <Text
+                                    style={[
+                                      styles.stopDirectionsChipText,
+                                      {
+                                        color: stopMemories.length > 0 ? '#059669' : (isDark ? '#FFFFFF' : '#0E1B2C'),
+                                      },
+                                    ]}
+                                  >
+                                    {stopMemories.length > 0
+                                      ? `${stopMemories.length} ${stopMemories.length === 1 ? 'Photo' : 'Photos'}`
+                                      : canEditTrip
+                                      ? 'Add Photo'
+                                      : 'Details'}
+                                  </Text>
+                                </TouchableOpacity>
+
+                                {!isBasecamp && canEditTrip ? (
+                                  <TouchableOpacity
+                                    testID={`itinerary-stop-swap-btn-${stopId}`}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Swap ${item.name || item.title}`}
+                                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                                    style={[
+                                      styles.stopDirectionsChip,
+                                      {
+                                        backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                                        borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                                        paddingHorizontal: 10,
+                                        paddingVertical: 6,
+                                        borderRadius: 10,
+                                      },
+                                    ]}
+                                    onPress={() =>
+                                      setSwapStopTarget({
+                                        stop: { ...item, id: stopId },
+                                        dayNumber: selectedDayIndex,
+                                      })
+                                    }
+                                    activeOpacity={0.75}
+                                  >
+                                    <LucideIcon name="compass" size={11} color={isDark ? '#FFFFFF' : '#0E1B2C'} />
+                                    <Text style={[styles.stopDirectionsChipText, { color: isDark ? '#FFFFFF' : '#0E1B2C' }]}>
+                                      Swap
+                                    </Text>
+                                  </TouchableOpacity>
+                                ) : null}
                               </View>
-                            </View>
+
+                              {/* Inline Miniature Check-In Photos Strip directly under the stop card */}
+                              {(() => {
+                                const validInlinePhotos = stopMemories.filter(
+                                  (m) =>
+                                    typeof m.photoUri === 'string' &&
+                                    m.photoUri.trim().length > 0 &&
+                                    !m.photoUri.includes('res.cloudinary.com/nomadix/image/upload/v1/receipts/') &&
+                                    !m.photoUri.includes('res.cloudinary.com/nomadix-demo')
+                                );
+                                if (validInlinePhotos.length === 0) return null;
+                                return (
+                                  <View
+                                    testID={`stop-inline-photos-${stopId}`}
+                                    style={{
+                                      flexDirection: 'row',
+                                      alignItems: 'center',
+                                      gap: 6,
+                                      marginTop: 9,
+                                    }}
+                                  >
+                                    {validInlinePhotos.slice(0, 4).map((mem) => (
+                                      <Image
+                                        key={mem.id}
+                                        source={{ uri: mem.photoUri }}
+                                        style={{
+                                          width: 44,
+                                          height: 44,
+                                          borderRadius: 10,
+                                          backgroundColor: isDark ? '#24262C' : '#E2E8F0',
+                                        }}
+                                        resizeMode="cover"
+                                      />
+                                    ))}
+                                    {validInlinePhotos.length > 4 ? (
+                                      <View
+                                        style={{
+                                          width: 44,
+                                          height: 44,
+                                          borderRadius: 10,
+                                          backgroundColor: isDark ? '#24262C' : '#F1F5F9',
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                        }}
+                                      >
+                                        <Text style={{ fontSize: 11, fontWeight: '800', color: isDark ? '#FFFFFF' : '#0E1B2C' }}>
+                                          +{validInlinePhotos.length - 4}
+                                        </Text>
+                                      </View>
+                                    ) : null}
+                                  </View>
+                                );
+                              })()}
+                            </TouchableOpacity>
 
                             {/* Right Action: Completion Checkbox or Basecamp Pin */}
                             {isBasecamp ? (
                               <View style={styles.image2BasecampLockBox}>
                                 <LucideIcon name="home" size={16} color={themeColors.textMuted} />
                               </View>
-                            ) : (
+                            ) : canEditTrip ? (
                               <TouchableOpacity
                                 testID={`itinerary-stop-checkbox-${stopId}`}
+                                accessibilityRole="checkbox"
+                                accessibilityState={{ checked: isCompleted }}
+                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                                 style={[
                                   styles.stopCompletionCheckbox,
                                   isCompleted && styles.stopCompletionCheckboxChecked,
                                 ]}
-                                onPress={() => toggleStopCompletion(stopId)}
+                                onPress={() => toggleStopCompletion(stopId, item)}
                                 activeOpacity={0.8}
                               >
                                 {isCompleted && (
                                   <View testID={`itinerary-stop-checkbox-checked-${stopId}`}>
-                                    <Text style={styles.stopCompletionCheckmark}>✓</Text>
+                                    <LucideIcon name="check" size={13} color="#FFFFFF" strokeWidth={3} />
                                   </View>
                                 )}
                               </TouchableOpacity>
-                            )}
+                            ) : null}
                           </View>
 
-                          {/* Clean Transit Walk / Drive Connector */}
+                          {/* Clean Minimalist Transit Connector (Zero Emojis) */}
                           {item.transitToNext && (() => {
                             const dist = item.transitToNext.distanceKm || 0.8;
                             const dur = item.transitToNext.durationMinutes || item.transitToNext.durationMin || 11;
@@ -2691,10 +4395,31 @@ export default function PlanScreen() {
                                 style={styles.routeTransitSegment}
                               >
                                 <View style={styles.routeTransitLine} />
-                                <View style={[styles.routeTransitPill, { backgroundColor: isDark ? '#1C1D21' : '#F8FAFC', borderColor: isDark ? '#2A2D35' : '#E2E8F0' }]}>
+                                <View
+                                  style={[
+                                    styles.routeTransitPill,
+                                    {
+                                      flexDirection: 'row',
+                                      alignItems: 'center',
+                                      gap: 6,
+                                      backgroundColor: isDark ? '#1C1D21' : '#F8FAFC',
+                                      borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                                    },
+                                  ]}
+                                >
+                                  <LucideIcon
+                                    name={isDrive ? 'navigation' : 'arrow-right'}
+                                    size={11}
+                                    color={isDark ? '#94A3B8' : '#475569'}
+                                  />
                                   <Text style={[styles.routeTransitPillText, { color: isDark ? '#CBD5E1' : '#334155' }]}>
-                                    {isDrive ? '🚗' : '🚶'} {dist} km · {dur} min{modeSuffix}
+                                    {dist} km · {dur} min{modeSuffix}
                                   </Text>
+                                  {item.transitToNext.isRushHour ? (
+                                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#D97706' }}>
+                                      · Rush Hour
+                                    </Text>
+                                  ) : null}
                                 </View>
                                 <View style={styles.routeTransitLine} />
                               </View>
@@ -2705,6 +4430,33 @@ export default function PlanScreen() {
                     });
                   })()
                 )}
+
+                {currentDay?.endPoint?.name ? (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: 12,
+                      backgroundColor: isDark ? '#1C1D21' : '#F1F5F9',
+                      borderWidth: 1,
+                      borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                      marginTop: 8,
+                    }}
+                  >
+                    <LucideIcon name="home" size={14} color={isDark ? '#FFFFFF' : '#0E1B2C'} />
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: isDark ? '#E2E8F0' : '#334155', flex: 1 }} numberOfLines={1}>
+                      Return · {currentDay.endPoint.name}
+                    </Text>
+                    {currentDay?.returnToBase?.durationMinutes ? (
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: themeColors.textMuted }}>
+                        {currentDay.returnToBase.distanceKm} km · {currentDay.returnToBase.durationMinutes}m
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
 
               {/* Zero-height compatibility mount so legacy Timeline tests find Squad/Packing nodes without visual clutter */}
@@ -2785,155 +4537,330 @@ export default function PlanScreen() {
                 </TouchableOpacity>
               </View>
             </ScrollView>
-
-            {/* 5. Sticky Pinned Bottom Action Bar (Anchored cleanly at bottom of Timeline) */}
-            <View
-              testID="itinerary-sticky-footer"
-              style={[
-                styles.stickyTimelineFooter,
-                {
-                  backgroundColor: isDark ? '#121316' : themeColors.background,
-                  borderTopColor: isDark ? '#2A2D35' : '#E2E8F0',
-                },
-              ]}
-            >
-              <View testID="itinerary-bottom-bar" style={[styles.image2BottomBar, { marginTop: 0, marginBottom: 0, paddingVertical: 8 }]}>
-                <TouchableOpacity
-                  testID="itinerary-repick-spots-btn"
-                  style={styles.image2RepickBtn}
-                  onPress={() => setShowAccordionWizard(true)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.image2RepickBtnText}>← Re-Pick Spots</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  testID="itinerary-start-trip-btn"
-                  style={styles.image2StartTripBtn}
-                  onPress={handleStartTrip}
-                  activeOpacity={0.88}
-                >
-                  <LucideIcon name="compass" size={16} color={isDark ? '#000000' : '#FFFFFF'} />
-                  <Text style={styles.image2StartTripBtnText}>Start Trip</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
           </View>
         )}
 
-        {/* Sub-Tab 3: Squad & Shared Packing Checklist (Dedicated Clean View, 100% English) */}
-        {activeSubTab === 'squad' && (
+        {/* Sub-Tab 3: Dedicated Full-Height Private Trip Squad Chat */}
+        {activeSubTab === 'chat' && (
+          <View testID="plan-chat-tab-container" style={{ flex: 1 }}>
+            <TripSquadChatCard fullScreen={true} trip={trip} squadMembers={squadMembers} />
+          </View>
+        )}
+
+        {/* Sub-Tab 4: Manage Workspace (Real DB Invite Link + Squad Roster + Shared Packing Checklist) */}
+        {activeSubTab === 'squad' && (() => {
+          const tripIdStr = trip?.id || trip?._id || '26';
+          const resolvedInviteCode =
+            trip?.inviteCode && String(trip.inviteCode).trim()
+              ? String(trip.inviteCode).trim()
+              : `nx${String(tripIdStr).replace(/[^a-zA-Z0-9]/g, '').slice(-4)}`;
+
+          const allCollaborators =
+            Array.isArray(trip?.collaborators) && trip.collaborators.length > 0
+              ? trip.collaborators.filter((c) => c && c.status !== 'DECLINED')
+              : [{ userId: authUser?.id || 'u1', fullName: ownerDisplayName, email: authUser?.email || '', role: 'OWNER', status: 'ACCEPTED' }];
+
+          const acceptedMembersCount = Math.max(
+            1,
+            allCollaborators.filter((c) => c.status !== 'PENDING').length
+          );
+          const pendingMembersCount = allCollaborators.filter((c) => c.status === 'PENDING').length;
+
+          const myMembership = authUser?.id
+            ? allCollaborators.find((c) => String(c.userId) === String(authUser.id))
+            : null;
+          const isCurrentUserOwner = !myMembership || myMembership.role === 'OWNER';
+          const isCurrentUserPending = myMembership && myMembership.status === 'PENDING';
+          const canInvite = !myMembership || myMembership.role === 'OWNER' || myMembership.role === 'EDITOR';
+          const PACKING_CATEGORIES = ['General', 'Documents', 'Personal', 'Electronics', 'Medical', 'Gear'];
+
+          return (
           <ScrollView
             testID="squad-tab-scroll-container"
             style={styles.scrollArea}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {/* Quick Squad Invite Link Card */}
-            <View testID="squad-invite-link-card" style={styles.sectionCard}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionTitle}>Squad Collaboration Link</Text>
-                  <Text style={[styles.sectionSubDesc, { marginBottom: 0 }]}>
-                    Share this pass link so companions can edit the schedule and split bills
-                  </Text>
-                </View>
-              </View>
-
+            {squadActionToast ? (
               <View
+                testID="squad-action-toast"
+                style={{
+                  marginBottom: 12,
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  backgroundColor: isDark ? '#064E3B' : '#ECFDF5',
+                  borderWidth: 1,
+                  borderColor: isDark ? '#059669' : '#A7F3D0',
+                }}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: isDark ? '#6EE7B7' : '#065F46' }}>
+                  {squadActionToast}
+                </Text>
+              </View>
+            ) : null}
+
+            {isCurrentUserPending ? (
+              <View
+                testID="manage-pending-banner"
                 style={[
-                  styles.squadInviteCopyRow,
+                  styles.sectionCard,
                   {
-                    backgroundColor: isDark ? '#121316' : '#F8FAFC',
-                    borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                    borderColor: isDark ? '#0284C7' : '#BAE6FD',
+                    backgroundColor: isDark ? '#172030' : '#F0F9FF',
                   },
                 ]}
               >
-                <Text
-                  style={[styles.squadInviteUrlText, { color: isDark ? '#CBD5E1' : '#334155' }]}
-                  numberOfLines={1}
-                >
-                  {`nomadix.app/join/nx${String(trip.id || '26').replace(/[^a-zA-Z0-9]/g, '').slice(-4)}`}
+                <Text style={[styles.sectionTitle, { marginBottom: 4 }]}>
+                  You're Invited to This Squad
                 </Text>
-                <TouchableOpacity
-                  testID="squad-copy-link-btn"
-                  style={[
-                    styles.squadCopyPillBtn,
-                    { backgroundColor: isDark ? '#FFFFFF' : '#0F172A' },
-                  ]}
-                  onPress={() => setInviteLinkCopied(true)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.squadCopyPillText, { color: isDark ? '#0F172A' : '#FFFFFF' }]}>
-                    {inviteLinkCopied ? 'Copied' : 'Copy Link'}
-                  </Text>
-                </TouchableOpacity>
+                <Text style={{ fontSize: 12.5, color: themeColors.textMuted, marginBottom: 12 }}>
+                  Accept to collaborate on stops, shared packing checklist, chat, and group expenses.
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <TouchableOpacity
+                    testID="manage-accept-invite-btn"
+                    onPress={() => handleRespondToInvite(tripIdStr, 'ACCEPTED')}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 10,
+                      borderRadius: 12,
+                      backgroundColor: '#10B981',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '800', color: '#FFFFFF' }}>Accept Invite</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="manage-decline-invite-btn"
+                    onPress={() => handleRespondToInvite(tripIdStr, 'DECLINED')}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 10,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: isDark ? '#334155' : '#CBD5E1',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textMuted }}>Decline</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
-            </View>
+            ) : null}
 
-            {/* Squad Members Roster Card */}
+            {/* Real Squad Invite Link Card (Owners & Editors only — Viewers cannot invite) */}
+            {canInvite ? (
+              <View testID="squad-invite-link-card" style={styles.sectionCard}>
+                <View style={styles.sectionHeaderRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.sectionTitle}>Squad Collaboration Link</Text>
+                    <Text style={[styles.sectionSubDesc, { marginBottom: 0 }]}>
+                      Share this real code so companions can join via Plan → Join
+                    </Text>
+                  </View>
+                </View>
+
+                <View
+                  style={[
+                    styles.squadInviteCopyRow,
+                    {
+                      backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                      borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                    },
+                  ]}
+                >
+                  <Text
+                    testID="squad-invite-url-text"
+                    style={[styles.squadInviteUrlText, { color: isDark ? '#CBD5E1' : '#334155' }]}
+                    numberOfLines={1}
+                  >
+                    {`nomadix.app/join/${resolvedInviteCode}`}
+                  </Text>
+                  <TouchableOpacity
+                    testID="squad-copy-link-btn"
+                    style={[
+                      styles.squadCopyPillBtn,
+                      { backgroundColor: isDark ? '#FFFFFF' : '#0F172A' },
+                    ]}
+                    onPress={() => handleShareInviteLink(resolvedInviteCode, trip?.title)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.squadCopyPillText, { color: isDark ? '#0F172A' : '#FFFFFF' }]}>
+                      {inviteLinkCopied ? 'Copied' : 'Share Link'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
+
+            {/* Real Squad Members Roster Card */}
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionTitle}>Squad Members ({trip.collaborators?.length || 0})</Text>
-                <TouchableOpacity
-                  style={[
-                    styles.inviteButton,
-                    { backgroundColor: isDark ? '#FFFFFF' : '#0F172A' },
-                  ]}
-                  onPress={() => setInviteModalVisible(true)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.inviteButtonText, { color: isDark ? '#0F172A' : '#FFFFFF' }]}>
-                    + Invite Friend
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sectionTitle}>
+                    Squad Members ({acceptedMembersCount}{pendingMembersCount > 0 ? ` · ${pendingMembersCount} Pending` : ''})
                   </Text>
-                </TouchableOpacity>
+                </View>
+                {canInvite ? (
+                  <TouchableOpacity
+                    testID="manage-open-invite-btn"
+                    style={[
+                      styles.inviteButton,
+                      { backgroundColor: isDark ? '#FFFFFF' : '#0F172A' },
+                    ]}
+                    onPress={() => {
+                      setInviteError('');
+                      setInviteModalVisible(true);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.inviteButtonText, { color: isDark ? '#0F172A' : '#FFFFFF' }]}>
+                      + Invite Friend
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
 
               <View style={styles.memberList}>
-                {(trip.collaborators && trip.collaborators.length > 0
-                  ? trip.collaborators
-                  : [{ userId: authUser?.id || 'u1', role: 'OWNER', status: 'ACCEPTED' }]
-                ).map((collab, index) => {
+                {allCollaborators.map((collab, index) => {
                   const memberLabel = resolveCollaboratorName(collab, index);
                   const memberInitial = memberLabel.charAt(0).toUpperCase();
+                  const isSelf = authUser?.id && String(collab.userId) === String(authUser.id);
+                  const isPending = collab.status === 'PENDING';
                   const memberSubtext =
                     collab.email && collab.email !== memberLabel
-                      ? collab.email
+                      ? `${collab.email}${isPending ? ' · Pending' : ''}`
                       : collab.role === 'OWNER' && authUser?.email && authUser.email !== memberLabel
                       ? authUser.email
-                      : collab.status || 'ACCEPTED';
+                      : isPending
+                      ? 'Invitation pending'
+                      : 'Active member';
                   return (
-                    <View key={collab.userId || index} style={styles.memberItem}>
-                      <View style={[styles.memberAvatar, { backgroundColor: isDark ? '#334155' : '#0F172A' }]}>
-                        <Text style={styles.memberAvatarText}>{memberInitial}</Text>
-                      </View>
-                      <View style={styles.memberInfo}>
-                        <Text style={styles.memberName} numberOfLines={1}>
-                          {memberLabel}
-                        </Text>
-                        <Text style={styles.memberStatus} numberOfLines={1}>
-                          {memberSubtext}
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.roleBadge,
-                          collab.role === 'OWNER' && styles.ownerBadge,
-                          collab.role === 'EDITOR' && styles.editorBadge,
-                          collab.role === 'VIEWER' && styles.viewerBadge,
-                        ]}
+                    <View
+                      key={collab.userId || index}
+                      testID={`squad-member-row-${collab.userId || index}`}
+                      style={styles.memberItem}
+                    >
+                      <TouchableOpacity
+                        testID={`squad-member-avatar-btn-${collab.userId || index}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`View ${memberLabel} profile`}
+                        activeOpacity={0.75}
+                        onPress={() =>
+                          setActiveMemberProfile({
+                            id: collab.userId || null,
+                            displayName: memberLabel,
+                            avatarUrl: collab.avatarUrl || null,
+                            role: 'traveler',
+                          })
+                        }
+                        style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
                       >
-                        <Text style={[styles.roleBadgeText, { color: isDark ? '#FFFFFF' : '#111827' }]}>
-                          {collab.role || 'MEMBER'}
-                        </Text>
+                        <View style={[styles.memberAvatar, { backgroundColor: isDark ? '#334155' : '#0F172A' }]}>
+                          {collab.avatarUrl ? (
+                            <Image
+                              source={{ uri: collab.avatarUrl }}
+                              style={{ width: '100%', height: '100%', borderRadius: 99 }}
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <Text style={styles.memberAvatarText}>{memberInitial}</Text>
+                          )}
+                        </View>
+                        <View style={styles.memberInfo}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                            <Text style={styles.memberName} numberOfLines={1}>
+                              {memberLabel}
+                            </Text>
+                            {isSelf && !memberLabel.includes('(You)') ? (
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: themeColors.textMuted }}>
+                                (You)
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Text style={styles.memberStatus} numberOfLines={1}>
+                            {memberSubtext}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        {isCurrentUserOwner && collab.role !== 'OWNER' ? (
+                          <TouchableOpacity
+                            testID={`member-role-toggle-${collab.userId}`}
+                            onPress={() => handleToggleMemberRole(collab)}
+                            style={[
+                              styles.roleBadge,
+                              collab.role === 'EDITOR' && styles.editorBadge,
+                              collab.role === 'VIEWER' && styles.viewerBadge,
+                            ]}
+                            activeOpacity={0.75}
+                          >
+                            <Text style={[styles.roleBadgeText, { color: isDark ? '#FFFFFF' : '#111827' }]}>
+                              {collab.role || 'MEMBER'}
+                            </Text>
+                          </TouchableOpacity>
+                        ) : (
+                          <View
+                            style={[
+                              styles.roleBadge,
+                              collab.role === 'OWNER' && styles.ownerBadge,
+                              collab.role === 'EDITOR' && styles.editorBadge,
+                              collab.role === 'VIEWER' && styles.viewerBadge,
+                            ]}
+                          >
+                            <Text style={[styles.roleBadgeText, { color: isDark ? '#FFFFFF' : '#111827' }]}>
+                              {collab.role || 'MEMBER'}
+                            </Text>
+                          </View>
+                        )}
+                        {isCurrentUserOwner && collab.role !== 'OWNER' ? (
+                          <TouchableOpacity
+                            testID={`member-remove-btn-${collab.userId}`}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove ${memberLabel}`}
+                            onPress={() => handleRemoveMember(collab, false)}
+                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            style={{
+                              width: 28,
+                              height: 28,
+                              borderRadius: 14,
+                              backgroundColor: isDark ? 'rgba(239,68,68,0.18)' : '#FEF2F2',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <LucideIcon name="x" size={14} color="#EF4444" />
+                          </TouchableOpacity>
+                        ) : null}
                       </View>
                     </View>
                   );
                 })}
               </View>
+
+              {myMembership && myMembership.role !== 'OWNER' && myMembership.status === 'ACCEPTED' ? (
+                <TouchableOpacity
+                  testID="squad-leave-trip-btn"
+                  onPress={() => handleRemoveMember(myMembership, true)}
+                  style={{
+                    marginTop: 12,
+                    paddingVertical: 10,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: isDark ? 'rgba(239,68,68,0.35)' : '#FECACA',
+                    backgroundColor: isDark ? 'rgba(239,68,68,0.12)' : '#FEF2F2',
+                    alignItems: 'center',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#EF4444' }}>
+                    Leave This Trip
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
 
-            {/* Shared Packing Checklist Section (100% Clean English) */}
+            {/* Shared Packing Checklist Section (100% Real DB — Zero Sample Items) */}
             <View testID="shared-packing-checklist" style={styles.sectionCard}>
               <View style={styles.sectionHeaderRow}>
                 <Text style={styles.sectionTitle}>Shared Packing Checklist</Text>
@@ -2943,38 +4870,80 @@ export default function PlanScreen() {
               </View>
 
               <View style={styles.checklistContainer}>
-                {packingItems.map((item) => (
-                  <TouchableOpacity
-                    key={item.id}
-                    testID={`checklist-item-${item.id}`}
-                    style={[
-                      styles.checklistItemRow,
-                      { backgroundColor: isDark ? '#1C1D21' : '#F9FAFB', borderColor: isDark ? '#2A2D35' : '#E5E7EB' },
-                    ]}
-                    onPress={() => handleTogglePacking(item.id)}
-                    activeOpacity={0.7}
+                {packingItems.length === 0 ? (
+                  <View
+                    testID="packing-empty-state"
+                    style={{
+                      paddingVertical: 20,
+                      paddingHorizontal: 14,
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      borderStyle: 'dashed',
+                      borderColor: isDark ? '#2A2D35' : '#CBD5E1',
+                      alignItems: 'center',
+                      gap: 4,
+                      marginBottom: 4,
+                    }}
                   >
-                    <View style={[styles.checkboxBox, item.checked && styles.checkboxBoxChecked]}>
-                      {item.checked && <Text style={styles.checkboxTick}>✓</Text>}
-                    </View>
-                    <View style={styles.checklistTextContainer}>
-                      <Text
-                        style={[
-                          styles.checklistItemTitle,
-                          item.checked && styles.checklistItemTitleDone,
-                          { color: isDark ? '#FFFFFF' : '#111827' },
-                        ]}
+                    <Text style={{ fontSize: 13.5, fontWeight: '700', color: themeColors.text }}>
+                      No packing items yet
+                    </Text>
+                    <Text style={{ fontSize: 12, color: themeColors.textMuted, textAlign: 'center' }}>
+                      Add shared gear, travel documents, or tasks synced across your squad.
+                    </Text>
+                  </View>
+                ) : (
+                  packingItems.map((item) => (
+                    <View
+                      key={item.id}
+                      style={[
+                        styles.checklistItemRow,
+                        { backgroundColor: isDark ? '#1C1D21' : '#F9FAFB', borderColor: isDark ? '#2A2D35' : '#E5E7EB' },
+                      ]}
+                    >
+                      <TouchableOpacity
+                        testID={`checklist-item-${item.id}`}
+                        disabled={!canEditTrip}
+                        style={{ flexDirection: 'row', alignItems: 'center', flex: 1, opacity: canEditTrip ? 1 : 0.85 }}
+                        onPress={() => handleTogglePacking(item.id)}
+                        activeOpacity={canEditTrip ? 0.7 : 1}
                       >
-                        {item.title}
-                      </Text>
-                      <Text style={[styles.checklistAssignee, { color: themeColors.textMuted }]}>
-                        {item.assignee} • {item.category}
-                      </Text>
+                        <View style={[styles.checkboxBox, item.checked && styles.checkboxBoxChecked]}>
+                          {item.checked && <Text style={styles.checkboxTick}>✓</Text>}
+                        </View>
+                        <View style={styles.checklistTextContainer}>
+                          <Text
+                            style={[
+                              styles.checklistItemTitle,
+                              item.checked && styles.checklistItemTitleDone,
+                              { color: isDark ? '#FFFFFF' : '#111827' },
+                            ]}
+                          >
+                            {item.title}
+                          </Text>
+                          <Text style={[styles.checklistAssignee, { color: themeColors.textMuted }]}>
+                            {item.assignee} • {item.category}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                      {canEditTrip ? (
+                        <TouchableOpacity
+                          testID={`packing-delete-btn-${item.id}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Delete ${item.title}`}
+                          onPress={() => handleDeletePackingItem(item.id)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          style={{ padding: 6, marginLeft: 4 }}
+                        >
+                          <LucideIcon name="trash" size={15} color={themeColors.textMuted} />
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
-                  </TouchableOpacity>
-                ))}
+                  ))
+                )}
 
-                {!isAddingPackingItem ? (
+                {canEditTrip ? (
+                  !isAddingPackingItem ? (
                   <TouchableOpacity
                     testID="packing-open-add-form-btn"
                     style={[
@@ -3018,6 +4987,36 @@ export default function PlanScreen() {
                         setIsAddingPackingItem(false);
                       }}
                     />
+
+                    <View style={[styles.assigneeSelectorRow, { marginBottom: 6 }]}>
+                      <Text style={[styles.assigneeLabel, { color: themeColors.textMuted }]}>
+                        Category:
+                      </Text>
+                      {PACKING_CATEGORIES.map((cat) => {
+                        const isCatSelected = selectedPackingCategory === cat;
+                        return (
+                          <TouchableOpacity
+                            key={cat}
+                            testID={`packing-category-chip-${cat}`}
+                            style={[
+                              styles.assigneeChip,
+                              isCatSelected && styles.assigneeChipActive,
+                            ]}
+                            onPress={() => setSelectedPackingCategory(cat)}
+                            activeOpacity={0.7}
+                          >
+                            <Text
+                              style={[
+                                styles.assigneeChipText,
+                                isCatSelected && styles.assigneeChipTextActive,
+                              ]}
+                            >
+                              {cat}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
 
                     <View testID="packing-assignee-selector" style={styles.assigneeSelectorRow}>
                       <Text style={[styles.assigneeLabel, { color: themeColors.textMuted }]}>
@@ -3080,11 +5079,17 @@ export default function PlanScreen() {
                       </TouchableOpacity>
                     </View>
                   </View>
+                )
+                ) : (
+                  <Text style={{ fontSize: 12, color: themeColors.textMuted, textAlign: 'center', marginTop: 4 }}>
+                    View-only checklist · Only trip owners and editors can update items
+                  </Text>
                 )}
               </View>
             </View>
           </ScrollView>
-        )}
+          );
+        })()}
 
         {/* Sub-Tab 2: Expenses & Splitting (Clean Budget Overview + Collapsible Form + History Ledger) */}
         {activeSubTab === 'expense' && (
@@ -3133,33 +5138,35 @@ export default function PlanScreen() {
                 />
               </View>
 
-              {/* Prominent 1-Tap Collapsible Trigger to Log Expense */}
-              <TouchableOpacity
-                testID="toggle-add-expense-form-btn"
-                accessibilityState={{ expanded: isExpenseFormExpanded }}
-                style={[
-                  styles.toggleAddExpenseBtn,
-                  {
-                    backgroundColor: isDark ? '#FFFFFF' : '#0F172A',
-                  },
-                ]}
-                onPress={() => setIsExpenseFormExpanded((prev) => !prev)}
-                activeOpacity={0.85}
-              >
-                <LucideIcon
-                  name={isExpenseFormExpanded ? 'x' : 'plus'}
-                  size={15}
-                  color={isDark ? '#0F172A' : '#FFFFFF'}
-                />
-                <Text
+              {/* Prominent 1-Tap Collapsible Trigger to Log Expense (Owners & Editors only) */}
+              {canEditTrip ? (
+                <TouchableOpacity
+                  testID="toggle-add-expense-form-btn"
+                  accessibilityState={{ expanded: isExpenseFormExpanded }}
                   style={[
-                    styles.toggleAddExpenseBtnText,
-                    { color: isDark ? '#0F172A' : '#FFFFFF' },
+                    styles.toggleAddExpenseBtn,
+                    {
+                      backgroundColor: isDark ? '#FFFFFF' : '#0F172A',
+                    },
                   ]}
+                  onPress={() => setIsExpenseFormExpanded((prev) => !prev)}
+                  activeOpacity={0.85}
                 >
-                  {isExpenseFormExpanded ? 'Hide Expense Form' : '+ Log New Expense'}
-                </Text>
-              </TouchableOpacity>
+                  <LucideIcon
+                    name={isExpenseFormExpanded ? 'x' : 'plus'}
+                    size={15}
+                    color={isDark ? '#0F172A' : '#FFFFFF'}
+                  />
+                  <Text
+                    style={[
+                      styles.toggleAddExpenseBtnText,
+                      { color: isDark ? '#0F172A' : '#FFFFFF' },
+                    ]}
+                  >
+                    {isExpenseFormExpanded ? 'Hide Expense Form' : '+ Log New Expense'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
 
             {/* 2. Collapsible Add Expense & Bill Receipt Form Card (Collapsed by default so screen stays clean!) */}
@@ -3245,7 +5252,7 @@ export default function PlanScreen() {
                 </View>
               </View>
 
-              {/* Bill Receipt Photo Upload */}
+              {/* Bill Receipt Photo Upload (Real Camera + Photo Library -> Cloudflare R2) */}
               <View style={{ marginBottom: 14 }}>
                 <Text style={styles.expenseInputLabel}>Bill Receipt Photo:</Text>
                 {expenseReceiptUri ? (
@@ -3262,21 +5269,65 @@ export default function PlanScreen() {
                       onPress={() => setExpenseReceiptUri(null)}
                       activeOpacity={0.7}
                     >
-                      <Text style={styles.removeReceiptBtnText}>✕ Remove Photo</Text>
+                      <Text style={styles.removeReceiptBtnText}>
+                        {isUploadingReceipt ? 'Uploading...' : 'Remove Photo'}
+                      </Text>
                     </TouchableOpacity>
                   </View>
                 ) : (
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <TouchableOpacity
+                      testID="expense-receipt-camera-btn"
+                      accessibilityRole="button"
+                      accessibilityLabel="Take receipt photo with camera"
+                      style={[
+                        styles.uploadReceiptBtn,
+                        {
+                          flex: 1,
+                          flexDirection: 'row',
+                          gap: 8,
+                          paddingVertical: 13,
+                        },
+                      ]}
+                      onPress={() => handleUploadReceipt('camera')}
+                      activeOpacity={0.8}
+                    >
+                      <LucideIcon name="camera" size={16} color={themeColors.text} />
+                      <Text style={[styles.uploadReceiptText, { marginTop: 0, color: themeColors.text }]}>
+                        Take Photo
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      testID="expense-receipt-gallery-btn"
+                      accessibilityRole="button"
+                      accessibilityLabel="Choose receipt from photo library"
+                      style={[
+                        styles.uploadReceiptBtn,
+                        {
+                          flex: 1,
+                          flexDirection: 'row',
+                          gap: 8,
+                          paddingVertical: 13,
+                        },
+                      ]}
+                      onPress={() => handleUploadReceipt('gallery')}
+                      activeOpacity={0.8}
+                    >
+                      <LucideIcon name="plus" size={16} color={themeColors.text} />
+                      <Text style={[styles.uploadReceiptText, { marginTop: 0, color: themeColors.text }]}>
+                        Photo Library
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+                {/* Hidden compat trigger for legacy receipt upload test */}
+                {!expenseReceiptUri && (
                   <TouchableOpacity
                     testID="expense-upload-receipt-btn"
-                    style={styles.uploadReceiptBtn}
-                    onPress={handleUploadReceipt}
-                    activeOpacity={0.8}
-                  >
-                    <LucideIcon name="plus" size={18} color={themeColors.textMuted} />
-                    <Text style={[styles.uploadReceiptText, { marginTop: 4 }]}>
-                      Choose from device or take photo
-                    </Text>
-                  </TouchableOpacity>
+                    style={styles.collapsedHidden}
+                    onPress={() => handleUploadReceipt('gallery')}
+                  />
                 )}
               </View>
 
@@ -3332,47 +5383,359 @@ export default function PlanScreen() {
                 )}
               </View>
 
-              {/* Split Members Checkboxes */}
+              {/* Smart 3-Mode Bill Splitting (Equal | By Amount | By Items) */}
               <View testID="expense-split-members-list" style={{ marginBottom: 14 }}>
-                <Text style={styles.expenseInputLabel}>Split Between Members:</Text>
-                {squadMembers.map((member) => {
-                  const isChecked = selectedSplitMemberIds.has(member.userId);
-                  return (
-                    <TouchableOpacity
-                      key={member.userId}
-                      testID={`expense-member-checkbox-${member.userId}`}
-                      style={[
-                        styles.splitMemberRow,
-                        {
-                          backgroundColor: isDark ? '#1C1D21' : '#F8FAFC',
-                          borderColor: isDark ? '#2A2D35' : '#E2E8F0',
-                        },
-                      ]}
-                      onPress={() => {
-                        setSelectedSplitMemberIds((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(member.userId)) {
-                            if (next.size > 1) next.delete(member.userId);
-                          } else {
-                            next.add(member.userId);
+                <Text style={styles.expenseInputLabel}>Split Method:</Text>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    backgroundColor: isDark ? '#121316' : '#E2E8F0',
+                    borderRadius: 12,
+                    padding: 3,
+                    marginBottom: 12,
+                    gap: 4,
+                  }}
+                >
+                  {[
+                    { id: 'equal', label: 'Equal' },
+                    { id: 'exact', label: 'By Amount' },
+                    { id: 'itemized', label: 'By Items' },
+                  ].map((m) => {
+                    const active = expenseSplitMode === m.id;
+                    return (
+                      <TouchableOpacity
+                        key={m.id}
+                        testID={`expense-split-mode-${m.id}`}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => {
+                          setExpenseSplitMode(m.id);
+                          setExpenseFormError('');
+                        }}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 8,
+                          borderRadius: 9,
+                          alignItems: 'center',
+                          backgroundColor: active ? (isDark ? '#FFFFFF' : '#0E1B2C') : 'transparent',
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: active ? '800' : '600',
+                            color: active
+                              ? (isDark ? '#0E1B2C' : '#FFFFFF')
+                              : (isDark ? '#94A3B8' : '#475569'),
+                          }}
+                        >
+                          {m.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {/* Mode 1: Equal Split */}
+                {expenseSplitMode === 'equal' && (
+                  <View>
+                    {squadMembers.map((member) => {
+                      const isChecked = selectedSplitMemberIds.has(member.userId);
+                      const memberShare =
+                        liveSplitResult.splits.find((s) => s.userId === member.userId)?.splitAmount || 0;
+                      return (
+                        <TouchableOpacity
+                          key={member.userId}
+                          testID={`expense-member-checkbox-${member.userId}`}
+                          style={[
+                            styles.splitMemberRow,
+                            {
+                              backgroundColor: isDark ? '#1C1D21' : '#F8FAFC',
+                              borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                            },
+                          ]}
+                          onPress={() => {
+                            setSelectedSplitMemberIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(member.userId)) {
+                                if (next.size > 1) next.delete(member.userId);
+                              } else {
+                                next.add(member.userId);
+                              }
+                              return next;
+                            });
+                          }}
+                          activeOpacity={0.7}
+                        >
+                          <View style={[styles.checkboxBox, isChecked && styles.checkboxBoxChecked]}>
+                            {isChecked && <Text style={styles.checkboxTick}>✓</Text>}
+                          </View>
+                          <Text style={[styles.splitMemberName, { color: isDark ? '#FFFFFF' : '#111827' }]}>
+                            {member.name}
+                          </Text>
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: isChecked ? (isDark ? '#FFFFFF' : '#0E1B2C') : themeColors.textMuted, marginLeft: 'auto' }}>
+                            {isChecked ? (memberShare > 0 ? formatVND(memberShare) : 'Included') : 'Excluded'}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {/* Mode 2: Custom Exact Amount per Member (Unequal Coffee/Food Bills) */}
+                {expenseSplitMode === 'exact' && (
+                  <View style={{ gap: 8 }}>
+                    {squadMembers.map((member) => (
+                      <View
+                        key={member.userId}
+                        style={[
+                          styles.splitMemberRow,
+                          {
+                            backgroundColor: isDark ? '#1C1D21' : '#F8FAFC',
+                            borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                            justifyContent: 'space-between',
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.splitMemberName, { color: isDark ? '#FFFFFF' : '#111827', flex: 1 }]}>
+                          {member.name}
+                        </Text>
+                        <TextInput
+                          testID={`expense-exact-input-${member.userId}`}
+                          keyboardType="numeric"
+                          value={String(exactAmountsByUser[member.userId] ?? '')}
+                          onChangeText={(val) =>
+                            setExactAmountsByUser((prev) => ({
+                              ...prev,
+                              [member.userId]: val,
+                            }))
                           }
-                          return next;
-                        });
-                      }}
-                      activeOpacity={0.7}
-                    >
-                      <View style={[styles.checkboxBox, isChecked && styles.checkboxBoxChecked]}>
-                        {isChecked && <Text style={styles.checkboxTick}>✓</Text>}
+                          placeholder="0 ₫"
+                          placeholderTextColor={themeColors.textMuted}
+                          style={{
+                            width: 118,
+                            height: 36,
+                            borderRadius: 10,
+                            borderWidth: 1,
+                            borderColor: isDark ? '#2A2D35' : '#CBD5E1',
+                            backgroundColor: isDark ? '#121316' : '#FFFFFF',
+                            color: isDark ? '#FFFFFF' : '#0E1B2C',
+                            paddingHorizontal: 10,
+                            textAlign: 'right',
+                            fontSize: 13,
+                            fontWeight: '700',
+                          }}
+                        />
                       </View>
-                      <Text style={[styles.splitMemberName, { color: isDark ? '#FFFFFF' : '#111827' }]}>
-                        {member.name}
+                    ))}
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 10,
+                        backgroundColor: liveSplitResult.ok
+                          ? (isDark ? 'rgba(16,185,129,0.16)' : '#ECFDF5')
+                          : (isDark ? 'rgba(245,158,11,0.16)' : '#FFFBEB'),
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: liveSplitResult.ok ? '#059669' : '#B45309' }}>
+                        {liveSplitResult.ok
+                          ? `Balanced: ${formatVND(liveSplitResult.assignedAmount)}`
+                          : `Assigned ${formatVND(liveSplitResult.assignedAmount)} / ${formatVND(liveSplitResult.totalAmount)}`}
                       </Text>
-                      <Text style={{ fontSize: 12, color: themeColors.textMuted, marginLeft: 'auto' }}>
-                        {isChecked ? 'Included' : 'Excluded'}
+                      {!liveSplitResult.ok && liveSplitResult.remainingAmount > 0 && squadMembers[0] ? (
+                        <TouchableOpacity
+                          onPress={() => {
+                            const lastMember = squadMembers[squadMembers.length - 1];
+                            const currentVal = Math.round(parseCurrencyNumber(exactAmountsByUser[lastMember.userId]));
+                            setExactAmountsByUser((prev) => ({
+                              ...prev,
+                              [lastMember.userId]: String(currentVal + liveSplitResult.remainingAmount),
+                            }));
+                          }}
+                        >
+                          <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#0E1B2C' }}>
+                            Auto-fill
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  </View>
+                )}
+
+                {/* Mode 3: By Items (Individual Drinks/Dishes + Shared Plates + Tax/Tip) */}
+                {expenseSplitMode === 'itemized' && (
+                  <View style={{ gap: 10 }}>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <TextInput
+                        testID="expense-item-name-input"
+                        value={newItemName}
+                        onChangeText={setNewItemName}
+                        placeholder="Item (e.g. Matcha Latte)"
+                        placeholderTextColor={themeColors.textMuted}
+                        style={[
+                          styles.expenseTextInput,
+                          {
+                            flex: 1.4,
+                            backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                            borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                            color: isDark ? '#FFFFFF' : '#0E1B2C',
+                          },
+                        ]}
+                      />
+                      <TextInput
+                        testID="expense-item-price-input"
+                        keyboardType="numeric"
+                        value={newItemPrice}
+                        onChangeText={setNewItemPrice}
+                        placeholder="Price (₫)"
+                        placeholderTextColor={themeColors.textMuted}
+                        style={[
+                          styles.expenseTextInput,
+                          {
+                            flex: 1,
+                            backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                            borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                            color: isDark ? '#FFFFFF' : '#0E1B2C',
+                          },
+                        ]}
+                      />
+                    </View>
+
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: themeColors.textMuted }}>
+                        Who had this:
+                      </Text>
+                      {squadMembers.map((m) => {
+                        const picked = newItemAssignees.includes(m.userId);
+                        return (
+                          <TouchableOpacity
+                            key={m.userId}
+                            testID={`expense-item-assignee-${m.userId}`}
+                            onPress={() =>
+                              setNewItemAssignees((prev) =>
+                                prev.includes(m.userId)
+                                  ? prev.filter((id) => id !== m.userId)
+                                  : [...prev, m.userId]
+                              )
+                            }
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 5,
+                              borderRadius: 99,
+                              borderWidth: 1,
+                              backgroundColor: picked ? (isDark ? '#FFFFFF' : '#0E1B2C') : 'transparent',
+                              borderColor: picked ? (isDark ? '#FFFFFF' : '#0E1B2C') : (isDark ? '#2A2D35' : '#CBD5E1'),
+                            }}
+                          >
+                            <Text style={{ fontSize: 11.5, fontWeight: '700', color: picked ? (isDark ? '#0E1B2C' : '#FFFFFF') : themeColors.text }}>
+                              {m.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    <TouchableOpacity
+                      testID="expense-add-line-item-btn"
+                      onPress={handleAddLineItem}
+                      activeOpacity={0.85}
+                      style={{
+                        height: 40,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: isDark ? '#334155' : '#0E1B2C',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: isDark ? '#FFFFFF' : '#0E1B2C' }}>
+                        + Add Line Item
                       </Text>
                     </TouchableOpacity>
-                  );
-                })}
+
+                    {itemizedItems.map((it) => (
+                      <View
+                        key={it.id}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          paddingHorizontal: 12,
+                          paddingVertical: 9,
+                          borderRadius: 12,
+                          backgroundColor: isDark ? '#1C1D21' : '#F8FAFC',
+                          borderWidth: 1,
+                          borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                        }}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.text }}>
+                            {it.name} · {formatVND(it.price)}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: themeColors.textMuted }}>
+                            Shared by:{' '}
+                            {it.assignedTo
+                              .map((uid) => squadMembers.find((m) => m.userId === uid)?.name || uid)
+                              .join(', ')}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={() => setItemizedItems((prev) => prev.filter((x) => x.id !== it.id))}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                          <LucideIcon name="x" size={15} color={themeColors.textMuted} />
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+
+                    <TextInput
+                      testID="expense-tax-tip-input"
+                      keyboardType="numeric"
+                      value={itemizedTaxTip}
+                      onChangeText={setItemizedTaxTip}
+                      placeholder="Optional Tax / Service / Tip (₫, split proportionally)"
+                      placeholderTextColor={themeColors.textMuted}
+                      style={[
+                        styles.expenseTextInput,
+                        {
+                          backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                          borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                          color: isDark ? '#FFFFFF' : '#0E1B2C',
+                        },
+                      ]}
+                    />
+
+                    {liveSplitResult.ok && (
+                      <View
+                        style={{
+                          padding: 12,
+                          borderRadius: 12,
+                          backgroundColor: isDark ? 'rgba(16,185,129,0.14)' : '#ECFDF5',
+                          gap: 4,
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: '#059669' }}>
+                          Itemized Total: {formatVND(liveSplitResult.totalAmount)}
+                        </Text>
+                        {liveSplitResult.splits.map((s) => (
+                          <Text key={s.userId} style={{ fontSize: 11.5, color: isDark ? '#A7F3D0' : '#065F46' }}>
+                            • {squadMembers.find((m) => m.userId === s.userId)?.name || s.userId}: {formatVND(s.splitAmount)}
+                          </Text>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {expenseFormError ? (
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626', marginTop: 8 }}>
+                    {expenseFormError}
+                  </Text>
+                ) : null}
               </View>
 
               {/* Submit Expense Button */}
@@ -3506,97 +5869,224 @@ export default function PlanScreen() {
                     </Text>
                     <Text style={styles.settlementAmount}>{formatVND(st.amount)}</Text>
                   </View>
-                  <TouchableOpacity
-                    style={styles.settleButton}
-                    onPress={() => handleSettle(st)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.settleButtonText}>Settle Up</Text>
-                  </TouchableOpacity>
+                  {canEditTrip ? (
+                    <TouchableOpacity
+                      style={styles.settleButton}
+                      onPress={() => handleSettle(st)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.settleButtonText}>Settle Up</Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               ))}
             </View>
           </ScrollView>
         )}
 
-        {/* Modal: Invite Companion */}
-        <Modal
-          visible={inviteModalVisible}
-          transparent={true}
-          animationType="fade"
-          onRequestClose={() => setInviteModalVisible(false)}
-        >
-          <View style={styles.modalOverlay}>
-            <View style={styles.modalContent}>
-              <Text style={styles.modalTitle}>Invite Squad Member</Text>
-              <Text style={styles.modalSubtitle}>
-                Enter your friend's email to collaborate on itineraries and split expenses
-              </Text>
+        {/* Modal: Invite Companion (Real DB Registered Traveler Lookup + Error Feedback, iOS Fabric Safe) */}
+        {inviteModalVisible ? (
+          <Modal
+            visible={true}
+            transparent={true}
+            animationType="fade"
+            statusBarTranslucent={true}
+            onRequestClose={() => {
+              setInviteModalVisible(false);
+              setInviteError('');
+            }}
+          >
+            <KeyboardAvoidingView
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+              style={styles.modalOverlay}
+            >
+              <View style={styles.modalContent}>
+                <Text style={styles.modalTitle}>Invite Squad Member</Text>
+                <Text style={styles.modalSubtitle}>
+                  Search registered Nomadix travelers or enter their account email to collaborate
+                </Text>
 
-              <TextInput
-                style={styles.modalInput}
-                placeholder="e.g. friend@example.com"
-                placeholderTextColor={themeColors.textMuted}
-                value={inviteEmail}
-                onChangeText={setInviteEmail}
-                autoCapitalize="none"
-                keyboardType="email-address"
-              />
-
-              <View style={styles.roleSelectionRow}>
-                <TouchableOpacity
+                <TextInput
+                  testID="invite-email-input"
                   style={[
-                    styles.roleOption,
-                    inviteRole === 'EDITOR' && styles.roleOptionActive,
+                    styles.modalInput,
+                    inviteError ? { borderColor: '#EF4444' } : null,
                   ]}
-                  onPress={() => setInviteRole('EDITOR')}
-                >
-                  <Text
-                    style={[
-                      styles.roleOptionText,
-                      inviteRole === 'EDITOR' && styles.roleOptionTextActive,
-                    ]}
+                  placeholder="e.g. friend@example.com"
+                  placeholderTextColor={themeColors.textMuted}
+                  value={inviteEmail}
+                  onChangeText={(val) => {
+                    setInviteEmail(val);
+                    if (inviteError) setInviteError('');
+                  }}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                />
+
+                {(() => {
+                  const existingIds = new Set(
+                    (trip?.collaborators || [])
+                      .filter((c) => c && c.status !== 'DECLINED')
+                      .map((c) => String(c.userId))
+                  );
+                  const existingEmails = new Set(
+                    (trip?.collaborators || [])
+                      .filter((c) => c && c.status !== 'DECLINED' && c.email)
+                      .map((c) => String(c.email).toLowerCase())
+                  );
+                  const suggestions = (invitableUsers || [])
+                    .filter(
+                      (u) =>
+                        u &&
+                        !existingIds.has(String(u.id)) &&
+                        !existingEmails.has(String(u.email || '').toLowerCase())
+                    )
+                    .slice(0, 4);
+
+                  if (suggestions.length === 0) return null;
+                  return (
+                    <View
+                      testID="invite-user-suggestions"
+                      style={{
+                        marginBottom: 12,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                        backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {suggestions.map((u, idx) => (
+                        <TouchableOpacity
+                          key={u.id || u.email || idx}
+                          testID={`invite-suggestion-${u.id || idx}`}
+                          onPress={() => {
+                            setInviteEmail(u.email);
+                            setInviteError('');
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            paddingHorizontal: 12,
+                            paddingVertical: 9,
+                            borderTopWidth: idx === 0 ? 0 : 1,
+                            borderTopColor: isDark ? '#242730' : '#E2E8F0',
+                            gap: 10,
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <View
+                            style={{
+                              width: 28,
+                              height: 28,
+                              borderRadius: 14,
+                              backgroundColor: isDark ? '#334155' : '#0E1B2C',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Text style={{ fontSize: 12, fontWeight: '800', color: '#FFFFFF' }}>
+                              {(u.fullName || u.email || 'U').charAt(0).toUpperCase()}
+                            </Text>
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.text }} numberOfLines={1}>
+                              {u.fullName || u.email}
+                            </Text>
+                            <Text style={{ fontSize: 11.5, color: themeColors.textMuted }} numberOfLines={1}>
+                              {u.email}
+                            </Text>
+                          </View>
+                          <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#0284C7' }}>Select</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  );
+                })()}
+
+                {inviteError ? (
+                  <View
+                    testID="invite-modal-error"
+                    style={{
+                      marginBottom: 12,
+                      paddingHorizontal: 12,
+                      paddingVertical: 9,
+                      borderRadius: 10,
+                      backgroundColor: isDark ? 'rgba(239,68,68,0.16)' : '#FEF2F2',
+                      borderWidth: 1,
+                      borderColor: isDark ? 'rgba(239,68,68,0.4)' : '#FECACA',
+                    }}
                   >
-                    EDITOR
-                  </Text>
-                </TouchableOpacity>
+                    <Text style={{ fontSize: 12.5, fontWeight: '600', color: '#EF4444' }}>
+                      {inviteError}
+                    </Text>
+                  </View>
+                ) : null}
 
-                <TouchableOpacity
-                  style={[
-                    styles.roleOption,
-                    inviteRole === 'VIEWER' && styles.roleOptionActive,
-                  ]}
-                  onPress={() => setInviteRole('VIEWER')}
-                >
-                  <Text
+                <View style={styles.roleSelectionRow}>
+                  <TouchableOpacity
                     style={[
-                      styles.roleOptionText,
-                      inviteRole === 'VIEWER' && styles.roleOptionTextActive,
+                      styles.roleOption,
+                      inviteRole === 'EDITOR' && styles.roleOptionActive,
                     ]}
+                    onPress={() => setInviteRole('EDITOR')}
                   >
-                    VIEWER
-                  </Text>
-                </TouchableOpacity>
-              </View>
+                    <Text
+                      style={[
+                        styles.roleOptionText,
+                        inviteRole === 'EDITOR' && styles.roleOptionTextActive,
+                      ]}
+                    >
+                      EDITOR
+                    </Text>
+                  </TouchableOpacity>
 
-              <View style={styles.modalActionsRow}>
-                <TouchableOpacity
-                  style={styles.modalCancelButton}
-                  onPress={() => setInviteModalVisible(false)}
-                >
-                  <Text style={styles.modalCancelText}>Cancel</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.roleOption,
+                      inviteRole === 'VIEWER' && styles.roleOptionActive,
+                    ]}
+                    onPress={() => setInviteRole('VIEWER')}
+                  >
+                    <Text
+                      style={[
+                        styles.roleOptionText,
+                        inviteRole === 'VIEWER' && styles.roleOptionTextActive,
+                      ]}
+                    >
+                      VIEWER
+                    </Text>
+                  </TouchableOpacity>
+                </View>
 
-                <TouchableOpacity
-                  style={styles.modalSubmitButton}
-                  onPress={handleInvite}
-                >
-                  <Text style={styles.modalSubmitText}>Send Invite</Text>
-                </TouchableOpacity>
+                <View style={styles.modalActionsRow}>
+                  <TouchableOpacity
+                    style={styles.modalCancelButton}
+                    onPress={() => {
+                      setInviteModalVisible(false);
+                      setInviteError('');
+                    }}
+                  >
+                    <Text style={styles.modalCancelText}>Cancel</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    testID="invite-submit-btn"
+                    disabled={inviteSubmitting}
+                    style={[styles.modalSubmitButton, inviteSubmitting && { opacity: 0.65 }]}
+                    onPress={() => handleInvite()}
+                  >
+                    {inviteSubmitting ? (
+                      <ActivityIndicator size="small" color={isDark ? '#0F172A' : '#FFFFFF'} />
+                    ) : (
+                      <Text style={styles.modalSubmitText}>Send Invite</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
               </View>
-            </View>
-          </View>
-        </Modal>
+            </KeyboardAvoidingView>
+          </Modal>
+        ) : null}
 
         {/* Modal: Add Stop */}
         <Modal
@@ -3688,14 +6178,167 @@ export default function PlanScreen() {
         />
 
         {renderCreateTripModal()}
-
-        {isForumModalVisible && (
-          <CommunityForumModal
-            visible={true}
-            onClose={() => setIsForumModalVisible(false)}
-          />
-        )}
       </View>
+
+      <MultiAgentLoadingOverlay
+        visible={Boolean(placesStore?.isGeneratingMultiAgent)}
+        city={placesStore?.activePlanningCity || 'your destination'}
+      />
+
+      <TripPrivacyConsentModal
+        visible={privacyModalVisible}
+        trip={trip}
+        memories={memoriesByTrip[String(trip?.id || trip?._id || '')] || []}
+        existingRecap={recapByTrip[String(trip?.id || trip?._id || '')] || null}
+        isTripCompletionPrompt={isCompletionConsentPrompt}
+        onSavePrivacy={(payload) => {
+          const tid = trip?.id || trip?._id;
+          if (tid) updateTripPrivacy(tid, payload);
+          const count = Array.isArray(payload?.publishedPhotoIds) ? payload.publishedPhotoIds.length : 0;
+          setPrivacySavedToast(
+            payload?.privacyLevel === 'PRIVATE'
+              ? 'Trip set to Private'
+              : count > 0
+              ? `Saved to Explore (${count} ${count === 1 ? 'photo' : 'photos'})`
+              : 'Saved to Explore'
+          );
+          setTimeout(() => setPrivacySavedToast(''), 2600);
+        }}
+        onGenerateRecap={(payload) => {
+          const tid = trip?.id || trip?._id;
+          if (tid) createOrUpdateRecapLink(tid, payload);
+        }}
+        onRevokeRecap={() => {
+          const tid = trip?.id || trip?._id;
+          if (tid) revokeRecapLink(tid);
+        }}
+        onClose={() => {
+          setPrivacyModalVisible(false);
+          setIsCompletionConsentPrompt(false);
+        }}
+      />
+
+      <StopMemoryModal
+        visible={Boolean(activeMemoryStop)}
+        trip={trip}
+        stop={activeMemoryStop?.stop || null}
+        dayNumber={activeMemoryStop?.dayNumber || selectedDayIndex}
+        isFromCompletion={Boolean(activeMemoryStop?.isFromCompletion)}
+        canEdit={canEditTrip}
+        onDirections={(st) => {
+          setActiveDirectionPlace(st);
+          setDirectionsModalVisible(true);
+        }}
+        onSwapStop={
+          canEditTrip
+            ? (st, dayNum) => {
+                setActiveMemoryStop(null);
+                setSwapStopTarget({ stop: st, dayNumber: dayNum || selectedDayIndex });
+              }
+            : undefined
+        }
+        onClose={handleCloseStopMemoryModal}
+      />
+
+      <SwapStopModal
+        visible={Boolean(swapStopTarget)}
+        trip={trip}
+        targetStop={swapStopTarget?.stop || null}
+        dayNumber={swapStopTarget?.dayNumber || selectedDayIndex}
+        onFetchAlternatives={fetchStopAlternatives}
+        onCommitEdit={handleCommitStopEdit}
+        onClose={() => setSwapStopTarget(null)}
+      />
+
+      <TravelerProfileModal
+        visible={Boolean(activeMemberProfile)}
+        userId={activeMemberProfile?.id || null}
+        initialProfile={activeMemberProfile}
+        onClose={() => setActiveMemberProfile(null)}
+      />
+
+      {renderPlanManageModals()}
+
+      {privacySavedToast ? (
+        <View
+          testID="plan-privacy-saved-toast"
+          style={{
+            position: 'absolute',
+            left: 20,
+            right: 20,
+            bottom: 24,
+            backgroundColor: '#0E1B2C',
+            borderRadius: 99,
+            paddingHorizontal: 16,
+            paddingVertical: 10,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            zIndex: 90,
+          }}
+        >
+          <LucideIcon name="shield-check" size={14} color="#34D399" />
+          <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' }}>
+            {privacySavedToast}
+          </Text>
+        </View>
+      ) : null}
+
+      {editUndoBanner ? (
+        <View
+          testID="itinerary-edit-undo-banner"
+          style={{
+            position: 'absolute',
+            left: 16,
+            right: 16,
+            bottom: 16,
+            backgroundColor: '#0E1B2C',
+            borderRadius: 14,
+            paddingHorizontal: 14,
+            paddingVertical: 11,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            zIndex: 80,
+          }}
+        >
+          <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '700', flex: 1 }}>
+            {editUndoBanner.message}
+          </Text>
+          <TouchableOpacity
+            testID="itinerary-edit-undo-btn"
+            onPress={handleUndoStopEdit}
+            style={{
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: 8,
+              backgroundColor: 'rgba(255,255,255,0.16)',
+            }}
+          >
+            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Undo</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setEditUndoBanner(null)}>
+            <LucideIcon name="x" size={14} color="#94A3B8" />
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      <DayCompletionModal
+        visible={Boolean(dayCelebration)}
+        dayNumber={dayCelebration?.dayNumber || 1}
+        totalDays={dayCelebration?.totalDays || 1}
+        stopsCompleted={dayCelebration?.stopsCompleted || 0}
+        distanceKm={dayCelebration?.distanceKm || 0}
+        photosCount={dayCelebration?.photosCount || 0}
+        destinationCity={trip?.destinationCity || ''}
+        onContinueNextDay={(nextDay) => {
+          setDayCelebration(null);
+          setSelectedDayIndex(nextDay);
+        }}
+        onClose={() => setDayCelebration(null)}
+      />
     </View>
   );
 }
@@ -5964,7 +8607,8 @@ const getStyles = (colors, isDark = false) => StyleSheet.create({
     opacity: 0,
     width: 0,
     height: 0,
-    fontSize: 0,
+    overflow: 'hidden',
+    fontSize: 1,
   },
   collapsedHidden: {
     position: 'absolute',

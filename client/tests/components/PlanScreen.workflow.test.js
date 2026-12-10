@@ -151,7 +151,7 @@ describe('PlanScreen Enhanced Workflow (RED Phase)', () => {
     expect(getByText(/0.8 km · 11 min walk/i)).toBeTruthy();
     expect(getByText(/Lunch · 60 min/i)).toBeTruthy();
 
-    // Start Trip CTA
-    expect(getByTestId('itinerary-start-trip-btn')).toBeTruthy();
+    // Sticky bottom bar removed per TD-106 -> clean Timeline with direct stop photo & map actions
+    expect(getByTestId('itinerary-toggle-map-btn')).toBeTruthy();
   });
 });

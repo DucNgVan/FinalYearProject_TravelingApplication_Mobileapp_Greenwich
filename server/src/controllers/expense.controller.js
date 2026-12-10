@@ -16,6 +16,8 @@ class ExpenseController {
         notes,
         participants,
         customSplits,
+        items,
+        taxTipAmount,
       } = req.body;
 
       const resolvedSplitStrategy = splitStrategy || req.body.splitType || 'equal';
@@ -43,6 +45,8 @@ class ExpenseController {
         notes,
         participants: resolvedParticipants,
         customSplits: resolvedCustomSplits,
+        items,
+        taxTipAmount,
       });
 
       return res.status(201).json({

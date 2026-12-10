@@ -19,6 +19,10 @@ const { forumRouter, moderationRouter } = require('./routes/forum.routes');
 const paymentRoutes = require('./routes/payment.routes');
 const { feedRouter, memoryRouter } = require('./routes/feed.routes');
 const socialRoutes = require('./routes/social.routes');
+const blueprintRoutes = require('./routes/blueprint.routes');
+const { recapApiRouter, recapPublicRouter } = require('./routes/recap.routes');
+const tripChatRoutes = require('./routes/tripChat.routes');
+const notificationRoutes = require('./routes/notification.routes');
 
 const app = express();
 
@@ -29,8 +33,8 @@ app.use(
   })
 );
 app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
 // Welcome & API Manifest endpoint
 app.get('/', (req, res) => {
@@ -71,17 +75,22 @@ app.get('/health', async (req, res) => {
   });
 });
 
-// Serve dedicated Booking.com-style Omnichannel Support Agent Console & previews
+// Serve dedicated Booking.com-style Omnichannel Support Agent Console & Interactive Web Recaps
 app.get('/admin', (req, res) => {
   res.sendFile(path.resolve(__dirname, '../../client/preview/admin.html'));
 });
+app.use('/recap', recapPublicRouter);
 app.use('/preview', express.static(path.resolve(__dirname, '../../client/preview')));
+app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
 
 // API Routes
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/flights', flightRoutes);
 app.use('/api/v1/hotels', hotelRoutes);
 app.use('/api/v1/itineraries', itineraryRoutes);
+app.use('/api/v1/blueprints', blueprintRoutes);
+app.use('/api/v1/trips', recapApiRouter);
+app.use('/api/v1/trips', tripChatRoutes);
 app.use('/api/v1/trips', memoryRouter);
 app.use('/api/v1/trips', expenseRoutes);
 app.use('/api/v1/feed', feedRouter);
@@ -94,6 +103,7 @@ app.use('/api/v1/support', supportRoutes);
 app.use('/api/v1/forum', forumRouter);
 app.use('/api/v1/moderation', moderationRouter);
 app.use('/api/v1/payments', paymentRoutes);
+app.use('/api/v1/notifications', notificationRoutes);
 
 // Test-only crash route for 500 error handler verification
 if (process.env.NODE_ENV === 'test') {
@@ -123,6 +133,7 @@ app.use((err, req, res, next) => {
     error: {
       code: errorCode,
       message: err.message || 'An unexpected error occurred',
+      ...(err.existingTicketId ? { existingTicketId: err.existingTicketId } : {}),
     },
   });
 });

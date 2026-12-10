@@ -1,10 +1,106 @@
 const expenseRepository = require('../repositories/expense.repository');
 const itineraryRepository = require('../repositories/itinerary.repository');
 const { simplifyDebts } = require('../utils/debt.util');
+const { emitTripUpdate } = require('../realtime/chat.socket');
+
+async function notifyTripExpenseChange(tripId, actorUserId = null) {
+  if (!tripId) return;
+  try {
+    const trip = await itineraryRepository.findById(tripId);
+    const participantIds = (trip?.collaborators || [])
+      .filter((c) => c && c.userId && c.status !== 'DECLINED')
+      .map((c) => String(c.userId));
+    emitTripUpdate({
+      tripId,
+      eventType: 'EXPENSE_UPDATED',
+      participantIds,
+      actorUserId,
+    });
+  } catch (_) {}
+}
 
 class ExpenseService {
-  calculateSplits({ amount, splitStrategy = 'equal', participants = [], customSplits = [] }) {
+  calculateSplits({
+    amount,
+    splitStrategy = 'equal',
+    participants = [],
+    customSplits = [],
+    items = [],
+    taxTipAmount = 0,
+  }) {
     const numAmount = Number(amount);
+
+    if (splitStrategy === 'itemized') {
+      if (!Array.isArray(items) || items.length === 0) {
+        const err = new Error('At least one line item is required for itemized split strategy');
+        err.statusCode = 422;
+        err.code = 'EXPENSE_SPLIT_MISMATCH';
+        throw err;
+      }
+
+      const rawSubtotalByUser = new Map();
+      let itemsSubtotal = 0;
+
+      for (const item of items) {
+        const price = Number(item?.price || 0);
+        const assignees = Array.isArray(item?.assignedTo)
+          ? item.assignedTo.filter(Boolean)
+          : [];
+        if (price <= 0 || assignees.length === 0) continue;
+
+        itemsSubtotal += price;
+        const perPerson = price / assignees.length;
+        for (const uid of assignees) {
+          rawSubtotalByUser.set(uid, (rawSubtotalByUser.get(uid) || 0) + perPerson);
+        }
+      }
+
+      if (itemsSubtotal <= 0 || rawSubtotalByUser.size === 0) {
+        const err = new Error('Itemized bill must assign at least one positive-price item to a member');
+        err.statusCode = 422;
+        err.code = 'EXPENSE_SPLIT_MISMATCH';
+        throw err;
+      }
+
+      const extraTaxTip = Math.max(0, Number(taxTipAmount || 0));
+      const targetTotal =
+        Number.isFinite(numAmount) && numAmount > 0
+          ? Math.round(numAmount)
+          : Math.round(itemsSubtotal + extraTaxTip);
+
+      // Distribute tax/tip proportionally to each member's consumed subtotal, with exact remainder reconciliation
+      const entries = Array.from(rawSubtotalByUser.entries());
+      const rawTotals = entries.map(([userId, sub]) => {
+        const shareRatio = sub / itemsSubtotal;
+        const exactVal = sub + extraTaxTip * shareRatio;
+        const floored = Math.floor(exactVal);
+        return { userId, floored, frac: exactVal - floored };
+      });
+
+      const currentSum = rawTotals.reduce((acc, r) => acc + r.floored, 0);
+      let remainder = targetTotal - currentSum;
+
+      // Largest-remainder method guarantees sum === targetTotal with zero floating-point drift
+      const ranked = [...rawTotals].sort((a, b) => b.frac - a.frac);
+      const bonusByUser = new Map();
+      if (remainder > 0) {
+        for (let i = 0; i < remainder; i += 1) {
+          const target = ranked[i % ranked.length];
+          bonusByUser.set(target.userId, (bonusByUser.get(target.userId) || 0) + 1);
+        }
+      } else if (remainder < 0) {
+        const rev = [...rawTotals].sort((a, b) => a.frac - b.frac);
+        for (let i = 0; i < Math.abs(remainder); i += 1) {
+          const target = rev[i % rev.length];
+          bonusByUser.set(target.userId, (bonusByUser.get(target.userId) || 0) - 1);
+        }
+      }
+
+      return rawTotals.map((r) => ({
+        userId: r.userId,
+        splitAmount: Math.max(0, r.floored + (bonusByUser.get(r.userId) || 0)),
+      }));
+    }
 
     if (splitStrategy === 'equal') {
       if (!participants || participants.length === 0) {
@@ -76,19 +172,28 @@ class ExpenseService {
     notes = null,
     participants = [],
     customSplits = [],
+    items = [],
+    taxTipAmount = 0,
   }) {
     const splits = this.calculateSplits({
       amount,
       splitStrategy,
       participants,
       customSplits,
+      items,
+      taxTipAmount,
     });
 
-    return await expenseRepository.createExpense({
+    const computedAmount =
+      splitStrategy === 'itemized' && (!amount || Number(amount) <= 0)
+        ? splits.reduce((acc, s) => acc + Number(s.splitAmount || 0), 0)
+        : amount;
+
+    const created = await expenseRepository.createExpense({
       tripId,
       payerId,
       title,
-      amount,
+      amount: computedAmount,
       currency,
       category,
       receiptUrl,
@@ -96,6 +201,8 @@ class ExpenseService {
       notes,
       splits,
     });
+    await notifyTripExpenseChange(tripId, payerId);
+    return created;
   }
 
   async getTripExpenses(tripId) {
@@ -196,7 +303,7 @@ class ExpenseService {
   }
 
   async recordSettlement({ tripId, debtorId, creditorId, amount, currency = 'VND', proofImageUrl }) {
-    return await expenseRepository.createSettlement({
+    const created = await expenseRepository.createSettlement({
       tripId,
       debtorId,
       creditorId,
@@ -205,13 +312,19 @@ class ExpenseService {
       status: 'pending',
       proofImageUrl,
     });
+    await notifyTripExpenseChange(tripId, debtorId);
+    return created;
   }
 
   async confirmSettlement({ settlementId, status = 'confirmed' }) {
-    return await expenseRepository.updateSettlement(settlementId, {
+    const updated = await expenseRepository.updateSettlement(settlementId, {
       status,
       settledAt: status === 'confirmed' ? new Date() : null,
     });
+    if (updated?.tripId || updated?.trip_id) {
+      await notifyTripExpenseChange(updated.tripId || updated.trip_id);
+    }
+    return updated;
   }
 }
 

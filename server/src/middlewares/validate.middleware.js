@@ -61,6 +61,26 @@ const updateProfileSchema = Joi.object({
   dateOfBirth: Joi.string().allow('', null).optional(),
 });
 
+const forgotPasswordRequestSchema = Joi.object({
+  phoneNumber: Joi.string().min(8).max(25).required().messages({
+    'any.required': 'Phone number is required',
+  }),
+});
+
+const forgotPasswordVerifySchema = Joi.object({
+  phoneNumber: Joi.string().min(8).max(25).required(),
+  otp: Joi.string().length(6).required().messages({
+    'string.length': 'OTP must be exactly 6 digits',
+  }),
+});
+
+const forgotPasswordResetSchema = Joi.object({
+  resetToken: Joi.string().min(16).required(),
+  newPassword: Joi.string().min(8).required().messages({
+    'string.min': 'Password must be at least 8 characters',
+  }),
+});
+
 const flightSearchSchema = Joi.object({
   origin: Joi.string().length(3).uppercase().required().messages({
     'any.required': 'Origin airport is required',
@@ -233,6 +253,19 @@ const updateStatusSchema = Joi.object({
   }),
 });
 
+const updateRoleSchema = Joi.object({
+  role: Joi.string().valid('EDITOR', 'VIEWER').required().messages({
+    'any.required': 'role is required',
+    'any.only': 'role must be EDITOR or VIEWER',
+  }),
+});
+
+const joinItinerarySchema = Joi.object({
+  inviteCode: Joi.string().min(4).max(200).required().messages({
+    'any.required': 'inviteCode is required',
+  }),
+});
+
 const addStopSchema = Joi.object({
   title: Joi.string().min(2).max(150).required().messages({
     'any.required': 'Title is required',
@@ -303,11 +336,16 @@ module.exports = {
   updateProfileSchema,
   sendOtpSchema,
   verifyOtpSchema,
+  forgotPasswordRequestSchema,
+  forgotPasswordVerifySchema,
+  forgotPasswordResetSchema,
   flightSearchSchema,
   hotelSearchSchema,
   createItinerarySchema,
   inviteCollaboratorSchema,
   updateStatusSchema,
+  updateRoleSchema,
+  joinItinerarySchema,
   addStopSchema,
   reorderSchema,
   placesSearchSchema,

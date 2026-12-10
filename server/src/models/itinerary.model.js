@@ -7,19 +7,23 @@ const transitSchema = new mongoose.Schema(
       enum: ['DRIVING', 'WALKING', 'TRANSIT'],
       default: 'DRIVING',
     },
+    distanceKm: { type: Number, default: 0 },
     distanceMeters: { type: Number, default: 0 },
     durationMinutes: { type: Number, default: 0 },
+    isRushHour: { type: Boolean, default: false },
+    fromName: { type: String },
+    toName: { type: String },
   },
-  { _id: false }
+  { _id: false, strict: false }
 );
 
 const locationSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true },
-    address: { type: String, required: true },
+    name: { type: String, default: '' },
+    address: { type: String, default: '' },
     coordinates: {
-      lat: { type: Number, required: true },
-      lng: { type: Number, required: true },
+      lat: { type: Number, default: 0 },
+      lng: { type: Number, default: 0 },
     },
   },
   { _id: false }
@@ -65,6 +69,9 @@ const itineraryDaySchema = new mongoose.Schema(
 const collaboratorSchema = new mongoose.Schema(
   {
     userId: { type: String, required: true },
+    email: { type: String, default: '' },
+    fullName: { type: String, default: '' },
+    avatarUrl: { type: String, default: null },
     role: {
       type: String,
       enum: ['OWNER', 'EDITOR', 'VIEWER'],
@@ -104,6 +111,28 @@ const itinerarySchema = new mongoose.Schema(
       enum: ['PRIVATE', 'PUBLIC'],
       default: 'PRIVATE',
     },
+    privacyLevel: {
+      type: String,
+      enum: ['PRIVATE', 'PUBLIC_BLUEPRINT_NO_PHOTOS', 'PUBLIC_BLUEPRINT_SELECTED_PHOTOS'],
+      default: 'PRIVATE',
+      index: true,
+    },
+    publishedPhotoIds: { type: [String], default: [] },
+    includeAnonymizedExpenses: { type: Boolean, default: false },
+    allowAnonymousPoiGrounding: { type: Boolean, default: false },
+    anonymizedExpenseSummary: { type: mongoose.Schema.Types.Mixed, default: null },
+    likedBy: { type: [String], default: [] },
+    savedBy: { type: [String], default: [] },
+    forkedBy: { type: [String], default: [] },
+    shareXpAwarded: { type: Boolean, default: false },
+    likeXpAwardedUsers: { type: [String], default: [] },
+    saveXpAwardedUsers: { type: [String], default: [] },
+    forkXpAwardedUsers: { type: [String], default: [] },
+    forkCount: { type: Number, default: 0 },
+    forkedFromId: { type: String, default: null },
+    tripPace: { type: String, default: 'BALANCED' },
+    recapShare: { type: mongoose.Schema.Types.Mixed, default: null },
+    consentHistory: { type: [mongoose.Schema.Types.Mixed], default: [] },
     budget: {
       total: { type: Number, default: 0 },
       currency: { type: String, default: 'VND' },
@@ -114,9 +143,13 @@ const itinerarySchema = new mongoose.Schema(
     travelersCount: { type: Number, default: 1 },
     budgetPerPerson: { type: Number, default: 0 },
     status: { type: String, default: 'Ready' },
+    inviteCode: { type: String, trim: true, index: true, sparse: true },
+    progressPercentage: { type: Number, default: 0 },
+    completedAt: { type: Date, default: null },
     collaborators: [collaboratorSchema],
     days: [itineraryDaySchema],
     packingList: [packingItemSchema],
+    aiAgentMeta: { type: mongoose.Schema.Types.Mixed, default: null },
   },
   { timestamps: true }
 );

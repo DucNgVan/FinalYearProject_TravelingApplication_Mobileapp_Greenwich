@@ -157,7 +157,8 @@ describe('TDD RED Phase: PlanScreen Image 2 Exact Match Verification', () => {
     // Stop 1
     expect(getByTestId('itinerary-stop-1')).toBeTruthy();
     expect(getByText('Khai Tri Boutique Hotel')).toBeTruthy();
-    expect(getByText(/09:00 - 09:30 • Basecamp/i)).toBeTruthy();
+    expect(getByText('Basecamp')).toBeTruthy();
+    expect(getByText(/09:00–09:30/i)).toBeTruthy();
 
     // Transit Walk
     expect(getByTestId('itinerary-transit-0')).toBeTruthy();
@@ -166,7 +167,7 @@ describe('TDD RED Phase: PlanScreen Image 2 Exact Match Verification', () => {
     // Stop 2
     expect(getByTestId('itinerary-stop-2')).toBeTruthy();
     expect(getByText('Dragon Bridge (Cầu Rồng)')).toBeTruthy();
-    expect(getByText(/09:45 - 11:30 • Landmark/i)).toBeTruthy();
+    expect(getByText(/09:45–11:30/i)).toBeTruthy();
     expect(getByTestId('itinerary-stop-checkbox-stop-2')).toBeTruthy();
 
     // Lunch Meal Card
@@ -178,17 +179,17 @@ describe('TDD RED Phase: PlanScreen Image 2 Exact Match Verification', () => {
     // Stop 3
     expect(getByTestId('itinerary-stop-3')).toBeTruthy();
     expect(getByText('My Khe Beach')).toBeTruthy();
-    expect(getByText(/14:00 - 17:30 • Beaches & Relaxation/i)).toBeTruthy();
+    expect(getByText('Beaches & Relaxation')).toBeTruthy();
+    expect(getByText(/14:00–17:30/i)).toBeTruthy();
     expect(getByTestId('itinerary-stop-checkbox-stop-3')).toBeTruthy();
   });
 
-  test('RED-IMG2-06: renders Sticky Bottom Bar with Re-Pick Spots and Start Trip buttons', () => {
-    const { getByTestId, getByText } = render(<PlanScreen />);
+  test('RED-IMG2-06: removes cluttered Sticky Bottom Bar and exposes inline Stop Photo & Privacy controls instead', () => {
+    const { getByTestId, queryByTestId } = render(<PlanScreen />);
 
-    expect(getByTestId('itinerary-bottom-bar')).toBeTruthy();
-    expect(getByTestId('itinerary-repick-spots-btn')).toBeTruthy();
-    expect(getByText(/Re-Pick Spots/i)).toBeTruthy();
-    expect(getByTestId('itinerary-start-trip-btn')).toBeTruthy();
-    expect(getByText(/Start Trip/i)).toBeTruthy();
+    expect(queryByTestId('itinerary-bottom-bar')).toBeNull();
+    expect(queryByTestId('itinerary-repick-spots-btn')).toBeNull();
+    expect(queryByTestId('itinerary-start-trip-btn')).toBeNull();
+    expect(getByTestId('plan-privacy-consent-btn')).toBeTruthy();
   });
 });

@@ -127,8 +127,8 @@ describe('TDD RED Phase: Plan Timeline Completion & Map Clean Refactor', () => {
     expect(getByTestId('itinerary-stop-2')).toBeTruthy();
     expect(getByText('Dragon Bridge (Cầu Rồng)')).toBeTruthy();
 
-    // Duration badge or text in stop card matching image 3 (⏱ 105 min)
-    expect(getAllByText(/⏱.*105 min/i).length).toBeGreaterThan(0);
+    // Duration text in stop card paired with vector Clock icon (zero emoji)
+    expect(getAllByText(/105 min/i).length).toBeGreaterThan(0);
 
     // Connecting transit segment between stops
     expect(getByTestId('itinerary-transit-0')).toBeTruthy();

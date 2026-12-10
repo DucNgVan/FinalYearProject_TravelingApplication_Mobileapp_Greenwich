@@ -14,7 +14,7 @@ describe('Plan & Group Consolidation (RED Phase)', () => {
     });
   });
 
-  test('RED-CONSOL-01: App.js renders 5 balanced bottom tabs (Flights, Hotels, Home, Plan, Profile) without an orphaned Group tab', () => {
+  test('RED-CONSOL-01: App.js renders 5 balanced utility bottom tabs (Flights, Hotels, Explore, Plan, Profile) without an orphaned Group or outer Chat tab', () => {
     const { getByTestId, queryByTestId } = render(<App initialHasCompletedOnboarding={true} />);
 
     expect(getByTestId('tab-btn-flights')).toBeTruthy();
@@ -23,8 +23,9 @@ describe('Plan & Group Consolidation (RED Phase)', () => {
     expect(getByTestId('tab-btn-plan')).toBeTruthy();
     expect(getByTestId('tab-btn-profile')).toBeTruthy();
 
-    // Group is consolidated into Plan, not a separate bottom tab
+    // Group & Private Squad Chat are consolidated inside Plan, not separate outer bottom tabs
     expect(queryByTestId('tab-btn-group')).toBeNull();
+    expect(queryByTestId('tab-btn-chat')).toBeNull();
   });
 
   test('RED-CONSOL-02: PlanScreen includes shared packing & squad checklist in the itinerary/squad workspace', () => {

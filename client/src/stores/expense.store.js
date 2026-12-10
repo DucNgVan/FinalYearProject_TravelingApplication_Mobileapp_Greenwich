@@ -62,4 +62,6 @@ export const useExpenseStore = create((set, get) => ({
       throw err;
     }
   },
+
+  resetExpenses: () => set({ expenses: [], debtSummary: null, isLoading: false, error: null }),
 }));

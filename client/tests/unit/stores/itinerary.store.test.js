@@ -150,7 +150,13 @@ describe('Unit Test: Itinerary Store (Collaborative Planning & Companion Invites
     await useItineraryStore.getState().addStop('trip-101', stopPayload);
 
     const state = useItineraryStore.getState();
-    expect(apiClient.post).toHaveBeenCalledWith('/itineraries/trip-101/items', stopPayload);
+    expect(apiClient.post).toHaveBeenCalledWith(
+      '/itineraries/trip-101/days/1/items',
+      expect.objectContaining({
+        title: 'Bán đảo Sơn Trà',
+        startTime: '09:00',
+      })
+    );
     expect(state.currentTrip.days[0].items.length).toBe(1);
     expect(state.currentTrip.days[0].items[0].name).toBe('Bán đảo Sơn Trà');
   });

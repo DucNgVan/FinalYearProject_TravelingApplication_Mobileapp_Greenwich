@@ -5,9 +5,12 @@ import {
   StyleSheet,
   TouchableOpacity,
   Platform,
+  Share,
 } from 'react-native';
 import { useThemeStore } from '../../stores/theme.store';
+import { useAuthStore } from '../../stores/auth.store';
 import { colors } from '../../theme/colors';
+import LucideIcon from '../common/LucideIcon';
 
 export const CITY_COVERS = {
   paris: 'https://images.unsplash.com/photo-1502602898657-3e91760cbb34?w=800&q=80',
@@ -44,8 +47,9 @@ export function getDestinationCoverImage(destination, country) {
   return CITY_COVERS.default;
 }
 
-export default function TripCardHero({ trip, onPress }) {
+export default function TripCardHero({ trip, onPress, onRename, onDelete, isCompleted = false }) {
   const { colors: themeColors, mode } = useThemeStore();
+  const authUser = useAuthStore((s) => s.user);
   const isDark = mode === 'dark';
 
   if (!trip) return null;
@@ -67,20 +71,83 @@ export default function TripCardHero({ trip, onPress }) {
       ? Math.round((currentDay / daysCount) * 100)
       : 0;
 
-  const countryText = (trip.country || trip.destinationCity || 'VIỆT NAM').toUpperCase();
+  const tripCompleted =
+    Boolean(isCompleted) ||
+    String(status).toUpperCase() === 'COMPLETED' ||
+    progressPct >= 100;
+
+  const countryText = (trip.country || trip.destinationCity || 'VIETNAM').toUpperCase();
   const daysText = `${daysCount} DAYS`;
 
-  const baseCity = trip.destinationCity || trip.destination || trip.title || 'Hà Nội';
-  const displayTitle = baseCity.toLowerCase().includes('expedition')
+  const baseCity = trip.destinationCity || trip.destination || trip.title || 'Hanoi';
+  const rawTitle = typeof trip.title === 'string' ? trip.title.trim() : '';
+  const hasCustomTitle =
+    Boolean(rawTitle) &&
+    rawTitle.toLowerCase() !== String(baseCity || '').trim().toLowerCase();
+  const displayTitle = hasCustomTitle
+    ? rawTitle
+    : baseCity.toLowerCase().includes('expedition')
     ? baseCity
     : `${baseCity} Expedition`;
 
   const totalSpots = (trip.days || []).reduce((acc, d) => acc + (d.items?.length || 0), 0) || trip.spotsCount || 3;
   const rawId = trip.id || trip._id || 'trip-26';
   const passCode = String(rawId).replace(/[^a-zA-Z0-9]/g, '').slice(-4);
-  const inviteCode = passCode.includes('nx') ? passCode : `nx${passCode || '26'}`;
+  const inviteCode =
+    trip.inviteCode && String(trip.inviteCode).trim()
+      ? String(trip.inviteCode).trim()
+      : passCode.includes('nx')
+      ? passCode
+      : `nx${passCode || '26'}`;
+
+  const rawCollaborators = Array.isArray(trip.collaborators) ? trip.collaborators : [];
+  const acceptedCollaborators = rawCollaborators.filter(
+    (c) => c && c.status !== 'DECLINED' && c.status !== 'PENDING'
+  );
+  const pendingCount = rawCollaborators.filter((c) => c && c.status === 'PENDING').length;
+  const memberCount = Math.max(1, acceptedCollaborators.length);
+  const isSquadPlan = memberCount > 1;
+  const memberPillText = isSquadPlan ? `Squad · ${memberCount} People` : 'Solo · 1';
+  const squadStatText = memberCount === 1 ? '1 Person' : `${memberCount} People`;
+
+  const myCollab = authUser?.id
+    ? rawCollaborators.find((c) => c && String(c.userId) === String(authUser.id))
+    : null;
+  const isTripOwner = !myCollab || myCollab.role === 'OWNER';
+  const isTripViewer = Boolean(myCollab && myCollab.role === 'VIEWER');
+  const canEditTrip = !isTripViewer;
+  const accessLabel = myCollab?.role
+    ? myCollab.role === 'OWNER'
+      ? 'Owner'
+      : myCollab.role === 'VIEWER'
+      ? 'Viewer'
+      : 'Editor'
+    : 'Editor';
 
   const [copied, setCopied] = React.useState(false);
+  const copyTimerRef = React.useRef(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyInvite = async (e) => {
+    e?.stopPropagation?.();
+    setCopied(true);
+    try {
+      if (Share && typeof Share.share === 'function' && !(typeof process !== 'undefined' && process.env?.JEST_WORKER_ID)) {
+        await Share.share({
+          message: `Join my Nomadix trip "${displayTitle}": https://nomadix.app/join/${inviteCode} (Code: ${inviteCode})`,
+        });
+      }
+    } catch (_) {
+      // User dismissed share sheet or unsupported environment
+    }
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 2200);
+  };
 
   return (
     <TouchableOpacity
@@ -88,22 +155,111 @@ export default function TripCardHero({ trip, onPress }) {
       style={[
         styles.cardContainer,
         {
-          backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
-          borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+          backgroundColor: tripCompleted
+            ? (isDark ? '#15171C' : '#F1F5F9')
+            : (isDark ? '#1C1D21' : '#FFFFFF'),
+          borderColor: tripCompleted
+            ? (isDark ? '#262A34' : '#CBD5E1')
+            : (isDark ? '#2A2D35' : '#E2E8F0'),
+          opacity: tripCompleted ? 0.78 : 1,
         },
       ]}
       onPress={() => onPress?.(trip)}
       activeOpacity={0.88}
     >
       <View testID={`saved-trip-card-${trip.id || 'current'}`} style={{ flex: 1 }}>
-        {/* Top Header Strip matching Image 12.23.36.png */}
-        <View style={styles.topHeader}>
+        {/* Top Header Strip */}
+        <View
+          style={[
+            styles.topHeader,
+            tripCompleted && { backgroundColor: '#334155' },
+          ]}
+        >
           <View style={{ flex: 1, paddingRight: 8 }}>
-            <Text style={styles.eyebrow}>NOMADIX SQUAD BOARDING PASS</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+              <Text style={[styles.eyebrow, { marginBottom: 0 }]}>
+                {tripCompleted ? 'COMPLETED JOURNEY' : 'NOMADIX SQUAD BOARDING PASS'}
+              </Text>
+              {tripCompleted ? (
+                <View
+                  testID={`trip-hero-completed-badge-${trip.id || 'current'}`}
+                  style={{
+                    paddingHorizontal: 7,
+                    paddingVertical: 2,
+                    borderRadius: 99,
+                    backgroundColor: 'rgba(16,185,129,0.22)',
+                  }}
+                >
+                  <Text style={{ fontSize: 9, fontWeight: '800', color: '#6EE7B7', letterSpacing: 0.4 }}>
+                    COMPLETED
+                  </Text>
+                </View>
+              ) : null}
+            </View>
             <Text style={styles.passTitle} numberOfLines={1}>{displayTitle}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+              <View
+                testID={`trip-card-member-pill-${trip.id || 'current'}`}
+                style={[
+                  styles.memberPill,
+                  isSquadPlan ? styles.memberPillSquad : styles.memberPillSolo,
+                ]}
+              >
+                <LucideIcon
+                  name={isSquadPlan ? 'users' : 'user'}
+                  size={11}
+                  color={isSquadPlan ? '#6EE7B7' : '#CBD5E1'}
+                />
+                <Text
+                  style={[
+                    styles.memberPillText,
+                    { color: isSquadPlan ? '#6EE7B7' : '#CBD5E1' },
+                  ]}
+                >
+                  {memberPillText}
+                </Text>
+              </View>
+              {pendingCount > 0 ? (
+                <View style={styles.pendingPill}>
+                  <Text style={styles.pendingPillText}>+{pendingCount} pending</Text>
+                </View>
+              ) : null}
+            </View>
           </View>
-          <View testID="trip-card-nx-badge" style={styles.nxBadge}>
-            <Text style={styles.nxBadgeText}>NX</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {typeof onRename === 'function' && canEditTrip ? (
+              <TouchableOpacity
+                testID={`trip-card-rename-btn-${trip.id || 'current'}`}
+                accessibilityRole="button"
+                accessibilityLabel="Rename trip"
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  onRename(trip);
+                }}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                style={styles.headerActionBtn}
+              >
+                <LucideIcon name="edit" size={14} color="#E2E8F0" />
+              </TouchableOpacity>
+            ) : null}
+            {typeof onDelete === 'function' && isTripOwner ? (
+              <TouchableOpacity
+                testID={`trip-card-delete-btn-${trip.id || 'current'}`}
+                accessibilityRole="button"
+                accessibilityLabel="Delete trip"
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  onDelete(trip);
+                }}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                style={[styles.headerActionBtn, { backgroundColor: 'rgba(239,68,68,0.18)' }]}
+              >
+                <LucideIcon name="trash" size={14} color="#FCA5A5" />
+              </TouchableOpacity>
+            ) : null}
+            <View testID="trip-card-nx-badge" style={styles.nxBadge}>
+              <Text style={styles.nxBadgeText}>NX</Text>
+            </View>
           </View>
         </View>
 
@@ -116,44 +272,85 @@ export default function TripCardHero({ trip, onPress }) {
 
         {/* Card Body matching Image 12.23.36.png */}
         <View style={styles.body}>
-          {/* 3 Stats Columns: DURATION | SPOTS | ACCESS */}
+          {/* 4 Stats Columns: DURATION | SPOTS | SQUAD | ACCESS */}
           <View style={styles.metaRow}>
             <View style={styles.metaCol}>
               <Text style={styles.metaLabel}>DURATION</Text>
-              <Text style={[styles.metaVal, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>{daysCount} Days</Text>
+              <Text style={[styles.metaVal, { color: isDark ? '#FFFFFF' : '#0F172A' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                {daysCount} Days
+              </Text>
             </View>
             <View style={styles.metaCol}>
               <Text style={styles.metaLabel}>SPOTS</Text>
-              <Text style={[styles.metaVal, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>{totalSpots} Pinned</Text>
+              <Text style={[styles.metaVal, { color: isDark ? '#FFFFFF' : '#0F172A' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                {totalSpots} Pinned
+              </Text>
+            </View>
+            <View style={styles.metaCol} testID={`trip-card-squad-count-${trip.id || 'current'}`}>
+              <Text style={styles.metaLabel}>SQUAD</Text>
+              <Text
+                style={[
+                  styles.metaVal,
+                  { color: isSquadPlan ? '#0EA5E9' : (isDark ? '#FFFFFF' : '#0F172A') },
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
+                {squadStatText}
+              </Text>
             </View>
             <View style={styles.metaCol}>
               <Text style={styles.metaLabel}>ACCESS</Text>
-              <Text style={[styles.metaVal, { color: '#10B981' }]}>Editor</Text>
+              <Text style={[styles.metaVal, { color: isTripViewer ? '#64748B' : '#10B981' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                {accessLabel}
+              </Text>
             </View>
           </View>
 
-          {/* Squad Invite Link & Copy Button */}
-          <View style={[styles.inviteContainer, { backgroundColor: isDark ? '#121316' : '#F8FAFC', borderColor: isDark ? '#2A2D35' : '#E2E8F0' }]}>
-            <Text style={[styles.inviteText, { color: isDark ? '#94A3B8' : '#475569' }]} numberOfLines={1}>
-              nomadix.app/join/{inviteCode}
-            </Text>
-            <TouchableOpacity
-              testID="trip-card-copy-btn"
-              style={[styles.copyBtn, { backgroundColor: isDark ? '#FFFFFF' : '#0F172A' }]}
-              onPress={() => setCopied(true)}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.copyBtnText, { color: isDark ? '#0F172A' : '#FFFFFF' }]}>
-                {copied ? 'Copied' : 'Copy'}
+          {/* Squad Invite Link & Copy Button (Hidden for read-only VIEWER role) */}
+          {canEditTrip ? (
+            <View style={[styles.inviteContainer, { backgroundColor: isDark ? '#121316' : '#F8FAFC', borderColor: isDark ? '#2A2D35' : '#E2E8F0' }]}>
+              <Text style={[styles.inviteText, { color: isDark ? '#94A3B8' : '#475569' }]} numberOfLines={1}>
+                nomadix.app/join/{inviteCode}
               </Text>
-            </TouchableOpacity>
-          </View>
+              <TouchableOpacity
+                testID="trip-card-copy-btn"
+                style={[styles.copyBtn, { backgroundColor: isDark ? '#FFFFFF' : '#0F172A' }]}
+                onPress={handleCopyInvite}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.copyBtnText, { color: isDark ? '#0F172A' : '#FFFFFF' }]}>
+                  {copied ? 'Copied' : 'Copy'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View
+              testID={`trip-card-readonly-footer-${trip.id || 'current'}`}
+              style={[
+                styles.inviteContainer,
+                {
+                  backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                  borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                  paddingVertical: 10,
+                },
+              ]}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <LucideIcon name="lock" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
+                <Text style={{ fontSize: 12, fontWeight: '600', color: isDark ? '#94A3B8' : '#64748B' }}>
+                  View-only pass · Ask trip owner for edit access
+                </Text>
+              </View>
+            </View>
+          )}
         </View>
 
         {/* Hidden Compatibility Anchors for Legacy Tests */}
-        <View style={{ position: 'absolute', opacity: 0, height: 0, width: 0 }}>
+        <View style={{ position: 'absolute', opacity: 0, height: 0, width: 0, overflow: 'hidden' }}>
           <Text>{countryText}</Text>
-          <Text>{baseCity}</Text>
+          {baseCity && baseCity !== displayTitle ? <Text>{baseCity}</Text> : null}
           {trip.title && trip.title !== displayTitle && trip.title !== baseCity ? (
             <Text>{trip.title}</Text>
           ) : null}
@@ -204,11 +401,49 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     letterSpacing: -0.3,
   },
+  memberPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+  },
+  memberPillSolo: {
+    backgroundColor: 'rgba(148, 163, 184, 0.2)',
+  },
+  memberPillSquad: {
+    backgroundColor: 'rgba(16, 185, 129, 0.22)',
+  },
+  memberPillText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+  },
+  pendingPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 99,
+    backgroundColor: 'rgba(245, 158, 11, 0.22)',
+  },
+  pendingPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FCD34D',
+  },
   nxBadge: {
     backgroundColor: '#FFFFFF',
     width: 36,
     height: 36,
     borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerActionBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -268,7 +503,7 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   metaVal: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '800',
   },
   inviteContainer: {

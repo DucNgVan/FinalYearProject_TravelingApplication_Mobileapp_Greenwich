@@ -195,8 +195,8 @@ describe('Plan Comprehensive Enhancements (TDD RED Phase)', () => {
     expect(getByText(/08:30/i)).toBeTruthy();
     expect(getByText(/10:30/i)).toBeTruthy();
 
-    // Transit from Basecamp to Ba Na Hills is 24.5 km: should show driving car icon/text instead of default 0.8 km walk
-    expect(getByText(/🚗 24.5 km · 38 min drive/i)).toBeTruthy();
+    // Transit from Basecamp to Ba Na Hills is 24.5 km: shows vector driving icon + clean km/min text (zero emojis)
+    expect(getByText(/24\.5 km · 38 min drive/i)).toBeTruthy();
 
     // Scroll container has safe bottom padding (>= 100) to avoid dock occlusion
     const scrollContainer = getByTestId('itinerary-scroll-container');
