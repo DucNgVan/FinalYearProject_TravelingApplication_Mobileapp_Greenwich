@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import apiClient from '../api/client';
+import { useNotificationStore } from './notification.store';
 
 export const useBookingStore = create((set, get) => ({
   flights: [],
@@ -84,6 +85,15 @@ export const useBookingStore = create((set, get) => ({
       bookedTickets: [newTicket, ...(state.bookedTickets || [])],
     }));
 
+    try {
+      useNotificationStore.getState()?.createNotification?.({
+        type: 'FLIGHT',
+        title: `Flight Confirmed · ${pnr}`,
+        message: `${flight.airlineName || carrier} ${flight.flightNumber || ''} (${flight.origin || ''} → ${flight.destination || ''}) is booked.`,
+        metadata: { pnr, ticketNumber, flightId: flight.id },
+      });
+    } catch (_) {}
+
     return {
       success: true,
       pnr,
@@ -131,6 +141,15 @@ export const useBookingStore = create((set, get) => ({
       bookedHotels: [newStay, ...(state.bookedHotels || [])],
     }));
 
+    try {
+      useNotificationStore.getState()?.createNotification?.({
+        type: 'HOTEL',
+        title: `Hotel Reserved · ${voucherNumber}`,
+        message: `${hotel.name || 'Hotel stay'} (${nights} ${nights === 1 ? 'night' : 'nights'}, ${checkIn} → ${checkOut}) confirmed.`,
+        metadata: { voucherNumber, hotelId: hotel.id, checkIn, checkOut },
+      });
+    } catch (_) {}
+
     return {
       success: true,
       voucherNumber,
@@ -153,6 +172,16 @@ export const useBookingStore = create((set, get) => ({
         return t;
       }),
     }));
+    try {
+      useNotificationStore.getState()?.createNotification?.({
+        type: 'FLIGHT',
+        title: `Flight Refund Requested · ${idOrPnr}`,
+        message: refundAmount
+          ? `Refund of ${Number(refundAmount).toLocaleString('en-US')} VND is being processed.`
+          : 'Your flight ticket cancellation & refund request has been recorded.',
+        metadata: { idOrPnr, refundAmount },
+      });
+    } catch (_) {}
   },
 
   changeTicketFlight: (idOrPnr, updatedDetails = {}) => {
@@ -169,6 +198,14 @@ export const useBookingStore = create((set, get) => ({
         return t;
       }),
     }));
+    try {
+      useNotificationStore.getState()?.createNotification?.({
+        type: 'FLIGHT',
+        title: `Flight Ticket Updated · ${idOrPnr}`,
+        message: 'Your flight schedule/details have been updated and re-confirmed.',
+        metadata: { idOrPnr },
+      });
+    } catch (_) {}
   },
 
   cancelBookedTicket: (idOrPnr) => {
@@ -272,4 +309,16 @@ export const useBookingStore = create((set, get) => ({
   clearBookingSelection: () => {
     set({ selectedFlight: null, selectedHotel: null });
   },
+
+  resetBookings: () =>
+    set({
+      selectedFlight: null,
+      selectedHotel: null,
+      bookedTickets: [],
+      bookedHotels: [],
+      myTickets: [],
+      myHotelBookings: [],
+      flightError: null,
+      hotelError: null,
+    }),
 }));

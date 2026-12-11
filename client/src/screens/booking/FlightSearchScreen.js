@@ -22,7 +22,14 @@ import LucideIcon from '../../components/common/LucideIcon';
 import { FlightIcon, SparkleIcon } from '../../components/common/NomadixIcons';
 import { useBookingStore } from '../../stores/booking.store';
 import { useThemeStore } from '../../stores/theme.store';
-import { resolveAirportCode, searchAirports, getCityNameByIata } from '../../utils/airport.util';
+import {
+  resolveAirportCode,
+  searchAirports,
+  getCityNameByIata,
+  AIRPORT_REGIONS,
+  registerDynamicAirports,
+} from '../../utils/airport.util';
+import apiClient from '../../api/client';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
 
@@ -31,17 +38,12 @@ const QUICK_ROUTES = [
   { label: 'HAN → DAD', displayLabel: 'HAN ⇄ DAD', origin: 'HAN', dest: 'DAD' },
   { label: 'SGN → DAD', displayLabel: 'SGN ⇄ DAD', origin: 'SGN', dest: 'DAD' },
   { label: 'HAN → PQC', displayLabel: 'HAN ⇄ PQC', origin: 'HAN', dest: 'PQC' },
+  { label: 'SGN → SIN', displayLabel: 'SGN ⇄ SIN', origin: 'SGN', dest: 'SIN' },
+  { label: 'HAN → NRT', displayLabel: 'HAN ⇄ NRT', origin: 'HAN', dest: 'NRT' },
+  { label: 'SGN → ICN', displayLabel: 'SGN ⇄ ICN', origin: 'SGN', dest: 'ICN' },
+  { label: 'SGN → CDG', displayLabel: 'SGN ⇄ CDG', origin: 'SGN', dest: 'CDG' },
+  { label: 'SGN → DXB', displayLabel: 'SGN ⇄ DXB', origin: 'SGN', dest: 'DXB' },
 ];
-
-const CITY_NAMES = {
-  SGN: 'Ho Chi Minh',
-  HAN: 'Ha Noi',
-  DAD: 'Da Nang',
-  PQC: 'Phu Quoc',
-  BKK: 'Bangkok',
-  SIN: 'Singapore',
-  NRT: 'Tokyo',
-};
 
 const formatDealDuration = (minutes) => {
   if (!minutes && minutes !== 0) return '1h 30m';
@@ -72,6 +74,9 @@ export default function FlightSearchScreen({ navigation }) {
   const [travellersCount, setTravellersCount] = useState(1);
   const [isTravellersPickerOpen, setIsTravellersPickerOpen] = useState(false);
   const [activeAirportField, setActiveAirportField] = useState(null); // 'origin' | 'destination' | null
+  const [airportRegion, setAirportRegion] = useState('ALL');
+  const [remoteAirports, setRemoteAirports] = useState([]);
+  const [isSearchingAirports, setIsSearchingAirports] = useState(false);
   const [validationError, setValidationError] = useState('');
   const [isCollapsed, setIsCollapsed] = useState(true);
 
@@ -93,7 +98,7 @@ export default function FlightSearchScreen({ navigation }) {
     showDirect: true,
     showTransit: true,
     hasBaggage: false,
-    maxPrice: 10000000,
+    maxPrice: null,
   });
 
   const {
@@ -116,6 +121,71 @@ export default function FlightSearchScreen({ navigation }) {
       } catch (_) {}
     }
   }, []);
+
+  // Live worldwide airport lookup via /api/v1/flights/airports (185+ hubs + live Duffel 9,000+ global airports)
+  const activeAirportQuery =
+    activeAirportField === 'origin'
+      ? origin
+      : activeAirportField === 'destination'
+      ? destination
+      : '';
+
+  useEffect(() => {
+    const cleanQ = String(activeAirportQuery || '').trim();
+    if (!activeAirportField || cleanQ.length < 2) {
+      setRemoteAirports([]);
+      setIsSearchingAirports(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const runFetch = async () => {
+      setIsSearchingAirports(true);
+      try {
+        const res = await apiClient.get('/flights/airports', {
+          params: { q: cleanQ, region: airportRegion, limit: 20 },
+        });
+        const payload = res?.data || res || {};
+        const list = Array.isArray(payload.airports) ? payload.airports : [];
+        if (!cancelled) {
+          registerDynamicAirports(list);
+          setRemoteAirports(list);
+        }
+      } catch (_) {
+        if (!cancelled) setRemoteAirports([]);
+      } finally {
+        if (!cancelled) setIsSearchingAirports(false);
+      }
+    };
+
+    const isJest = typeof process !== 'undefined' && Boolean(process.env?.JEST_WORKER_ID);
+    if (isJest) {
+      runFetch();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = setTimeout(runFetch, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeAirportField, activeAirportQuery, airportRegion]);
+
+  const dropdownAirports = React.useMemo(() => {
+    const localList = searchAirports(activeAirportQuery, { region: airportRegion, limit: 20 });
+    if (!remoteAirports.length) return localList;
+    const seen = new Set(localList.map((a) => a.code));
+    const merged = [...localList];
+    for (const item of remoteAirports) {
+      if (item?.code && !seen.has(item.code)) {
+        seen.add(item.code);
+        merged.push(item);
+      }
+    }
+    return merged.slice(0, 25);
+  }, [activeAirportQuery, airportRegion, remoteAirports]);
 
   const handleSwap = () => {
     const nextOrigin = destination || 'HAN';
@@ -576,7 +646,7 @@ export default function FlightSearchScreen({ navigation }) {
                 <Input
                   testID="input-flight-origin"
                   label="From (Origin)"
-                  placeholder="e.g. SGN, Ho Chi Minh (Origin)"
+                  placeholder="e.g. SGN, Ho Chi Minh, LHR (Origin)"
                   value={origin}
                   onFocus={() => setActiveAirportField('origin')}
                   onChangeText={(text) => {
@@ -592,7 +662,7 @@ export default function FlightSearchScreen({ navigation }) {
                 <Input
                   testID="input-flight-destination"
                   label="To (Destination)"
-                  placeholder="e.g. HAN, Hanoi, Tokyo"
+                  placeholder="e.g. HAN, Tokyo, DXB, JFK"
                   value={destination}
                   onFocus={() => setActiveAirportField('destination')}
                   onChangeText={(text) => {
@@ -606,7 +676,7 @@ export default function FlightSearchScreen({ navigation }) {
               </View>
             </View>
 
-            {/* Airport Autocomplete Dropdown */}
+            {/* Airport Autocomplete Dropdown (Worldwide + Region Filters + Live Duffel Search) */}
             {activeAirportField && (
               <View
                 testID={`airport-dropdown-${activeAirportField}`}
@@ -617,23 +687,79 @@ export default function FlightSearchScreen({ navigation }) {
               >
                 <View style={styles.airportDropdownHeader}>
                   <Text style={[styles.airportDropdownTitle, { color: themeColors.textMuted }]}>
-                    Select {activeAirportField === 'origin' ? 'Origin' : 'Destination'} Airport
+                    Worldwide {activeAirportField === 'origin' ? 'Origin' : 'Destination'} Airports
                   </Text>
                   <TouchableOpacity onPress={() => setActiveAirportField(null)}>
                     <Text style={[styles.airportDropdownClose, { color: themeColors.textMuted }]}>✕</Text>
                   </TouchableOpacity>
                 </View>
+
+                {/* Worldwide Continent / Region Filter Strip */}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 8, gap: 6 }}
+                >
+                  {AIRPORT_REGIONS.map((reg) => {
+                    const isActiveReg = airportRegion === reg.id;
+                    return (
+                      <TouchableOpacity
+                        key={reg.id}
+                        testID={`airport-region-${reg.id}`}
+                        onPress={() => setAirportRegion(reg.id)}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 99,
+                          borderWidth: 1,
+                          backgroundColor: isActiveReg
+                            ? isDark
+                              ? '#FFFFFF'
+                              : '#0E1B2C'
+                            : isDark
+                            ? '#1C1D21'
+                            : '#F8FAFC',
+                          borderColor: isActiveReg
+                            ? isDark
+                              ? '#FFFFFF'
+                              : '#0E1B2C'
+                            : themeColors.border,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: isActiveReg
+                              ? isDark
+                                ? '#0E1B2C'
+                                : '#FFFFFF'
+                              : themeColors.textMuted,
+                          }}
+                        >
+                          {reg.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+
                 <ScrollView
                   style={styles.airportDropdownScroll}
                   keyboardShouldPersistTaps="handled"
                   nestedScrollEnabled
                 >
-                  {searchAirports(activeAirportField === 'origin' ? origin : destination).length === 0 ? (
+                  {isSearchingAirports && dropdownAirports.length === 0 ? (
                     <Text style={[styles.airportEmptyText, { color: themeColors.textMuted }]}>
-                      No matching airports found. Try typing city name or 3-letter IATA code.
+                      Searching worldwide airports...
+                    </Text>
+                  ) : dropdownAirports.length === 0 ? (
+                    <Text style={[styles.airportEmptyText, { color: themeColors.textMuted }]}>
+                      No matching airports found. Try typing city name, country, or 3-letter IATA code.
                     </Text>
                   ) : (
-                    searchAirports(activeAirportField === 'origin' ? origin : destination).map((airport) => (
+                    dropdownAirports.map((airport) => (
                       <TouchableOpacity
                         key={`${activeAirportField}-${airport.code}`}
                         testID={`airport-option-${activeAirportField}-${airport.code}`}
@@ -1386,8 +1512,8 @@ export default function FlightSearchScreen({ navigation }) {
               sortBy: 'price',
               showDirect: true,
               showTransit: true,
-              airlines: { VJ: true, VN: true, SQ: true },
-              maxPrice: 7000000,
+              hasBaggage: false,
+              maxPrice: null,
             });
           }}
         />

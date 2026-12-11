@@ -6,6 +6,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useThemeStore } from '../../stores/theme.store';
 
 const BARCODE_PATTERN = [2, 1, 3, 1, 2, 2, 1, 3, 1, 2, 1, 2, 1, 3];
 
@@ -14,6 +15,7 @@ export const FlightTicketSkeleton = ({
   delay = 0,
   testID = 'flight-ticket-skeleton',
 }) => {
+  const { mode } = useThemeStore();
   const pulseAnim = useRef(new Animated.Value(0)).current;
   const planeAnim = useRef(new Animated.Value(0)).current;
 
@@ -125,7 +127,11 @@ export const FlightTicketSkeleton = ({
     );
   };
 
-  const isDarkModeBg = screenBgColor === '#121316' || screenBgColor === '#0F172A' || screenBgColor === '#0D1B2A';
+  const isDarkModeBg =
+    mode === 'dark' ||
+    screenBgColor === '#121316' ||
+    screenBgColor === '#0F172A' ||
+    screenBgColor === '#0D1B2A';
   const cardBg = isDarkModeBg ? '#1C1D21' : '#FFFFFF';
   const borderCol = isDarkModeBg ? '#2A2D35' : '#E2E8F0';
 

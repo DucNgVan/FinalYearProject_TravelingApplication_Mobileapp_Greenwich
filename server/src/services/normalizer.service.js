@@ -10,11 +10,13 @@ class NormalizerService {
   normalizeFlight(raw) {
     let durationMinutes = raw.durationMinutes;
     if (typeof durationMinutes !== 'number' && typeof raw.duration === 'string') {
+      const daysMatch = raw.duration.match(/(\d+)D/);
       const hoursMatch = raw.duration.match(/(\d+)H/);
       const minsMatch = raw.duration.match(/(\d+)M/);
+      const days = daysMatch ? parseInt(daysMatch[1], 10) : 0;
       const hours = hoursMatch ? parseInt(hoursMatch[1], 10) : 0;
       const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
-      durationMinutes = hours * 60 + mins;
+      durationMinutes = days * 1440 + hours * 60 + mins;
     }
 
     const airlineCode = (raw.airlineCode || 'VN').toUpperCase();
@@ -37,6 +39,8 @@ class NormalizerService {
       originCity: raw.originCity || '',
       destinationCity: raw.destinationCity || '',
       flightNumber: raw.flightNumber || 'VN-000',
+      routeSignature: raw.routeSignature || null,
+      layoverAirports: Array.isArray(raw.layoverAirports) ? raw.layoverAirports : [],
       origin: (raw.origin || '').toUpperCase(),
       destination: (raw.destination || '').toUpperCase(),
       departureTime: raw.departureTime,
@@ -62,14 +66,16 @@ class NormalizerService {
   }
 
   /**
-   * Deduplicate identical flights across multiple providers, favoring lowest price
-   * Deduplication key: `${airlineCode}_${flightNumber}_${departureTimeUTC}`
+   * Deduplicate identical flights across multiple providers or fare tiers, favoring lowest price.
+   * Uses full routeSignature + arrivalTime + stops so distinct multi-leg connecting itineraries
+   * sharing the same first leg are preserved.
    */
   deduplicateFlights(flights) {
     const flightMap = new Map();
 
     for (const flight of flights) {
-      const key = `${flight.airlineCode}_${flight.flightNumber}_${flight.departureTime}`;
+      const legKey = flight.routeSignature || flight.flightNumber;
+      const key = `${flight.airlineCode}_${legKey}_${flight.departureTime}_${flight.arrivalTime || ''}_${flight.stops || 0}`;
       const existing = flightMap.get(key);
 
       if (!existing || flight.price.amount < existing.price.amount) {

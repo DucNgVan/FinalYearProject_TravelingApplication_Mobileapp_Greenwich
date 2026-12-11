@@ -16,6 +16,7 @@ const BoardingPassModal = ({ visible, ticket, onClose, onOpenSupport }) => {
   const isDark = mode === 'dark';
   const styles = React.useMemo(() => getStyles(themeColors, isDark), [themeColors, isDark]);
 
+  if (!visible) return null;
   if (!ticket) return null;
 
   const depTime = ticket.departureTime ? ticket.departureTime.slice(11, 16) : '07:00';

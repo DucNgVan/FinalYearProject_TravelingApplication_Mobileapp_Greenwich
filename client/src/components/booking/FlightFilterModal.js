@@ -16,7 +16,7 @@ const FlightFilterModal = ({ visible, filters = {}, onClose, onApply, onReset })
   const [showDirect, setShowDirect] = useState(filters.showDirect !== false);
   const [showTransit, setShowTransit] = useState(filters.showTransit !== false);
   const [hasBaggage, setHasBaggage] = useState(filters.hasBaggage === true);
-  const [maxPrice, setMaxPrice] = useState(filters.maxPrice || 10000000);
+  const [maxPrice, setMaxPrice] = useState(filters.maxPrice ?? null);
 
   useEffect(() => {
     if (visible && filters) {
@@ -24,7 +24,7 @@ const FlightFilterModal = ({ visible, filters = {}, onClose, onApply, onReset })
       setShowDirect(filters.showDirect !== false);
       setShowTransit(filters.showTransit !== false);
       setHasBaggage(filters.hasBaggage === true);
-      setMaxPrice(filters.maxPrice || 10000000);
+      setMaxPrice(filters.maxPrice ?? null);
     }
   }, [visible, filters]);
 
@@ -43,9 +43,11 @@ const FlightFilterModal = ({ visible, filters = {}, onClose, onApply, onReset })
     setShowDirect(true);
     setShowTransit(true);
     setHasBaggage(false);
-    setMaxPrice(10000000);
+    setMaxPrice(null);
     if (onReset) onReset();
   };
+
+  if (!visible) return null;
 
   return (
     <Modal

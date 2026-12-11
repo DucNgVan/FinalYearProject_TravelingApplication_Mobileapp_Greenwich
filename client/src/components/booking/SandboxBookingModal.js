@@ -10,6 +10,8 @@ import {
   ScrollView,
   TextInput,
   StatusBar,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useBookingStore } from '../../stores/booking.store';
@@ -228,7 +230,7 @@ const SandboxBookingModal = ({
   };
 
   const passenger = passengers[0] || {
-    fullName: authUser?.fullName || 'Nguyễn Văn Đức',
+    fullName: authUser?.fullName || 'Nguyen Van Duc',
     email: contactEmail,
     phone: contactPhone,
   };
@@ -458,14 +460,20 @@ const SandboxBookingModal = ({
     }
   };
 
+  if (!visible) return null;
+
   return (
     <Modal
-      visible={visible}
+      visible={true}
       animationType="slide"
       transparent={false}
       onRequestClose={handleClose}
     >
       <SafeAreaView testID="flight-booking-full-page" style={styles.fullPageContainer}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1 }}
+        >
         <StatusBar
           barStyle={isDark ? 'light-content' : 'dark-content'}
           backgroundColor={isDark ? '#0F172A' : '#F8FAFC'}
@@ -824,7 +832,7 @@ const SandboxBookingModal = ({
                     <Text style={styles.seatChipAvatarText}>{getInitials(passenger.fullName)}</Text>
                   </View>
                   <View style={{ flex: 1, marginLeft: 12 }}>
-                    <Text style={styles.seatChipName}>{passenger.fullName || 'Nguyễn Văn Đức'}</Text>
+                    <Text style={styles.seatChipName}>{passenger.fullName || 'Nguyen Van Duc'}</Text>
                     <Text style={styles.seatChipStatus}>
                       {selectedSeat?.code ? `Seat ${selectedSeat.code}` : 'No seat yet'}
                     </Text>
@@ -1358,7 +1366,7 @@ const SandboxBookingModal = ({
                   style={styles.editModalInput}
                   value={editingForm.fullName}
                   onChangeText={(val) => setEditingForm((f) => ({ ...f, fullName: val }))}
-                  placeholder="e.g. Nguyễn Văn Đức"
+                  placeholder="e.g. Nguyen Van Duc"
                   placeholderTextColor={themeColors.textMuted}
                 />
               </View>
@@ -1433,6 +1441,7 @@ const SandboxBookingModal = ({
             </View>
           </View>
         </Modal>
+        </KeyboardAvoidingView>
       </SafeAreaView>
     </Modal>
   );

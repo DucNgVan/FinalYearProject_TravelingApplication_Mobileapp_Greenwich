@@ -53,9 +53,11 @@ export default function SeatMapSelector({
     });
   };
 
+  if (!visible) return null;
+
   return (
     <Modal
-      visible={visible}
+      visible={true}
       animationType="slide"
       transparent={true}
       onRequestClose={onClose}

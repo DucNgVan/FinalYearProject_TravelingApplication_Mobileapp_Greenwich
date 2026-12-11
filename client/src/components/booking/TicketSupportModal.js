@@ -90,9 +90,11 @@ export default function TicketSupportModal({
     onClose?.();
   };
 
+  if (!visible) return null;
+
   return (
     <Modal
-      visible={visible}
+      visible={true}
       animationType="slide"
       transparent={true}
       onRequestClose={handleClose}

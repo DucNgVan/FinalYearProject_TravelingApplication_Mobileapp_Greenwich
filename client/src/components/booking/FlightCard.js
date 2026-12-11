@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Image } from 'react-native';
 import { useThemeStore } from '../../stores/theme.store';
 import { colors } from '../../theme/colors';
+import { getCityNameByIata } from '../../utils/airport.util';
 
 const CITY_LOOKUP = {
   DPS: 'Denpasar',
@@ -82,8 +83,14 @@ export default function FlightCard({ flight, onSelect, testID }) {
       })()
     : 'FRI 4 SEP';
 
-  const originCity = flight.originCity || CITY_LOOKUP[flight.origin] || 'Denpasar';
-  const destCity = flight.destinationCity || CITY_LOOKUP[flight.destination] || 'Jakarta';
+  const originCity =
+    flight.originCity ||
+    CITY_LOOKUP[flight.origin] ||
+    getCityNameByIata(flight.origin, flight.origin || 'Origin');
+  const destCity =
+    flight.destinationCity ||
+    CITY_LOOKUP[flight.destination] ||
+    getCityNameByIata(flight.destination, flight.destination || 'Destination');
   const durationText = formatDuration(flight.durationMinutes);
   const displayPrice = formatCurrency(flight.price);
   const isVnd = flight.price?.currency === 'VND' || (typeof flight.price?.amount === 'number' && flight.price.amount >= 1000) || (typeof flight.price === 'number' && flight.price >= 1000);

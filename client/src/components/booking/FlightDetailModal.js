@@ -16,6 +16,7 @@ const FlightDetailModal = ({ visible, flight, onClose, onBookSandbox, onBook }) 
   const styles = React.useMemo(() => getStyles(themeColors), [themeColors]);
   const [imgErr, setImgErr] = useState(false);
 
+  if (!visible) return null;
   if (!flight) return null;
 
   const isDirect = flight.stops === 0;

@@ -1,21 +1,33 @@
-# 🌍 Nomadix — Smart Travel Platform with Collaborative Planning & Cultural Gamification
+# 🌍 Nomadix — Privacy-First Smart Travel Platform
 
 > **Final Year Project (FYP) — University of Greenwich**  
-> **Student:** Nguyễn Văn Đức  
-> **Degree Program:** BSc (Hons) Computing  
-> **Status:** Week 1 Complete (Analysis & Design Phase)  
+> **Author:** Nguyễn Văn Đức · BSc (Hons) Computing  
+> **Status:** Production-Ready Baseline (`TD-124`) · **308+ CI Test Suites · 1,093+ Automated Tests PASS**  
 
 ---
 
-## 📖 About Nomadix
+## 📖 Overview
 
-**Nomadix** is an all-in-one mobile travel ecosystem engineered to eliminate "app sprawl" for independent and group travelers. It seamlessly bridges:
+**Nomadix** is an all-in-one, **Privacy-First** mobile travel platform engineered to eliminate app sprawl for solo digital nomads and travel squads. Every itinerary is **Private by Default** with 3-tier granular sharing (`Private` / `Link Only` / `Public Blueprint`), 1-tap instant revoke, and **Zero-PII** public traveler profiles.
 
-1. **Smart Booking Search & Aggregation:** Live comparison of flights and hotels across multiple OTA providers with a sub-50ms Redis cache-aside engine and automatic mock fallback.
-2. **Collaborative Itinerary Planner & Maps Routing:** Multi-day journey mapping with embedded Google Maps routing, dynamic polyline visualization, drag-and-drop stop reordering, and **real-time companion invitations** where all travel squad members view and edit the exact same synchronized itinerary.
-3. **Group Expense Tracking & Bill Splitting Hub:** In-trip shared financial ledger where members capture/upload bill receipts (Cloudinary CDN), log expenditures across categories, split costs equally or custom (exact amounts/shares), view live net balances ($\sum \text{NetBalance}_i = 0$), and execute a **Greedy Minimum Cash-Flow Reduction Algorithm** to settle group debts in at most $N-1$ payments.
-4. **Cultural Gamification & Location Engine (USP):** Verified on-site GPS geofencing ($\le 100\text{m}$), native watermarked photo capture, educational cultural quizzes, XP progression, and automated City Explorer Badges.
-5. **Verified Community Q&A Forum:** A destination-oriented travel forum where travelers holding City Badges automatically receive an authenticated gold **"City Verified"** badge on their answers, solving the widespread epidemic of unvetted, fake travel advice.
+### Core Capabilities
+
+1. **Global Flights & Hotels Aggregator:**
+   - **Flights:** Live **Duffel Offers v2** & **Duffel Places API (9,000+ airports)** backed by a balanced **186-hub global airport catalog** across 6 continents, multi-day ISO duration parsing (`P1DT11H15M`), international FX normalization, and route-signature deduplication (`ZRH -> DAD` 19+ live itineraries).
+   - **Hotels:** Live **Nuitée/LiteAPI v3** & **StayingAPI** search with real-photo **Featured Stays**, powered by Redis Cache-Aside (`<50ms` cache hits) and resilient fallbacks.
+2. **5-Agent Neuro-Symbolic AI Planner & Direct Plan Workspace:**
+   - 5-step Trip Wizard powered by a **5-Agent Gemini Planner** (`Scout · Discovery · Weather · Budget · RouteOptimizer · Synthesizer · Critic`) generating closed-loop routes from your Hotel/City Base Hub with rush-hour buffers and anti-zig-zag / anti-consecutive-restaurant verification.
+   - Zero-drift **Mapbox WebGL** route maps, `<50ms` direct stop editing (`CROSS_DAY_SWAP`, `MOVE_AND_DROP`, `SWAP_NEW`, `Undo`), **Cloudflare R2** stop-attached photos, DB-backed Packing Checklist, and Active vs History plan organization.
+3. **Real-Time Squad Collaboration, Strict RBAC & Notifications:**
+   - Real DB squad invitations (Email / Join Code), live member count badges, and strict 2-layer RBAC (`OWNER` / `EDITOR` / `VIEWER` — read-only UI + HTTP `403` enforcement for `VIEWER`).
+   - Instant cross-device synchronization via JWT-gated **Socket.IO** (`trip:updated`, `chat:message`, `notification:new`), Trip Squad Chat, Direct Messages, and persistent + real-time toast notifications across Chat, Flights, Hotels, Squad Invites, and Support Replies.
+4. **Group Expense Hub & Greedy Debt Simplification:**
+   - Shared trip ledger on ACID PostgreSQL with receipt uploads (Cloudflare R2 / Cloudinary), 3 split modes (`Equal`, `By Amount`, `By Items`), net-balance conservation ($\sum \text{NetBalance}_i = 0$), and **Greedy Minimum Cash-Flow $O(N \log N)$** settlement ($\le N-1$ transfers).
+5. **Explore Blueprints, Web Recap, Cultural Gamification & Moderation:**
+   - **Explore Blueprint Library** with **Fork & Remix AI**, shareable **Web Recap (`/recap/:token`)**, and `⋯` content reporting (`FAKE_LOCATION`, `SENSITIVE_CONTENT`) auto-routing to Support Moderation.
+   - GPS geofenced check-ins ($\le 100\text{m}$), cultural quizzes, 2-column collectible Achievement Badges, and tap-avatar **Zero-PII** `TravelerProfileModal`.
+6. **3-Tier AI Support Deflection & Omnichannel Admin Console (`/admin`):**
+   - Complete **7-category / 21-guide Knowledge Base** + **RAG AI Support Assistant Chatbox** (grounded strictly in Nomadix docs with seamless human handoff) + backend anti-spam guardrails (`409 DUPLICATE_TICKET`, max 3 open tickets `429 ACTIVE_TICKET_LIMIT`, flood protection `429 RATE_LIMITED`).
 
 ---
 
@@ -23,39 +35,52 @@
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────────┐
-│                           REACT NATIVE MOBILE CLIENT                             │
+│     REACT NATIVE / EXPO CLIENT (16 Zustand Stores · Mapbox WebGL · Lucide)      │
+│             + WEB SURFACES (/recap/:token & /admin Support Console)              │
 └────────────────────────────────────────┬─────────────────────────────────────────┘
-                                         │ HTTPS / JWT
+                                         │ HTTPS REST (JWT)  /  WSS Socket.IO
                                          ▼
 ┌──────────────────────────────────────────────────────────────────────────────────┐
-│                       EXPRESS.JS MODULAR API GATEWAY                             │
+│        EXPRESS.JS MODULAR MONOLITH + SOCKET.IO HUB (Docker · Port 5001)         │
+│  18 Route Modules · 23 Services · 5-Agent Gemini Planner · RAG AI Support Engine │
 └──────────────┬─────────────────────────┼─────────────────────────┬───────────────┘
                │                         │                         │
                ▼                         ▼                         ▼
 ┌─────────────────────────────┐ ┌────────────────────────┐ ┌─────────────────────────┐
 │        POSTGRESQL 16        │ │    MONGODB ATLAS 7     │ │         REDIS 7         │
-│    (Relational 3NF ACID)    │ │  (Embedded Documents)  │ │    (In-Memory Cache)    │
+│    (Relational 3NF ACID)    │ │  (Flexible Documents)  │ │    (In-Memory Cache)    │
 ├─────────────────────────────┤ ├────────────────────────┤ ├─────────────────────────┤
-│ • 9 Identity & RBAC Tables  │ │ • `itineraries`        │ │ • Flight Cache (1800s)  │
-│ • 7 Gamification Tables     │ │   (collaborators array)│ │ • Hotel Cache (3600s)   │
-│ • 8 Booking & Manifest Tabs │ │ • `forum_questions`    │ │ • Landmark Cache (24h)  │
-│ • 4 Group Expense & Debts   │ │ • `forum_answers`      │ │ • Rate Limiting (900s)  │
-│   (28 Tables Total)         │ │ • `community_reports`  │ │ • Check-in Nonce (300s) │
+│ • Identity & RBAC (9 tabs)  │ │ • Itinerary (Stops,    │ │ • Flight Cache (1800s)  │
+│ • Bookings & Manifest (8)   │ │   R2 Media, Packing,   │ │ • Hotel Cache (3600s)   │
+│ • Group Expenses & Debts (4)│ │   RBAC, Privacy Tiers) │ │ • Landmark Cache (24h)  │
+│ • Gamification Core (7)     │ │ • SocialConversation   │ │ • Rate Limiting         │
+│ • PostGIS Geo/Social (11)   │ │ • SupportTicket        │ │ • Check-in Nonce (300s) │
+│                             │ │ • UserNotification     │ │                         │
+│                             │ │ • UserGamificationBadge│ │                         │
 └─────────────────────────────┘ └────────────────────────┘ └─────────────────────────┘
 ```
 
 ---
 
-## 📑 Complete Documentation Portal
+## 🗂️ Monorepo Structure
 
-The entire project specification has been organized into a dedicated **[Master Documentation Portal (documentation/README.md)](./documentation/README.md)**:
-
-* **[Phase 1: Project Foundation (Day 1)](./documentation/01-project-foundation/README.md)** — Problem statements, vision, target personas, SMART objectives, 7 core modules, and 22-step MVP script.
-* **[Phase 2: Requirements Specification (Day 2)](./documentation/02-requirements/README.md)** — 42 Functional Requirements (`FR-01` to `FR-42`), 8 ISO/IEC 25010 NFRs, 35 User Stories, and exhaustive BDD Gherkin specifications for [Booking & Itinerary](./documentation/02-requirements/06-detailed-booking-and-itinerary-specs.md), [Gamification & Forum](./documentation/02-requirements/07-detailed-gamification-and-community-specs.md), and [Collaborative Planning & Expense Sharing](./documentation/02-requirements/08-detailed-collaborative-planning-and-expense-sharing-specs.md).
-* **[Phase 3: Use Case Analysis (Day 3)](./documentation/03-use-cases/README.md)** — 5 system actors (including Trip Companion), 22 Use Cases with UML 2.5 diagrams, and 10 core specifications (`UC-01` to `UC-10`).
-* **[Phase 4: System Architecture (Day 4)](./documentation/04-architecture/README.md)** — 5-tier architecture, component models, and 6 core sequence flow diagrams (including Companion Invitation & Bill Split/Settlement).
-* **[Phase 5: Technical Research (Day 5)](./documentation/05-tech-research/README.md)** — Technology stack evaluation (Greedy Cash-Flow $O(N \log N)$), external API feasibility matrices (`/nomadix/receipts/{tripId}/`), and Mock Provider fallback engine.
-* **[Phase 6: Database Schema & ERD (Day 6)](./documentation/06-database-analysis/README.md)** — **[00-master-database-schema.md](./documentation/06-database-analysis/00-master-database-schema.md)** (28 PostgreSQL 3NF tables, 4 MongoDB collections, Redis taxonomy, production DDL, [08-group-expenses-and-collaboration-erd.md](./documentation/06-database-analysis/08-group-expenses-and-collaboration-erd.md), and [exported .mmd diagrams](./documentation/06-database-analysis/diagrams/)).
+```text
+FYP/
+├── client/                  # React Native / Expo Mobile App (16 Zustand Stores · 211+ Jest Suites)
+│   ├── src/screens/         # onboarding, auth, home, booking, plan, group, chat, account
+│   ├── src/components/      # common, booking, plan, map, gamification, social, support
+│   ├── src/stores/          # 16 domain stores with full logout hygiene reset
+│   └── preview/admin.html   # Omnichannel Support & Content Moderation Console (/admin)
+├── server/                  # Node.js / Express Modular Monolith + Socket.IO (96+ CI Suites)
+│   ├── src/routes/          # 18 REST API route modules
+│   ├── src/services/        # 23 domain services (AI Support RAG, Greedy Split, RBAC, Normalizer)
+│   ├── src/agents/planner/  # 5-Agent Neuro-Symbolic Gemini Planner + Critic Loop
+│   ├── src/realtime/        # JWT-gated Socket.IO server (trip:updated, chat:message, notification:new)
+│   └── src/providers/       # Duffel v2, Nuitée/LiteAPI v3, StayingAPI, Cloudflare R2, Cloudinary, Open-Meteo
+├── docker/init-db/          # PostgreSQL 16 3NF ACID & PostGIS DDL schemas
+├── docker-compose.yml       # Local Polyglot stack (PostgreSQL 16 + MongoDB 7 + Redis 7)
+└── render.yaml              # Production Docker web service blueprint
+```
 
 ---
 
@@ -63,11 +88,43 @@ The entire project specification has been organized into a dedicated **[Master D
 
 | Layer | Technologies |
 |---|---|
-| **Mobile Client** | React Native, React Navigation, react-native-maps, VisionCamera |
-| **API Gateway & Services** | Node.js, Express.js, Joi, Winston, Bcrypt, JWT |
-| **Relational Database** | PostgreSQL 16 (strict 3NF, 28 tables, UUID v4, ACID financial transactions) |
-| **Document Store** | MongoDB Atlas 7.0, Mongoose 8 (collaborators array, GeoJSON, 2dsphere indexing) |
-| **In-Memory Cache** | Redis 7 (Cache-Aside, TTL expiration, Rate limiting) |
-| **Cloud Assets** | Cloudinary CDN (Bill receipts `/nomadix/receipts/{tripId}/`, watermark overlays) |
-| **Algorithms & Logic** | Greedy Min-Cashflow Algorithm ($O(N \log N)$), Haversine GPS formula, WGS84 Geofencing ($\le 100\text{m}$) |
-| **External Providers** | Amadeus Flight Offers API, RapidAPI Hotels, Google Maps Distance Matrix |
+| **Mobile Client** | React Native, Expo, Zustand (16 stores), Mapbox WebGL, `lucide-react-native`, Socket.IO Client |
+| **API & Real-Time Server** | Node.js, Express.js, Socket.IO, Helmet, CORS, Bcrypt, JWT Access/Refresh, Mongoose 8, `pg` |
+| **Polyglot Databases** | PostgreSQL 16 (Supabase / Docker 3NF ACID), MongoDB Atlas 7, Redis 7 |
+| **AI & Support Engines** | Google Gemini 2.5 Flash / Flash-Lite (5-Agent Neuro-Symbolic Planner + RAG AI Support Chatbox) |
+| **Travel & Media Providers** | Duffel Flights & Places API v2, Nuitée/LiteAPI v3, StayingAPI, Open-Meteo, Mapbox, Cloudflare R2, Cloudinary |
+| **Deployment & CI/CD** | Docker (`server/Dockerfile`, `docker-compose.yml`), Render (`render.yaml`), GitHub Actions, Jest + RNTL |
+
+---
+
+## 🚀 Quick Start & Testing
+
+### 1. Start Local Polyglot Databases
+```bash
+docker compose up -d
+```
+
+### 2. Run Backend API & Socket.IO Server (`http://localhost:5001`)
+```bash
+cd server
+npm install
+npm start
+# Health check:   GET http://localhost:5001/health
+# Support Admin:  GET http://localhost:5001/admin
+```
+
+### 3. Run Expo Mobile Client
+```bash
+cd client
+npm install
+npx expo start
+```
+
+### 4. Run Full Automated CI Test Suite
+```bash
+# Backend CI Suite (excludes external live-network tests)
+cd server && npx jest --testPathIgnorePatterns='\.live\.test\.js$|database\.real\.connection\.test\.js$' --no-coverage
+
+# Frontend CI Suite
+cd client && npx jest --no-coverage
+```

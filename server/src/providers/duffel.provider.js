@@ -176,23 +176,45 @@ class DuffelProvider {
    * Internal mapper from Duffel raw offer to internal schema
    */
   _mapDuffelOffers(offers, origin, destination) {
+    const FX_TO_VND = {
+      VND: 1,
+      USD: 25000,
+      EUR: 27000,
+      GBP: 32000,
+      CHF: 28500,
+      SGD: 18800,
+      AUD: 16500,
+      CAD: 18200,
+      JPY: 168,
+    };
+
     return offers.map((offer) => {
       const slice = offer.slices[0];
-      const segment = slice.segments[0];
-      const owner = offer.owner;
+      const segments = Array.isArray(slice.segments) && slice.segments.length > 0 ? slice.segments : [{}];
+      const firstSegment = segments[0];
+      const lastSegment = segments[segments.length - 1];
+      const owner = offer.owner || {};
 
-      let amount = parseFloat(offer.total_amount);
-      if (offer.total_currency === 'USD') {
-        amount = Math.round(amount * 25000);
-      } else if (offer.total_currency === 'EUR') {
-        amount = Math.round(amount * 27000);
-      }
+      const rawAmount = parseFloat(offer.total_amount) || 0;
+      const currency = String(offer.total_currency || 'USD').toUpperCase();
+      const rate = FX_TO_VND[currency] || 25400;
+      const amount = currency === 'VND' ? Math.round(rawAmount) : Math.round(rawAmount * rate);
 
-      const carrierCode = segment.operating_carrier.iata_code || owner.iata_code;
-      const flightNum = `${carrierCode}-${segment.operating_carrier_flight_number || '100'}`;
+      const carrierCode = firstSegment.operating_carrier?.iata_code || owner.iata_code || 'XX';
+      const flightNum = `${carrierCode}-${firstSegment.operating_carrier_flight_number || '100'}`;
+      const routeSignature = segments
+        .map(
+          (seg) =>
+            `${seg.operating_carrier?.iata_code || owner.iata_code || 'XX'}-${seg.operating_carrier_flight_number || '100'}`
+        )
+        .join('/');
+      const layoverAirports = segments
+        .slice(0, -1)
+        .map((seg) => seg.destination?.iata_code)
+        .filter(Boolean);
 
       // Baggage summary computation
-      const passenger = segment.passengers?.[0];
+      const passenger = firstSegment.passengers?.[0];
       const baggages = passenger?.baggages || [];
       const checkedBags = baggages.filter((b) => b.type === 'checked');
       const carryOnBags = baggages.filter((b) => b.type === 'carry_on');
@@ -209,22 +231,24 @@ class DuffelProvider {
         airlineLogoSvg: owner.logo_symbol_url || `https://assets.duffel.com/img/airlines/for-light-background/full-color-logo/${owner.iata_code}.svg`,
         airlineLogoLockup: owner.logo_lockup_url || null,
         conditionsUrl: owner.conditions_of_carriage_url || null,
-        aircraft: segment.aircraft?.name || 'Airbus A321',
+        aircraft: firstSegment.aircraft?.name || 'Airbus A321',
         originAirportName: slice.origin?.name || origin.toUpperCase(),
         destinationAirportName: slice.destination?.name || destination.toUpperCase(),
         originCity: slice.origin?.city_name || origin.toUpperCase(),
         destinationCity: slice.destination?.city_name || destination.toUpperCase(),
         flightNumber: flightNum,
+        routeSignature,
+        layoverAirports,
         origin: origin.toUpperCase(),
         destination: destination.toUpperCase(),
-        departureTime: segment.departing_at,
-        arrivalTime: segment.arriving_at,
+        departureTime: firstSegment.departing_at,
+        arrivalTime: lastSegment.arriving_at || firstSegment.arriving_at,
         durationMinutes: this._parseDuration(slice.duration),
-        stops: slice.segments.length - 1,
-        baggageTransfer: slice.segments.length > 1
+        stops: Math.max(0, segments.length - 1),
+        baggageTransfer: segments.length > 1
           ? (offer.is_self_transfer ? 'Tự chuyển hành lý (Thủ công)' : 'Chuyển hành lý tự động')
           : null,
-        baggageTransferType: slice.segments.length > 1
+        baggageTransferType: segments.length > 1
           ? (offer.is_self_transfer ? 'manual' : 'automatic')
           : null,
         cabinClass: offer.cabin_class,
@@ -241,11 +265,74 @@ class DuffelProvider {
   }
 
   _parseDuration(isoDuration) {
-    const hoursMatch = isoDuration.match(/(\d+)H/);
-    const minsMatch = isoDuration.match(/(\d+)M/);
+    const raw = String(isoDuration || '');
+    const daysMatch = raw.match(/(\d+)D/);
+    const hoursMatch = raw.match(/(\d+)H/);
+    const minsMatch = raw.match(/(\d+)M/);
+    const days = daysMatch ? parseInt(daysMatch[1], 10) : 0;
     const hours = hoursMatch ? parseInt(hoursMatch[1], 10) : 0;
     const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
-    return hours * 60 + mins;
+    return days * 1440 + hours * 60 + mins;
+  }
+
+  /**
+   * Search worldwide IATA airports via Duffel Places Suggestions API (9,000+ global airports).
+   */
+  async searchAirports(query = '') {
+    const q = String(query || '').trim();
+    if (!q || q.length < 2 || !this.apiToken) return [];
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(
+        `${this.baseUrl}/places/suggestions?query=${encodeURIComponent(q)}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${this.apiToken}`,
+            'Duffel-Version': 'v2',
+            Accept: 'application/json',
+          },
+          signal: controller.signal,
+        }
+      );
+      clearTimeout(timeout);
+      if (!response.ok) return [];
+      const json = await response.json();
+      const raw = Array.isArray(json?.data) ? json.data : [];
+
+      const airports = [];
+      for (const item of raw) {
+        if (item?.type === 'airport' && item.iata_code) {
+          airports.push({
+            code: String(item.iata_code).toUpperCase(),
+            city: item.city_name || item.city?.name || item.name || item.iata_code,
+            country: item.iata_country_code || '',
+            name: item.name || `${item.city_name || item.iata_code} Airport`,
+            region: 'GLOBAL',
+            source: 'DUFFEL_LIVE',
+          });
+        } else if (item?.type === 'city' && Array.isArray(item.airports)) {
+          for (const sub of item.airports) {
+            if (sub?.iata_code) {
+              airports.push({
+                code: String(sub.iata_code).toUpperCase(),
+                city: item.name || sub.city_name || sub.iata_code,
+                country: sub.iata_country_code || item.iata_country_code || '',
+                name: sub.name || `${item.name} Airport`,
+                region: 'GLOBAL',
+                source: 'DUFFEL_LIVE',
+              });
+            }
+          }
+        }
+      }
+      return airports;
+    } catch (_) {
+      clearTimeout(timeout);
+      return [];
+    }
   }
 }
 
