@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../stores/auth.store';
@@ -6,6 +6,7 @@ import { useBookingStore } from '../../stores/booking.store';
 import { usePaymentStore } from '../../stores/payment.store';
 import { useThemeStore } from '../../stores/theme.store';
 import { useItineraryStore } from '../../stores/itinerary.store';
+import { useGamificationStore } from '../../stores/gamification.store';
 import BoardingPassModal from '../../components/booking/BoardingPassModal';
 import TicketSupportModal from '../../components/booking/TicketSupportModal';
 import PaymentCardsModal from './PaymentCardsModal';
@@ -15,7 +16,6 @@ import MyBookingsModal from './MyBookingsModal';
 import AppSettingsModal from './AppSettingsModal';
 import HelpSupportModal from './HelpSupportModal';
 import LegalPrivacyModal from './LegalPrivacyModal';
-import CommunityForumModal from '../../components/community/CommunityForumModal';
 import {
   CardIcon,
   TicketIcon,
@@ -28,15 +28,28 @@ import {
   SettingsIcon,
   HelpCircleIcon,
   ShieldLockIcon,
-  ForumIcon,
 } from '../../components/common/NomadixIcons';
 import { REDESIGN_THEME } from '../../theme/designTokens';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
+import LevelAvatar from '../../components/common/LevelAvatar';
+import AchievementBadgesGrid from '../../components/common/AchievementBadgesGrid';
+import LucideIcon from '../../components/common/LucideIcon';
+import { getLevelFrameSpec } from '../../utils/levelFrame.util';
 
 export default function ProfileScreen({ onLogout } = {}) {
-  const { user, logout } = useAuthStore();
+  const { user, logout, accessToken, isGuest } = useAuthStore();
   const { mode, colors: themeColors, toggleTheme } = useThemeStore();
+  const fetchGamificationProfile = useGamificationStore((state) => state.fetchProfile);
+  const gamificationLevelFrame = useGamificationStore((state) => state.levelFrame);
+  const earnedBadges = useGamificationStore((state) => state.earnedBadges) || [];
+  const storeBadgesCount = useGamificationStore((state) => state.unlockedBadgesCount);
+
+  useEffect(() => {
+    if (accessToken && !isGuest && user?.id) {
+      fetchGamificationProfile?.();
+    }
+  }, [accessToken, isGuest, user?.id]);
   const isDark = mode === 'dark';
   const storeTickets = useBookingStore((state) => state.bookedTickets);
   const bookedTickets = Array.isArray(storeTickets)
@@ -79,7 +92,6 @@ export default function ProfileScreen({ onLogout } = {}) {
   const [isAppSettingsVisible, setIsAppSettingsVisible] = useState(false);
   const [isHelpSupportVisible, setIsHelpSupportVisible] = useState(false);
   const [isLegalPrivacyVisible, setIsLegalPrivacyVisible] = useState(false);
-  const [isCommunityForumVisible, setIsCommunityForumVisible] = useState(false);
 
   const fullName = user?.fullName || 'Guest Traveler';
   const email = user?.email || 'guest@nomadix.app';
@@ -89,8 +101,16 @@ export default function ProfileScreen({ onLogout } = {}) {
   const xp = user?.xp ?? 1450;
   const tripsCount = user?.tripsCount ?? (trips ? trips.length : 0);
   const checkinsCount = user?.checkinsCount ?? 0;
-  const badgesCount = user?.badgesCount ?? 0;
-  const xpProgressPercent = xp > 0 ? `${Math.min(100, Math.round((xp % 1000) / 10))}%` : '0%';
+  const badgesCount = user?.badgesCount ?? (storeBadgesCount || earnedBadges.length || 0);
+  const frameSpec = getLevelFrameSpec(level, gamificationLevelFrame);
+  const xpProgressPercent = (() => {
+    if (xp <= 0) return '0%';
+    if (xp < 300) return `${Math.min(100, Math.round((xp / 300) * 100))}%`;
+    if (xp < 700) return `${Math.min(100, Math.round(((xp - 300) / 400) * 100))}%`;
+    if (xp < 1500) return `${Math.min(100, Math.round(((xp - 700) / 800) * 100))}%`;
+    if (xp < 3000) return `${Math.min(100, Math.round(((xp - 1500) / 1500) * 100))}%`;
+    return '100%';
+  })();
 
   const ticketsToDisplay = bookedTickets;
 
@@ -153,35 +173,24 @@ export default function ProfileScreen({ onLogout } = {}) {
           ]}
         >
           <View style={styles.heroUserRow}>
-            <View
+            <LevelAvatar
+              size={56}
+              level={level}
+              levelFrame={gamificationLevelFrame}
+              avatarUrl={user?.avatarUrl || null}
+              name={fullName}
+              isDark={isDark}
               testID="profile-avatar-container"
-              style={[
-                styles.avatarCircle,
-                { backgroundColor: isDark ? '#1E293B' : '#0F172A' },
-              ]}
-            >
-              {user?.avatarUrl ? (
-                <Image
-                  testID="profile-avatar-image"
-                  source={{ uri: user.avatarUrl }}
-                  style={styles.avatarImage}
-                  resizeMode="cover"
-                />
-              ) : (
-                <Text
-                  testID="profile-avatar-initial"
-                  style={[
-                    styles.avatarText,
-                    { color: '#FFFFFF' },
-                  ]}
-                >
-                  {initial}
-                </Text>
-              )}
-            </View>
+              frameTestID="profile-level-avatar-frame"
+              imageTestID="profile-avatar-image"
+              initialTestID="profile-avatar-initial"
+            />
             <View style={{ flex: 1 }}>
               <Text style={[styles.heroUserName, { color: textColor }]}>{fullName}</Text>
               <Text style={[styles.heroUserEmail, { color: textMuted }]}>{email}</Text>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: frameSpec.borderColor, marginTop: 2 }}>
+                {frameSpec.label}
+              </Text>
             </View>
             <View
               style={[
@@ -281,6 +290,15 @@ export default function ProfileScreen({ onLogout } = {}) {
           </View>
         </View>
 
+        {/* Earned Level Badges & Verified City Stamps Showcase (Upgraded Large Collectible Grid) */}
+        <AchievementBadgesGrid
+          testID="profile-badges-showcase"
+          badges={earnedBadges}
+          isDark={isDark}
+          frameColor={frameSpec.borderColor}
+          emptyText="Finish journeys with photos to unlock verified city stamps, or publish Blueprints (+150 XP) to earn Level Frames & milestones."
+        />
+
         {/* Region 1: SERVICES & BOOKINGS */}
         <Text style={[styles.sectionGroupTitle, { color: textMuted }]}>SERVICES & BOOKINGS</Text>
         <View style={[styles.menuContainer, { backgroundColor: cardBg, borderColor }]}>
@@ -365,27 +383,7 @@ export default function ProfileScreen({ onLogout } = {}) {
           </TouchableOpacity>
         </View>
 
-        {/* Region 3: COMMUNITY */}
-        <Text style={[styles.sectionGroupTitle, { color: textMuted }]}>COMMUNITY</Text>
-        <View style={[styles.menuContainer, { backgroundColor: cardBg, borderColor }]}>
-          <TouchableOpacity
-            testID="profile-menu-community-forum"
-            style={styles.menuItemRow}
-            onPress={() => setIsCommunityForumVisible(true)}
-            activeOpacity={0.7}
-          >
-            <View testID="badge-icon-forum" style={[styles.menuIconBadge, { backgroundColor: menuBadgeBg, borderColor: menuBadgeBorder, borderWidth: 1 }]}>
-              <ForumIcon size={20} color={menuIconColor} />
-            </View>
-            <View style={styles.menuTextGroup}>
-              <Text style={[styles.menuTitle, { color: textColor }]}>Community Q&A Forum</Text>
-              <Text style={[styles.menuSubtitle, { color: textMuted }]}>Ask verified local guides & squad travelers</Text>
-            </View>
-            <ChevronRightIcon size={18} color={textMuted} />
-          </TouchableOpacity>
-        </View>
-
-        {/* Region 4: SYSTEM & SUPPORT */}
+        {/* Region 3: SYSTEM & SUPPORT */}
         <Text style={[styles.sectionGroupTitle, { color: textMuted }]}>SYSTEM & SUPPORT</Text>
         <View style={[styles.menuContainer, { backgroundColor: cardBg, borderColor }]}>
           {/* Row 5: Preferences & Settings */}
@@ -542,12 +540,6 @@ export default function ProfileScreen({ onLogout } = {}) {
         <LegalPrivacyModal
           visible={true}
           onClose={closeSubScreen}
-        />
-      )}
-      {isCommunityForumVisible && (
-        <CommunityForumModal
-          visible={true}
-          onClose={() => setIsCommunityForumVisible(false)}
         />
       )}
 

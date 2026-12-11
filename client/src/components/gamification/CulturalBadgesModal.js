@@ -19,8 +19,10 @@ export default function CulturalBadgesModal({ visible, onClose }) {
 
   const progressPercent = nextLevelXp ? Math.min(Math.round((xp / nextLevelXp) * 100), 100) : 100;
 
+  if (!visible) return null;
+
   return (
-    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
+    <Modal visible={true} animationType="slide" transparent={true} onRequestClose={onClose}>
       <View style={styles.backdrop} testID="cultural-badges-modal">
         <View
           style={[

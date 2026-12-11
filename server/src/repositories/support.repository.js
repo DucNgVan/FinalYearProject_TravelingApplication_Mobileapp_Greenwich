@@ -1,103 +1,27 @@
-const DEFAULT_TICKETS = [
-  {
-    id: 'ticket-1001',
-    ticketNumber: 'TICK-1001',
-    userId: 'user-demo-1',
-    userName: 'Duc Nguyen',
-    userEmail: 'duc@nomadix.app',
-    subject: 'Flight VN128 Reschedule Request',
-    category: 'FLIGHT_BOOKING',
-    priority: 'HIGH',
-    status: 'OPEN',
-    bookingRef: 'PNR-VN128',
-    bookingSummary: 'SGN → HAN • Vietnam Airlines VN128',
-    refundAmount: 0,
-    refundStatus: 'NONE',
-    assignedAgent: null,
-    resolutionNotes: null,
-    createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-    updatedAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-  },
-  {
-    id: 'ticket-1002',
-    ticketNumber: 'TICK-1002',
-    userId: 'user-demo-2',
-    userName: 'Sarah Jenkins',
-    userEmail: 'sarah@nomadix.app',
-    subject: 'Novotel Da Nang Check-in Date Adjustment',
-    category: 'HOTEL_BOOKING',
-    priority: 'MEDIUM',
-    status: 'IN_PROGRESS',
-    bookingRef: 'HTL-NVT88',
-    bookingSummary: 'Novotel Danang Premier Han River • 2 Nights',
-    refundAmount: 0,
-    refundStatus: 'NONE',
-    assignedAgent: 'Alex Danvers',
-    resolutionNotes: null,
-    createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
-    updatedAt: new Date(Date.now() - 3600000 * 1).toISOString(),
-  },
-  {
-    id: 'ticket-1003',
-    ticketNumber: 'TICK-1003',
-    userId: 'user-demo-3',
-    userName: 'Alex Wong',
-    userEmail: 'alex@nomadix.app',
-    subject: 'Flight SGN → DAD Delay Refund Request',
-    category: 'REFUND_REQUEST',
-    priority: 'URGENT',
-    status: 'OPEN',
-    bookingRef: 'PNR-VJ402',
-    bookingSummary: 'SGN → DAD • VietJet Air VJ402',
-    refundAmount: 1450000,
-    refundStatus: 'REQUESTED',
-    assignedAgent: null,
-    resolutionNotes: null,
-    createdAt: new Date(Date.now() - 3600000 * 8).toISOString(),
-    updatedAt: new Date(Date.now() - 3600000 * 8).toISOString(),
-  },
-];
+const mongoose = require('mongoose');
 
-const DEFAULT_MESSAGES = [
-  {
-    id: 'msg-1',
-    ticketId: 'ticket-1001',
-    senderRole: 'USER',
-    senderName: 'Duc Nguyen',
-    message: 'Hello, due to a schedule change I need to move flight VN128 departure to 19:30.',
-    createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-  },
-  {
-    id: 'msg-2',
-    ticketId: 'ticket-1002',
-    senderRole: 'USER',
-    senderName: 'Sarah Jenkins',
-    message: 'Can I check in at 11:00 AM instead of 14:00 PM?',
-    createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
-  },
-  {
-    id: 'msg-3',
-    ticketId: 'ticket-1002',
-    senderRole: 'ADMIN',
-    senderName: 'Alex Danvers (Lead Specialist)',
-    message: 'We contacted Novotel reception. Early check-in is confirmed complimentary.',
-    createdAt: new Date(Date.now() - 3600000 * 1).toISOString(),
-  },
-  {
-    id: 'msg-4',
-    ticketId: 'ticket-1003',
-    senderRole: 'USER',
-    senderName: 'Alex Wong',
-    message: 'Flight VJ402 was delayed 4 hours. Requesting full refund of 1,450,000 VND to card.',
-    createdAt: new Date(Date.now() - 3600000 * 8).toISOString(),
-  },
-];
+function logMongoWarn(op, err) {
+  if (process.env.NODE_ENV !== 'test') {
+    console.warn(`[SupportRepository] MongoDB ${op} failed, using memory fallback:`, err.message);
+  }
+}
 
 class SupportRepository {
   constructor() {
-    this.tickets = [...DEFAULT_TICKETS];
-    this.messages = [...DEFAULT_MESSAGES];
-    this.ticketCounter = 1004;
+    this.ticketModel = null;
+    this.tickets = [];
+    this.messages = [];
+    this.ticketCounter = 1001;
+  }
+
+  setModel(supportTicketModel) {
+    this.ticketModel = supportTicketModel || null;
+  }
+
+  isMongoReady() {
+    return Boolean(
+      this.ticketModel && mongoose.connection && mongoose.connection.readyState === 1
+    );
   }
 
   async createTicket(data) {
@@ -105,6 +29,20 @@ class SupportRepository {
     const ticketNumber = `TICK-${this.ticketCounter++}`;
     const numericRefund = Number(data.refundAmount) || 0;
     const isRefundCategory = data.category === 'REFUND_REQUEST' || numericRefund > 0;
+    const now = new Date().toISOString();
+
+    const initialMessages = data.message
+      ? [
+          {
+            id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            ticketId: id,
+            senderRole: 'USER',
+            senderName: data.userName || 'Valued Traveler',
+            message: data.message,
+            createdAt: now,
+          },
+        ]
+      : [];
 
     const newTicket = {
       id,
@@ -122,33 +60,60 @@ class SupportRepository {
       refundStatus: data.refundStatus || (isRefundCategory ? 'REQUESTED' : 'NONE'),
       assignedAgent: data.assignedAgent || null,
       resolutionNotes: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      messages: initialMessages,
+      createdAt: now,
+      updatedAt: now,
     };
-    this.tickets.unshift(newTicket);
 
-    if (data.message) {
-      await this.addMessage({
-        ticketId: id,
-        senderRole: 'USER',
-        senderName: newTicket.userName,
-        message: data.message,
-      });
+    if (this.isMongoReady()) {
+      try {
+        const created = await this.ticketModel.create(newTicket);
+        return created.toObject();
+      } catch (err) {
+        logMongoWarn('createTicket', err);
+      }
     }
 
-    const messages = await this.getMessagesByTicket(id);
-    return { ...newTicket, messages };
+    const { messages: _m, ...ticketMeta } = newTicket;
+    this.tickets.unshift(ticketMeta);
+    if (initialMessages.length) {
+      this.messages.push(initialMessages[0]);
+    }
+    return newTicket;
   }
 
   async findTicketById(id) {
+    if (this.isMongoReady()) {
+      try {
+        return await this.ticketModel
+          .findOne({ $or: [{ id }, { ticketNumber: id }] })
+          .lean();
+      } catch (err) {
+        logMongoWarn('findTicketById', err);
+      }
+    }
     return this.tickets.find((t) => t.id === id || t.ticketNumber === id);
   }
 
   async getTickets({ userId, status, priority, search, includeMessages = false } = {}) {
-    let result = [...this.tickets];
-    if (userId) {
-      result = result.filter((t) => t.userId === userId);
+    let result;
+    if (this.isMongoReady()) {
+      try {
+        const filter = {};
+        if (userId) filter.userId = userId;
+        if (priority && priority !== 'ALL') filter.priority = priority;
+        result = await this.ticketModel.find(filter).sort({ createdAt: -1 }).lean();
+      } catch (err) {
+        logMongoWarn('getTickets', err);
+      }
     }
+
+    if (!result) {
+      result = [...this.tickets];
+      if (userId) result = result.filter((t) => t.userId === userId);
+      if (priority && priority !== 'ALL') result = result.filter((t) => t.priority === priority);
+    }
+
     if (status && status !== 'ALL') {
       if (status === 'REFUND') {
         result = result.filter(
@@ -161,9 +126,7 @@ class SupportRepository {
         result = result.filter((t) => t.status === status);
       }
     }
-    if (priority && priority !== 'ALL') {
-      result = result.filter((t) => t.priority === priority);
-    }
+
     if (search) {
       const q = search.toLowerCase();
       result = result.filter(
@@ -179,7 +142,7 @@ class SupportRepository {
       return Promise.all(
         result.map(async (t) => ({
           ...t,
-          messages: await this.getMessagesByTicket(t.id),
+          messages: Array.isArray(t.messages) ? t.messages : await this.getMessagesByTicket(t.id),
         }))
       );
     }
@@ -187,10 +150,25 @@ class SupportRepository {
   }
 
   async updateTicket(id, updates) {
+    const updatedAt = new Date().toISOString();
+    if (this.isMongoReady()) {
+      try {
+        const updated = await this.ticketModel
+          .findOneAndUpdate(
+            { $or: [{ id }, { ticketNumber: id }] },
+            { $set: { ...updates, updatedAt } },
+            { new: true }
+          )
+          .lean();
+        if (updated) return updated;
+      } catch (err) {
+        logMongoWarn('updateTicket', err);
+      }
+    }
+
     const ticket = await this.findTicketById(id);
     if (!ticket) return null;
-
-    Object.assign(ticket, updates, { updatedAt: new Date().toISOString() });
+    Object.assign(ticket, updates, { updatedAt });
     return ticket;
   }
 
@@ -203,22 +181,46 @@ class SupportRepository {
       message,
       createdAt: new Date().toISOString(),
     };
-    this.messages.push(newMsg);
 
+    if (this.isMongoReady()) {
+      try {
+        const updated = await this.ticketModel
+          .findOneAndUpdate(
+            { $or: [{ id: ticketId }, { ticketNumber: ticketId }] },
+            { $push: { messages: newMsg }, $set: { updatedAt: newMsg.createdAt } },
+            { new: true }
+          )
+          .lean();
+        if (updated) return newMsg;
+      } catch (err) {
+        logMongoWarn('addMessage', err);
+      }
+    }
+
+    this.messages.push(newMsg);
     await this.updateTicket(ticketId, { updatedAt: newMsg.createdAt });
     return newMsg;
   }
 
   async getMessagesByTicket(ticketId) {
+    if (this.isMongoReady()) {
+      try {
+        const doc = await this.findTicketById(ticketId);
+        if (doc && Array.isArray(doc.messages)) return doc.messages;
+      } catch (err) {
+        logMongoWarn('getMessagesByTicket', err);
+      }
+    }
     return this.messages.filter((m) => m.ticketId === ticketId);
   }
 
   async getStats() {
-    const totalTickets = this.tickets.length;
-    const openTickets = this.tickets.filter((t) => t.status === 'OPEN').length;
-    const inProgressTickets = this.tickets.filter((t) => t.status === 'IN_PROGRESS').length;
-    const resolvedTickets = this.tickets.filter((t) => t.status === 'RESOLVED').length;
-    const pendingRefunds = this.tickets.filter(
+    const all = await this.getTickets({});
+    const totalTickets = all.length;
+    const openTickets = all.filter((t) => t.status === 'OPEN').length;
+    const inProgressTickets = all.filter((t) => t.status === 'IN_PROGRESS').length;
+    const resolvedTickets = all.filter((t) => t.status === 'RESOLVED').length;
+    const pendingRefunds = all.filter(
       (t) =>
         (t.category === 'REFUND_REQUEST' || t.refundStatus === 'REQUESTED') &&
         t.status !== 'RESOLVED' &&

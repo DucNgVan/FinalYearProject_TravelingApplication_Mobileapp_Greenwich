@@ -59,6 +59,18 @@ class GamificationController {
       next(err);
     }
   }
+
+  async getPublicProfile(req, res, next) {
+    try {
+      const profile = await gamificationService.getPublicUserProfile(req.params.userId);
+      return res.status(200).json({
+        success: true,
+        data: profile,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
 }
 
 module.exports = new GamificationController();

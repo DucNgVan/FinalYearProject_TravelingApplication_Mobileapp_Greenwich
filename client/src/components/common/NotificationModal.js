@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   Modal,
   View,
@@ -9,26 +9,45 @@ import {
 } from 'react-native';
 import { useNotificationStore } from '../../stores/notification.store';
 import { useThemeStore } from '../../stores/theme.store';
+import LucideIcon from './LucideIcon';
+
+function getNotificationIconSpec(type, isDark) {
+  switch (String(type || 'INFO').toUpperCase()) {
+    case 'CHAT':
+      return { name: 'message-circle', color: '#0284C7', bg: isDark ? 'rgba(2,132,199,0.18)' : '#E0F2FE' };
+    case 'FLIGHT':
+      return { name: 'plane', color: '#2563EB', bg: isDark ? 'rgba(37,99,235,0.18)' : '#EFF6FF' };
+    case 'HOTEL':
+      return { name: 'hotel', color: '#7C3AED', bg: isDark ? 'rgba(124,58,237,0.18)' : '#F3E8FF' };
+    case 'TRIP':
+      return { name: 'users', color: '#059669', bg: isDark ? 'rgba(5,150,105,0.18)' : '#ECFDF5' };
+    case 'SUPPORT':
+      return { name: 'message-square', color: '#D97706', bg: isDark ? 'rgba(217,119,6,0.18)' : '#FEF3C7' };
+    case 'REPORT':
+      return { name: 'shield-check', color: '#DC2626', bg: isDark ? 'rgba(220,38,38,0.18)' : '#FEE2E2' };
+    case 'EXPENSE':
+      return { name: 'wallet', color: '#0F766E', bg: isDark ? 'rgba(15,118,110,0.18)' : '#CCFBF1' };
+    case 'SETTLEMENT':
+      return { name: 'check', color: '#16A34A', bg: isDark ? 'rgba(22,163,74,0.18)' : '#DCFCE7' };
+    default:
+      return { name: 'bell', color: isDark ? '#E2E8F0' : '#0E1B2C', bg: isDark ? '#2A2D35' : '#F1F5F9' };
+  }
+}
 
 export default function NotificationModal({ visible, onClose }) {
   const { colors: themeColors, mode } = useThemeStore();
   const isDark = mode === 'dark';
-  const { notifications, unreadCount, markAllAsRead, markAsRead } = useNotificationStore();
+  const { notifications, unreadCount, markAllAsRead, markAsRead, fetchNotifications } = useNotificationStore();
 
-  const getIconForType = (type) => {
-    switch (type) {
-      case 'EXPENSE':
-        return '💰';
-      case 'FLIGHT':
-        return '✈️';
-      case 'TRIP':
-        return '🗺️';
-      case 'SETTLEMENT':
-        return '✅';
-      default:
-        return '🔔';
+  useEffect(() => {
+    if (visible && typeof fetchNotifications === 'function') {
+      if (!(typeof process !== 'undefined' && process.env?.JEST_WORKER_ID)) {
+        fetchNotifications();
+      }
     }
-  };
+  }, [visible, fetchNotifications]);
+
+  if (!visible) return null;
 
   return (
     <Modal
@@ -109,9 +128,14 @@ export default function NotificationModal({ visible, onClose }) {
                   onPress={() => markAsRead(item.id)}
                   activeOpacity={0.7}
                 >
-                  <View style={styles.itemIconContainer}>
-                    <Text style={styles.itemIcon}>{getIconForType(item.type)}</Text>
-                  </View>
+                  {(() => {
+                    const iconSpec = getNotificationIconSpec(item.type, isDark);
+                    return (
+                      <View style={[styles.itemIconContainer, { backgroundColor: iconSpec.bg }]}>
+                        <LucideIcon name={iconSpec.name} size={18} color={iconSpec.color} />
+                      </View>
+                    );
+                  })()}
                   <View style={styles.itemContent}>
                     <View style={styles.itemHeader}>
                       <Text

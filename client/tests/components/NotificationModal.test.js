@@ -18,6 +18,11 @@ describe('Frontend Test: NotificationModal & useNotificationStore', () => {
   });
 
   it('RED-FE-NOTIF-02: marks all notifications as read and updates unread badge count', () => {
+    useNotificationStore.getState().addNotification({
+      title: 'Trip Reminder',
+      message: 'Flight departs in 3 hours.',
+      type: 'FLIGHT',
+    });
     expect(useNotificationStore.getState().unreadCount).toBeGreaterThan(0);
 
     const { getByTestId } = render(

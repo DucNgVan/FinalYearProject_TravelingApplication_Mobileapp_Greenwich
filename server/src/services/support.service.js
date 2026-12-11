@@ -1,6 +1,17 @@
 const supportRepository = require('../repositories/support.repository');
+const notificationService = require('./notification.service');
+const aiSupportService = require('./aiSupport.service');
+
+const MAX_ACTIVE_OPEN_TICKETS = 3;
+const DUPLICATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+const MSG_RATE_LIMIT_MAX = 12;
+const MSG_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 
 class SupportService {
+  constructor() {
+    this.messageRateBuckets = new Map();
+  }
+
   async createTicket({
     userId,
     userName,
@@ -20,7 +31,51 @@ class SupportService {
       throw err;
     }
 
-    return await supportRepository.createTicket({
+    // Anti-spam guardrails for authenticated real travelers (never block automated CONTENT_REPORT safety filings)
+    const isContentReport = String(category || '').toUpperCase() === 'CONTENT_REPORT';
+    if (userId && userId !== 'guest-traveler' && !isContentReport) {
+      const existingTickets = await supportRepository.getTickets({
+        userId,
+        includeMessages: true,
+      });
+      const activeTickets = existingTickets.filter(
+        (t) => t.status === 'OPEN' || t.status === 'IN_PROGRESS'
+      );
+
+      // 1. Block duplicate ticket submission within 10 minutes
+      const cleanSubj = String(subject).trim().toLowerCase();
+      const cleanMsg = String(message || '').trim().toLowerCase();
+      const now = Date.now();
+      const duplicate = activeTickets.find((t) => {
+        const age = now - new Date(t.createdAt || 0).getTime();
+        if (Number.isNaN(age) || age > DUPLICATE_WINDOW_MS) return false;
+        const sameSubj = String(t.subject || '').trim().toLowerCase() === cleanSubj;
+        const firstMsg = String(t.messages?.[0]?.message || '').trim().toLowerCase();
+        const sameMsg = !cleanMsg || firstMsg === cleanMsg;
+        return sameSubj && sameMsg;
+      });
+      if (duplicate) {
+        const err = new Error(
+          `You already have an active ticket (${duplicate.ticketNumber || duplicate.id}) for this issue. Continue chatting there instead of opening a duplicate.`
+        );
+        err.code = 'DUPLICATE_TICKET';
+        err.statusCode = 409;
+        err.existingTicketId = duplicate.id;
+        throw err;
+      }
+
+      // 2. Cap concurrent open/in-progress tickets per traveler to protect agent queue
+      if (activeTickets.length >= MAX_ACTIVE_OPEN_TICKETS) {
+        const err = new Error(
+          `You already have ${MAX_ACTIVE_OPEN_TICKETS} active support requests open. Please continue in an existing conversation or wait for one to be resolved.`
+        );
+        err.code = 'ACTIVE_TICKET_LIMIT';
+        err.statusCode = 429;
+        throw err;
+      }
+    }
+
+    const created = await supportRepository.createTicket({
       userId,
       userName,
       userEmail,
@@ -32,6 +87,27 @@ class SupportService {
       refundAmount,
       message,
     });
+
+    aiSupportService.recordEscalation();
+
+    if (userId) {
+      try {
+        const isReport = String(category || '').toUpperCase() === 'CONTENT_REPORT';
+        await notificationService.createAndEmitNotification({
+          userId,
+          type: isReport ? 'REPORT' : 'SUPPORT',
+          title: isReport
+            ? `Report Submitted · ${created.ticketNumber}`
+            : `Support Ticket Opened · ${created.ticketNumber}`,
+          message: isReport
+            ? `Thanks for keeping Nomadix safe. Our Trust & Safety team is reviewing "${subject}".`
+            : `We received your request "${subject}" and will respond shortly.`,
+          metadata: { ticketId: created.id, ticketNumber: created.ticketNumber, category: created.category },
+        });
+      } catch (_) {}
+    }
+
+    return created;
   }
 
   async getMyTickets(userId) {
@@ -66,6 +142,22 @@ class SupportService {
       throw err;
     }
 
+    if (senderRole === 'USER') {
+      const bucketKey = `${ticket.id}:USER`;
+      const now = Date.now();
+      const hits = (this.messageRateBuckets.get(bucketKey) || []).filter(
+        (ts) => now - ts < MSG_RATE_LIMIT_WINDOW_MS
+      );
+      if (hits.length >= MSG_RATE_LIMIT_MAX) {
+        const err = new Error('You are sending messages too quickly. Please wait a moment before replying again.');
+        err.code = 'RATE_LIMITED';
+        err.statusCode = 429;
+        throw err;
+      }
+      hits.push(now);
+      this.messageRateBuckets.set(bucketKey, hits);
+    }
+
     if (senderRole === 'USER' && ticket.status === 'RESOLVED') {
       await supportRepository.updateTicket(ticket.id, { status: 'IN_PROGRESS' });
     } else if (senderRole === 'ADMIN') {
@@ -77,12 +169,26 @@ class SupportService {
       }
     }
 
-    return await supportRepository.addMessage({
+    const savedMsg = await supportRepository.addMessage({
       ticketId: ticket.id,
       senderRole,
       senderName,
       message,
     });
+
+    if (senderRole === 'ADMIN' && ticket.userId) {
+      try {
+        await notificationService.createAndEmitNotification({
+          userId: ticket.userId,
+          type: 'SUPPORT',
+          title: `Support Reply · ${ticket.ticketNumber || ticket.id}`,
+          message: `${senderName || 'Nomadix Support'}: ${String(message).trim().slice(0, 130)}`,
+          metadata: { ticketId: ticket.id, ticketNumber: ticket.ticketNumber },
+        });
+      } catch (_) {}
+    }
+
+    return savedMsg;
   }
 
   async getTicketMessages(ticketId) {
@@ -114,10 +220,23 @@ class SupportService {
 
     const updated = await supportRepository.updateTicket(ticket.id, updates);
     const messages = await supportRepository.getMessagesByTicket(ticket.id);
+
+    if (status && ticket.userId) {
+      try {
+        await notificationService.createAndEmitNotification({
+          userId: ticket.userId,
+          type: 'SUPPORT',
+          title: `Ticket ${status} · ${ticket.ticketNumber || ticket.id}`,
+          message: resolutionNotes || `Your support ticket "${ticket.subject}" is now ${status}.`,
+          metadata: { ticketId: ticket.id, ticketNumber: ticket.ticketNumber, status },
+        });
+      } catch (_) {}
+    }
+
     return { ...updated, messages };
   }
 
-  async approveRefund(ticketId, { agentName = 'Alex Danvers', refundNote } = {}) {
+  async approveRefund(ticketId, { agentName = 'Support Specialist', refundNote } = {}) {
     const ticket = await supportRepository.findTicketById(ticketId);
     if (!ticket) {
       const err = new Error('Support ticket not found');
@@ -146,6 +265,17 @@ class SupportService {
     });
 
     const messages = await supportRepository.getMessagesByTicket(ticket.id);
+    if (ticket.userId) {
+      try {
+        await notificationService.createAndEmitNotification({
+          userId: ticket.userId,
+          type: 'SUPPORT',
+          title: `Refund Approved · ${ticket.ticketNumber || ticket.id}`,
+          message: `Refund of ${formattedAmt}${refTag} has been approved and dispatched.`,
+          metadata: { ticketId: ticket.id, ticketNumber: ticket.ticketNumber, refundStatus: 'APPROVED' },
+        });
+      } catch (_) {}
+    }
     return { ...updated, messages };
   }
 
@@ -154,7 +284,12 @@ class SupportService {
   }
 
   async getAdminStats() {
-    return await supportRepository.getStats();
+    const baseStats = await supportRepository.getStats();
+    const aiMetrics = aiSupportService.getMetrics();
+    return {
+      ...baseStats,
+      ...aiMetrics,
+    };
   }
 }
 

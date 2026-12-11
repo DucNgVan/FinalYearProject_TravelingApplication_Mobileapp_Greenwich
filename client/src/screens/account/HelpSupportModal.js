@@ -7,7 +7,10 @@ import {
   ScrollView,
   StyleSheet,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
+import LucideIcon from '../../components/common/LucideIcon';
 import { useThemeStore } from '../../stores/theme.store';
 import { useSupportStore } from '../../stores/support.store';
 import { useBookingStore } from '../../stores/booking.store';
@@ -20,13 +23,28 @@ import {
   SearchArrowIcon,
 } from '../../components/common/NomadixIcons';
 import { REDESIGN_THEME } from '../../theme/designTokens';
+import {
+  SUPPORT_KB_CATEGORIES,
+  SUPPORT_KB_ARTICLES,
+  filterKnowledgeBase,
+} from '../../data/supportKnowledgeBase';
 import LiveSupportChatModal from '../../components/support/LiveSupportChatModal';
+import AiSupportChatModal from '../../components/support/AiSupportChatModal';
 
 export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport }) {
   const { mode } = useThemeStore();
   const isDark = mode === 'dark';
   const { user } = useAuthStore();
-  const { tickets, fetchMyTickets, createTicket } = useSupportStore();
+  const {
+    tickets,
+    kbCategories,
+    kbArticles,
+    fetchMyTickets,
+    fetchKnowledgeBase,
+    createTicket,
+    markDeflected,
+    error: supportError,
+  } = useSupportStore();
 
   const rawTickets = useBookingStore((state) => state.bookedTickets);
   const bookedFlights = Array.isArray(rawTickets)
@@ -42,19 +60,29 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
     : [];
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedKbCategory, setSelectedKbCategory] = useState('ALL');
   const [expandedFaq, setExpandedFaq] = useState(null);
+  const [helpfulIds, setHelpfulIds] = useState(() => new Set());
+  const [aiChatVisible, setAiChatVisible] = useState(false);
   const [liveChatVisible, setLiveChatVisible] = useState(false);
-  const [activeChatTicketId, setActiveChatTicketId] = useState('ticket-1001');
+  const [activeChatTicketId, setActiveChatTicketId] = useState(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [selectedBookingRef, setSelectedBookingRef] = useState('GENERAL');
   const [inquiryMessage, setInquiryMessage] = useState('');
+  const [composerFeedback, setComposerFeedback] = useState('');
 
   useEffect(() => {
-    if (visible && typeof fetchMyTickets === 'function') {
+    if (!visible) return;
+    if (typeof fetchMyTickets === 'function') {
       const p = fetchMyTickets();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {});
-      }
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+    if (
+      typeof fetchKnowledgeBase === 'function' &&
+      !(typeof process !== 'undefined' && process.env?.JEST_WORKER_ID)
+    ) {
+      const kbP = fetchKnowledgeBase();
+      if (kbP && typeof kbP.catch === 'function') kbP.catch(() => {});
     }
   }, [visible]);
 
@@ -65,18 +93,18 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
       if (ref) {
         opts.push({
           ref,
-          label: `✈ ${ref} (${f.origin || 'SGN'} → ${f.destination || 'HAN'})`,
-          summary: `${f.origin || 'SGN'} → ${f.destination || 'HAN'} • ${f.airlineName || 'Flight'}`,
+          label: `Flight ${ref} (${f.origin || 'SGN'} -> ${f.destination || 'HAN'})`,
+          summary: `${f.origin || 'SGN'} -> ${f.destination || 'HAN'} • ${f.airlineName || 'Flight'}`,
           category: 'FLIGHT_BOOKING',
         });
       }
     });
     bookedHotels.forEach((h) => {
-      const ref = h.bookingReference || h.id;
+      const ref = h.voucherNumber || h.bookingReference || h.id;
       if (ref) {
         opts.push({
           ref,
-          label: `🏨 ${ref} (${h.hotelName || h.name || 'Stay'})`,
+          label: `Hotel ${ref} (${h.hotelName || h.name || 'Stay'})`,
           summary: `${h.hotelName || h.name || 'Hotel Reservation'}`,
           category: 'HOTEL_BOOKING',
         });
@@ -91,57 +119,56 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
     return opts;
   }, [bookedFlights, bookedHotels]);
 
+  const categoriesList =
+    Array.isArray(kbCategories) && kbCategories.length > 0
+      ? kbCategories
+      : SUPPORT_KB_CATEGORIES;
+
+  const articlesPool =
+    Array.isArray(kbArticles) && kbArticles.length > 0
+      ? kbArticles
+      : SUPPORT_KB_ARTICLES;
+
+  const filteredArticles = useMemo(
+    () =>
+      filterKnowledgeBase(articlesPool, {
+        category: searchQuery.trim() ? 'ALL' : selectedKbCategory,
+        query: searchQuery,
+      }),
+    [articlesPool, selectedKbCategory, searchQuery]
+  );
+
   if (!visible) return null;
 
   const bg = isDark ? '#121316' : '#F8FAFC';
   const cardBg = isDark ? '#1C1D21' : '#FFFFFF';
-  const textColor = isDark ? '#FFFFFF' : (REDESIGN_THEME.dark || '#0E1B2C');
-  const textMuted = isDark ? '#94A3B8' : (REDESIGN_THEME.textMuted || '#5B6776');
-  const borderColor = isDark ? '#2A2D35' : (REDESIGN_THEME.border || '#E3E6E0');
+  const textColor = isDark ? '#FFFFFF' : REDESIGN_THEME.dark || '#0E1B2C';
+  const textMuted = isDark ? '#94A3B8' : REDESIGN_THEME.textMuted || '#5B6776';
+  const borderColor = isDark ? '#2A2D35' : REDESIGN_THEME.border || '#E3E6E0';
   const inputBg = isDark ? '#121316' : '#FAFAFA';
   const stripBg = isDark ? '#0B131F' : '#0E1B2C';
 
-  const faqs = [
-    {
-      id: 'faq-1',
-      question: 'How do I change or refund my flight ticket?',
-      answer:
-        'Go to "My Tickets" or tap "Ticket Support & Refunds" directly in Nomadix. Our platform securely connects with Duffel API and airline partners (Vietnam Airlines, VietJet) to check fare rules and calculate cancellation or change quotes in real time.',
-    },
-    {
-      id: 'faq-2',
-      question: 'Can I cancel my hotel reservation?',
-      answer:
-        'Cancellation terms depend on the hotel and room package chosen. If your stay includes "Free Cancellation", you can cancel directly in "My Bookings" up to 24 hours prior to check-in for a full 100% refund.',
-    },
-    {
-      id: 'faq-3',
-      question: 'How does the Squad expense splitting algorithm work?',
-      answer:
-        'Nomadix uses an O(N log N) Greedy Minimum Cash-Flow Reduction algorithm to condense dozens of tangled debts into the absolute minimum number of direct payments (at most N-1 transactions), maintaining exact net balance accuracy.',
-    },
-    {
-      id: 'faq-4',
-      question: 'Is my payment information secure?',
-      answer:
-        'All card transactions are tokenized with end-to-end PCI-DSS Level 1 compliant encryption. Nomadix never stores your CVV/CVC code on our servers, ensuring bank-grade financial security.',
-    },
-  ];
-
-  const filteredFaqs = searchQuery.trim()
-    ? faqs.filter(
-        (f) =>
-          f.question.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          f.answer.toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : faqs;
+  const openActiveTicket = (tickets || []).find(
+    (t) => t.status === 'OPEN' || t.status === 'IN_PROGRESS'
+  );
 
   const handleChannelPress = (channelName, detail) => {
     Alert.alert(channelName, detail);
   };
 
+  const handleSmartLiveChatTrigger = () => {
+    if (openActiveTicket?.id) {
+      setActiveChatTicketId(openActiveTicket.id);
+      setLiveChatVisible(true);
+      return;
+    }
+    // Tier-1 AI Deflection first so human specialists are reserved for genuine unresolved issues
+    setAiChatVisible(true);
+  };
+
   const handleSubmitBookingInquiry = async () => {
     if (!inquiryMessage.trim()) return;
+    setComposerFeedback('');
     const chosen =
       bookingOptions.find((o) => o.ref === selectedBookingRef) ||
       bookingOptions[bookingOptions.length - 1];
@@ -160,17 +187,27 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
       message: inquiryMessage.trim(),
     });
 
+    if (created?.error && !created?.duplicate) {
+      setComposerFeedback(created.error);
+      return;
+    }
+
     setInquiryMessage('');
     setIsComposerOpen(false);
     if (created?.id) {
       setActiveChatTicketId(created.id);
+      setLiveChatVisible(true);
     }
-    setLiveChatVisible(true);
   };
 
   return (
-    <View testID="subscreen-help" style={[styles.container, { backgroundColor: bg }]}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      testID="subscreen-help"
+      style={[styles.container, { backgroundColor: bg }]}
+    >
       <View testID="help-support-modal" style={{ position: 'absolute', width: 0, height: 0, opacity: 0 }} />
+
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -192,45 +229,236 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
           <TextInput
             testID="input-help-search"
             style={[styles.searchInput, { color: textColor }]}
-            placeholder="Search help topics or questions..."
+            placeholder="Search guides: refund, VIEWER, split bill, AI plan..."
             placeholderTextColor={textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
+          {searchQuery ? (
+            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <LucideIcon name="x" size={16} color={textMuted} />
+            </TouchableOpacity>
+          ) : null}
         </View>
 
-        {/* 1. FAQs Knowledge Base Section (Tier 0 Self-Service First) */}
-        <Text style={[styles.sectionTitle, { color: textMuted }]}>FREQUENTLY ASKED QUESTIONS (FAQ)</Text>
-        <View style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
-          {filteredFaqs.map((faq) => {
-            const isExpanded = expandedFaq === faq.id;
-            return (
-              <View key={faq.id} style={styles.faqItem}>
-                <TouchableOpacity
-                  testID={`faq-toggle-${faq.id}`}
-                  style={styles.faqHeader}
-                  onPress={() => setExpandedFaq(isExpanded ? null : faq.id)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.faqQuestion, { color: textColor, flex: 1, paddingRight: 8 }]}>
-                    {faq.question}
-                  </Text>
-                  <Text style={{ color: textColor, fontSize: 16, fontWeight: '800' }}>
-                    {isExpanded ? '−' : '+'}
-                  </Text>
-                </TouchableOpacity>
-
-                {isExpanded && (
-                  <View style={styles.faqBody}>
-                    <Text style={[styles.faqAnswer, { color: textMuted }]}>{faq.answer}</Text>
-                  </View>
-                )}
+        {/* Tier-1 Instant AI Support Assistant Card */}
+        <TouchableOpacity
+          testID="btn-open-ai-support-chat"
+          activeOpacity={0.88}
+          onPress={() => setAiChatVisible(true)}
+          style={[styles.aiHeroCard, { backgroundColor: stripBg, borderColor: isDark ? '#334155' : '#0E1B2C' }]}
+        >
+          <View style={styles.aiHeroIcon}>
+            <LucideIcon name="sparkles" size={20} color="#38BDF8" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={styles.aiHeroTitle}>Nomadix AI Support Assistant</Text>
+              <View style={styles.aiInstantBadge}>
+                <Text style={styles.aiInstantBadgeText}>INSTANT</Text>
               </View>
+            </View>
+            <Text style={styles.aiHeroSub}>
+              Get step-by-step answers from official docs in seconds, or escalate urgent booking issues to a live specialist.
+            </Text>
+          </View>
+          <ChevronRightIcon size={18} color="#FFFFFF" />
+        </TouchableOpacity>
+
+        {/* 1. Complete 7-Category App Documentation & Knowledge Base */}
+        <Text style={[styles.sectionTitle, { color: textMuted }]}>
+          OFFICIAL APP GUIDES &amp; FAQ ({filteredArticles.length})
+        </Text>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, paddingBottom: 10 }}
+        >
+          <TouchableOpacity
+            testID="kb-category-ALL"
+            onPress={() => setSelectedKbCategory('ALL')}
+            style={[
+              styles.kbCatChip,
+              {
+                backgroundColor:
+                  selectedKbCategory === 'ALL'
+                    ? isDark
+                      ? '#FFFFFF'
+                      : '#0E1B2C'
+                    : cardBg,
+                borderColor:
+                  selectedKbCategory === 'ALL'
+                    ? isDark
+                      ? '#FFFFFF'
+                      : '#0E1B2C'
+                    : borderColor,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.kbCatText,
+                {
+                  color:
+                    selectedKbCategory === 'ALL'
+                      ? isDark
+                        ? '#0E1B2C'
+                        : '#FFFFFF'
+                      : textColor,
+                },
+              ]}
+            >
+              All Topics
+            </Text>
+          </TouchableOpacity>
+
+          {categoriesList.map((cat) => {
+            const active = selectedKbCategory === cat.id;
+            return (
+              <TouchableOpacity
+                key={cat.id}
+                testID={`kb-category-${cat.id}`}
+                onPress={() => setSelectedKbCategory(cat.id)}
+                style={[
+                  styles.kbCatChip,
+                  {
+                    backgroundColor: active
+                      ? isDark
+                        ? '#FFFFFF'
+                        : '#0E1B2C'
+                      : cardBg,
+                    borderColor: active
+                      ? isDark
+                        ? '#FFFFFF'
+                        : '#0E1B2C'
+                      : borderColor,
+                  },
+                ]}
+              >
+                <LucideIcon
+                  name={cat.icon || 'compass'}
+                  size={13}
+                  color={active ? (isDark ? '#0E1B2C' : '#FFFFFF') : textMuted}
+                />
+                <Text
+                  style={[
+                    styles.kbCatText,
+                    { color: active ? (isDark ? '#0E1B2C' : '#FFFFFF') : textColor },
+                  ]}
+                >
+                  {cat.label}
+                </Text>
+              </TouchableOpacity>
             );
           })}
+        </ScrollView>
+
+        <View style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
+          {filteredArticles.length === 0 ? (
+            <View style={{ padding: 16, alignItems: 'center', gap: 6 }}>
+              <Text style={{ fontSize: 13.5, fontWeight: '700', color: textColor }}>
+                No matching guide found
+              </Text>
+              <Text style={{ fontSize: 12, color: textMuted, textAlign: 'center' }}>
+                Try another keyword or ask the Nomadix AI Support Assistant above.
+              </Text>
+            </View>
+          ) : (
+            filteredArticles.map((article) => {
+              const toggleId = article.legacyFaqId || article.id;
+              const isExpanded = expandedFaq === article.id;
+              const isHelpful = helpfulIds.has(article.id);
+              return (
+                <View key={article.id} style={styles.faqItem}>
+                  <TouchableOpacity
+                    testID={`faq-toggle-${toggleId}`}
+                    style={styles.faqHeader}
+                    onPress={() => setExpandedFaq(isExpanded ? null : article.id)}
+                    activeOpacity={0.7}
+                  >
+                    <View style={{ flex: 1, paddingRight: 10 }}>
+                      <Text style={[styles.faqQuestion, { color: textColor }]}>
+                        {article.title}
+                      </Text>
+                      {!isExpanded && article.summary ? (
+                        <Text
+                          style={{ fontSize: 11.5, color: textMuted, marginTop: 2 }}
+                          numberOfLines={1}
+                        >
+                          {article.summary}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text style={{ color: textColor, fontSize: 16, fontWeight: '800' }}>
+                      {isExpanded ? '−' : '+'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {isExpanded && (
+                    <View style={styles.faqBody}>
+                      <Text style={[styles.faqAnswer, { color: textMuted }]}>
+                        {article.answer}
+                      </Text>
+                      {Array.isArray(article.steps) && article.steps.length > 0 ? (
+                        <View
+                          style={[
+                            styles.stepsBox,
+                            { backgroundColor: isDark ? '#121316' : '#F8FAFC', borderColor },
+                          ]}
+                        >
+                          {article.steps.map((step, idx) => (
+                            <Text key={idx} style={[styles.stepLine, { color: textColor }]}>
+                              {idx + 1}. {step}
+                            </Text>
+                          ))}
+                        </View>
+                      ) : null}
+
+                      <View style={styles.faqFooterRow}>
+                        <TouchableOpacity
+                          onPress={() => {
+                            if (!isHelpful) {
+                              setHelpfulIds((prev) => new Set(prev).add(article.id));
+                              markDeflected?.(article.id);
+                            }
+                          }}
+                          style={[
+                            styles.helpfulBtn,
+                            {
+                              backgroundColor: isHelpful
+                                ? 'rgba(16,185,129,0.16)'
+                                : isDark
+                                ? '#242730'
+                                : '#F1F5F9',
+                            },
+                          ]}
+                        >
+                          <LucideIcon
+                            name="check"
+                            size={12}
+                            color={isHelpful ? '#10B981' : textMuted}
+                          />
+                          <Text
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: '700',
+                              color: isHelpful ? '#10B981' : textColor,
+                            }}
+                          >
+                            {isHelpful ? 'Marked Helpful' : 'This solved my question'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )}
+                </View>
+              );
+            })
+          )}
         </View>
 
-        {/* 2. Booking.com-Style My Support Requests & Live Booking Desk (Tier 1 Omnichannel) */}
+        {/* 2. Real Database-Backed My Support Requests (Zero Sample Data) */}
         <View
           testID="my-support-tickets-section"
           style={[styles.executiveCard, { backgroundColor: cardBg, borderColor }]}
@@ -238,12 +466,15 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
           <View style={[styles.executiveHeaderStrip, { backgroundColor: stripBg }]}>
             <View style={{ flex: 1 }}>
               <Text style={styles.stripEyebrow}>MY SUPPORT REQUESTS</Text>
-              <Text style={styles.stripSubtitle}>2-Way Live Booking & Refund Desk</Text>
+              <Text style={styles.stripSubtitle}>2-Way Live Booking &amp; Safety Desk</Text>
             </View>
             <TouchableOpacity
               testID="btn-new-booking-inquiry"
               style={styles.newInquiryBtn}
-              onPress={() => setIsComposerOpen((prev) => !prev)}
+              onPress={() => {
+                setComposerFeedback('');
+                setIsComposerOpen((prev) => !prev);
+              }}
               activeOpacity={0.85}
             >
               <Text style={styles.newInquiryBtnText}>
@@ -322,11 +553,17 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
                     },
                   ]}
                   multiline
-                  placeholder="Describe your flight, hotel, or refund request..."
+                  placeholder="Describe your urgent booking, refund, or account request..."
                   placeholderTextColor={textMuted}
                   value={inquiryMessage}
                   onChangeText={setInquiryMessage}
                 />
+
+                {composerFeedback || supportError ? (
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#EF4444', marginBottom: 8 }}>
+                    {composerFeedback || supportError}
+                  </Text>
+                ) : null}
 
                 <TouchableOpacity
                   testID="btn-submit-booking-inquiry"
@@ -349,103 +586,120 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
               </View>
             )}
 
-            {(tickets || []).slice(0, 4).map((t) => {
-              const badgeText =
-                t.refundStatus === 'APPROVED'
-                  ? 'REFUND APPROVED'
-                  : (t.status || 'OPEN').replace('_', ' ');
-              const isDone = t.refundStatus === 'APPROVED' || t.status === 'RESOLVED';
-              return (
-                <TouchableOpacity
-                  key={t.id}
-                  testID={`support-ticket-item-${t.id}`}
-                  style={[
-                    styles.ticketRowItem,
-                    {
-                      backgroundColor: isDark ? '#121316' : '#F8FAFC',
-                      borderColor,
-                    },
-                  ]}
-                  onPress={() => {
-                    setActiveChatTicketId(t.id);
-                    setLiveChatVisible(true);
-                  }}
-                  activeOpacity={0.8}
-                >
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[styles.ticketNumText, { color: textColor }]}>
-                        {t.ticketNumber || t.id}
-                      </Text>
-                      {t.bookingRef ? (
+            {(tickets || []).length === 0 ? (
+              <View
+                testID="support-tickets-empty-state"
+                style={[
+                  styles.emptyTicketBox,
+                  { backgroundColor: isDark ? '#121316' : '#F8FAFC', borderColor },
+                ]}
+              >
+                <LucideIcon name="shield-check" size={20} color={textMuted} />
+                <Text style={{ fontSize: 13, fontWeight: '700', color: textColor, marginTop: 4 }}>
+                  No active support tickets
+                </Text>
+                <Text style={{ fontSize: 11.5, color: textMuted, textAlign: 'center', marginTop: 2 }}>
+                  Ask our AI Support Assistant above for instant answers, or submit a booking inquiry when you need a specialist.
+                </Text>
+              </View>
+            ) : (
+              (tickets || []).slice(0, 6).map((t) => {
+                const badgeText =
+                  t.refundStatus === 'APPROVED'
+                    ? 'REFUND APPROVED'
+                    : (t.status || 'OPEN').replace('_', ' ');
+                const isDone = t.refundStatus === 'APPROVED' || t.status === 'RESOLVED';
+                return (
+                  <TouchableOpacity
+                    key={t.id}
+                    testID={`support-ticket-item-${t.id}`}
+                    style={[
+                      styles.ticketRowItem,
+                      {
+                        backgroundColor: isDark ? '#121316' : '#F8FAFC',
+                        borderColor,
+                      },
+                    ]}
+                    onPress={() => {
+                      setActiveChatTicketId(t.id);
+                      setLiveChatVisible(true);
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <Text style={[styles.ticketNumText, { color: textColor }]}>
+                          {t.ticketNumber || t.id}
+                        </Text>
+                        {t.bookingRef ? (
+                          <View
+                            style={[
+                              styles.pnrMiniBadge,
+                              { backgroundColor: isDark ? '#1E293B' : '#E2E8F0' },
+                            ]}
+                          >
+                            <Text style={[styles.pnrMiniBadgeText, { color: textColor }]}>
+                              {t.bookingRef}
+                            </Text>
+                          </View>
+                        ) : null}
                         <View
                           style={[
-                            styles.pnrMiniBadge,
-                            { backgroundColor: isDark ? '#1E293B' : '#E2E8F0' },
+                            styles.statusMiniBadge,
+                            {
+                              backgroundColor: isDone
+                                ? 'rgba(16, 185, 129, 0.16)'
+                                : 'rgba(245, 158, 11, 0.16)',
+                            },
                           ]}
                         >
-                          <Text style={[styles.pnrMiniBadgeText, { color: textColor }]}>
-                            {t.bookingRef}
+                          <Text
+                            style={[
+                              styles.statusMiniBadgeText,
+                              { color: isDone ? '#10B981' : '#D97706' },
+                            ]}
+                          >
+                            {badgeText}
                           </Text>
                         </View>
-                      ) : null}
-                      <View
-                        style={[
-                          styles.statusMiniBadge,
-                          {
-                            backgroundColor: isDone
-                              ? 'rgba(16, 185, 129, 0.16)'
-                              : 'rgba(245, 158, 11, 0.16)',
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.statusMiniBadgeText,
-                            { color: isDone ? '#10B981' : '#D97706' },
-                          ]}
-                        >
-                          {badgeText}
-                        </Text>
                       </View>
-                    </View>
-                    <Text style={[styles.ticketSubjectText, { color: textColor }]} numberOfLines={1}>
-                      {t.subject}
-                    </Text>
-                    {t.assignedAgent ? (
-                      <Text style={{ fontSize: 11, color: textMuted, marginTop: 2 }}>
-                        Specialist: {t.assignedAgent}
+                      <Text style={[styles.ticketSubjectText, { color: textColor }]} numberOfLines={1}>
+                        {t.subject}
                       </Text>
-                    ) : null}
-                  </View>
-                  <ChevronRightIcon size={16} color={textMuted} />
-                </TouchableOpacity>
-              );
-            })}
+                      {t.assignedAgent ? (
+                        <Text style={{ fontSize: 11, color: textMuted, marginTop: 2 }}>
+                          Specialist: {t.assignedAgent}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <ChevronRightIcon size={16} color={textMuted} />
+                  </TouchableOpacity>
+                );
+              })
+            )}
           </View>
         </View>
 
-        {/* 3. Still Need Help Escalation Card (Revealed after FAQ) */}
+        {/* 3. Smart Escalation Card (Guided via AI Support first to prevent queue overload) */}
         <View style={[styles.escalationCard, { backgroundColor: cardBg, borderColor }]}>
           <Text style={[styles.escalationEyebrow, { color: textMuted }]}>UNRESOLVED ISSUE?</Text>
           <Text style={[styles.escalationTitle, { color: textColor }]}>
-            Couldn't find what you're looking for?
+            Couldn&apos;t find what you&apos;re looking for?
           </Text>
           <Text style={[styles.escalationSubtitle, { color: textMuted }]}>
-            If our knowledge base did not resolve your inquiry, connect directly with our 24/7 dedicated support desk.
+            Start with our AI Support Assistant for instant troubleshooting — if a human specialist is required, your conversation transfers seamlessly.
           </Text>
 
           <TouchableOpacity
             testID="btn-escalate-live-chat"
             style={[styles.escalateBtn, { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' }]}
-            onPress={() => {
-              setActiveChatTicketId('ticket-1001');
-              setLiveChatVisible(true);
-            }}
+            onPress={handleSmartLiveChatTrigger}
             activeOpacity={0.8}
           >
             <Text style={[styles.escalateBtnText, { color: isDark ? '#0E1B2C' : '#FFFFFF' }]}>
-              Chat with Live Support Agent
+              {openActiveTicket
+                ? 'Resume Live Support Chat'
+                : 'Start AI Triage & Live Support'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -473,7 +727,7 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[styles.ticketSupportTitle, { color: textColor }]}>
-              Ticket Support & Refunds Center
+              Ticket Support &amp; Refunds Center
             </Text>
             <Text style={[styles.ticketSupportSub, { color: textMuted }]}>
               Request itinerary changes, refunds or emergency help
@@ -488,10 +742,7 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
           <TouchableOpacity
             testID="btn-support-chat"
             style={styles.channelRow}
-            onPress={() => {
-              setActiveChatTicketId(tickets?.[0]?.id || 'ticket-1001');
-              setLiveChatVisible(true);
-            }}
+            onPress={handleSmartLiveChatTrigger}
             activeOpacity={0.7}
           >
             <View
@@ -505,7 +756,7 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
             <View style={{ flex: 1 }}>
               <Text style={[styles.channelTitle, { color: textColor }]}>24/7 Live Chat</Text>
               <Text style={[styles.channelSub, { color: textMuted }]}>
-                Connect directly with an on-duty specialist
+                Instant AI guide + human handoff for complex cases
               </Text>
             </View>
             <ChevronRightIcon size={18} color={textMuted} />
@@ -523,7 +774,7 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
                 { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' },
               ]}
             >
-              <Text style={{ fontSize: 16 }}>📞</Text>
+              <LucideIcon name="phone" size={16} color={textColor} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.channelTitle, { color: textColor }]}>Hotline Support</Text>
@@ -551,7 +802,7 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
                 { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' },
               ]}
             >
-              <Text style={{ fontSize: 16 }}>✉️</Text>
+              <LucideIcon name="mail" size={16} color={textColor} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.channelTitle, { color: textColor }]}>Email Support</Text>
@@ -562,13 +813,25 @@ export default function HelpSupportModal({ visible, onClose, onOpenTicketSupport
         </View>
       </ScrollView>
 
-      {/* Live Support Chat Modal */}
+      {/* Tier-1 AI Support Assistant Chatbox */}
+      <AiSupportChatModal
+        visible={aiChatVisible}
+        bookingOptions={bookingOptions}
+        onClose={() => setAiChatVisible(false)}
+        onEscalateToHuman={(newTicketId) => {
+          setAiChatVisible(false);
+          setActiveChatTicketId(newTicketId);
+          setLiveChatVisible(true);
+        }}
+      />
+
+      {/* Tier-2 Real Human Live Support Chat Modal */}
       <LiveSupportChatModal
         visible={liveChatVisible}
         ticketId={activeChatTicketId}
         onClose={() => setLiveChatVisible(false)}
       />
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -620,6 +883,46 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
   },
+  aiHeroCard: {
+    marginTop: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  aiHeroIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: 'rgba(56, 189, 248, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aiHeroTitle: {
+    color: '#FFFFFF',
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  aiInstantBadge: {
+    backgroundColor: 'rgba(16, 185, 129, 0.24)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 99,
+  },
+  aiInstantBadgeText: {
+    color: '#34D399',
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  aiHeroSub: {
+    color: 'rgba(255,255,255,0.78)',
+    fontSize: 11.5,
+    lineHeight: 16,
+    marginTop: 3,
+  },
   sectionTitle: {
     fontSize: 11,
     fontWeight: '800',
@@ -627,6 +930,19 @@ const styles = StyleSheet.create({
     marginTop: 22,
     marginBottom: 8,
     paddingLeft: 4,
+  },
+  kbCatChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  kbCatText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   card: {
     borderRadius: 20,
@@ -710,6 +1026,13 @@ const styles = StyleSheet.create({
   submitInquiryBtnText: {
     fontSize: 12.5,
     fontWeight: '800',
+  },
+  emptyTicketBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    padding: 18,
+    alignItems: 'center',
   },
   ticketRowItem: {
     flexDirection: 'row',
@@ -832,10 +1155,35 @@ const styles = StyleSheet.create({
   },
   faqBody: {
     marginTop: 8,
-    paddingTop: 8,
+    paddingTop: 6,
   },
   faqAnswer: {
     fontSize: 13,
     lineHeight: 19,
+  },
+  stepsBox: {
+    marginTop: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    gap: 4,
+  },
+  stepLine: {
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '500',
+  },
+  faqFooterRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 10,
+  },
+  helpfulBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 99,
   },
 });

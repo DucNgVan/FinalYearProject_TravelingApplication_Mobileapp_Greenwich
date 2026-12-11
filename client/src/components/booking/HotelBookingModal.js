@@ -9,6 +9,8 @@ import {
   TextInput,
   Image,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useThemeStore } from '../../stores/theme.store';
 import { useAuthStore } from '../../stores/auth.store';
@@ -267,7 +269,10 @@ export default function HotelBookingModal({
 
   return (
     <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={handleDone}>
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.overlay}
+      >
         <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={handleDone} />
         <View style={[styles.sheet, { backgroundColor: themeColors.card, borderColor: themeColors.border }]}>
           <View style={[styles.handle, { backgroundColor: themeColors.border }]} />
@@ -741,7 +746,7 @@ export default function HotelBookingModal({
             </>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

@@ -1,4 +1,5 @@
 const supportService = require('../services/support.service');
+const aiSupportService = require('../services/aiSupport.service');
 const tokenService = require('../services/token.service');
 
 class SupportController {
@@ -147,6 +148,42 @@ class SupportController {
         success: true,
         data: ticket,
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getKnowledgeBase(req, res, next) {
+    try {
+      const { category = 'ALL', q = '' } = req.query || {};
+      const data = aiSupportService.getKnowledgeBase({ category, q });
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async aiChat(req, res, next) {
+    try {
+      const userId = req.user?.userId || req.user?.id || req.ip || 'guest';
+      const { message, history = [], bookingRef = null } = req.body || {};
+      const data = await aiSupportService.chat({
+        userId,
+        message,
+        history,
+        bookingRef,
+      });
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async recordDeflection(req, res, next) {
+    try {
+      const articleId = req.body?.articleId || null;
+      const metrics = aiSupportService.recordDeflection(articleId);
+      return res.status(200).json({ success: true, data: metrics });
     } catch (err) {
       next(err);
     }

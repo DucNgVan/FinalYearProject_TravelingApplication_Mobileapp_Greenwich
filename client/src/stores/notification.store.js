@@ -1,49 +1,72 @@
 import { create } from 'zustand';
+import apiClient from '../api/client';
 
-const DEFAULT_NOTIFICATIONS = [
-  {
-    id: 'notif-1',
-    title: 'Squad Expense Added',
-    message: 'Duc added Seafood Dinner at Bé Mặn (1,850,000 ₫).',
-    type: 'EXPENSE',
-    read: false,
-    timestamp: '10m ago',
-  },
-  {
-    id: 'notif-2',
-    title: 'Flight Status Alert',
-    message: 'VN128 SGN → DAD is on schedule for 14:15 departure.',
-    type: 'FLIGHT',
-    read: false,
-    timestamp: '1h ago',
-  },
-  {
-    id: 'notif-3',
-    title: 'Itinerary Updated',
-    message: 'Sarah added Marble Mountains to Day 2 stops.',
-    type: 'TRIP',
-    read: false,
-    timestamp: '3h ago',
-  },
-  {
-    id: 'notif-4',
-    title: 'Settlement Completed',
-    message: 'Alex settled up 450,000 ₫ via VietQR transfer.',
-    type: 'SETTLEMENT',
-    read: true,
-    timestamp: '1d ago',
-  },
-];
+const DEFAULT_NOTIFICATIONS = [];
+
+function formatRelativeTimestamp(isoOrLabel) {
+  if (!isoOrLabel) return 'Just now';
+  const str = String(isoOrLabel);
+  if (!str.includes('T') && !str.includes('-')) return str;
+  const ms = Date.now() - new Date(str).getTime();
+  if (Number.isNaN(ms) || ms < 45_000) return 'Just now';
+  const mins = Math.floor(ms / 60_000);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
+
+function normalizeNotificationItem(raw = {}) {
+  return {
+    id: raw.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: raw.title || 'Notification',
+    message: raw.message || '',
+    type: String(raw.type || 'INFO').toUpperCase(),
+    read: Boolean(raw.read),
+    metadata: raw.metadata || {},
+    createdAt: raw.createdAt || new Date().toISOString(),
+    timestamp: raw.timestamp || formatRelativeTimestamp(raw.createdAt),
+  };
+}
 
 export const useNotificationStore = create((set, get) => ({
   notifications: DEFAULT_NOTIFICATIONS,
-  unreadCount: DEFAULT_NOTIFICATIONS.filter((n) => !n.read).length,
+  unreadCount: 0,
+  activeBanner: null,
+  isLoading: false,
+
+  dismissBanner: () => {
+    set({ activeBanner: null });
+  },
+
+  fetchNotifications: async () => {
+    set({ isLoading: true });
+    try {
+      const res = await apiClient.get('/notifications');
+      const payload = res?.data || res || {};
+      const list = Array.isArray(payload.notifications)
+        ? payload.notifications.map(normalizeNotificationItem)
+        : [];
+      set({
+        notifications: list,
+        unreadCount: list.filter((n) => !n.read).length,
+        isLoading: false,
+      });
+      return list;
+    } catch (_) {
+      set({ isLoading: false });
+      return get().notifications;
+    }
+  },
 
   markAllAsRead: () => {
     set((state) => ({
       notifications: state.notifications.map((n) => ({ ...n, read: true })),
       unreadCount: 0,
+      activeBanner: null,
     }));
+    Promise.resolve(apiClient.patch?.('/notifications/read-all')).catch(() => {});
   },
 
   markAsRead: (id) => {
@@ -54,33 +77,95 @@ export const useNotificationStore = create((set, get) => ({
       return {
         notifications: updated,
         unreadCount: updated.filter((n) => !n.read).length,
+        activeBanner: state.activeBanner?.id === id ? null : state.activeBanner,
       };
     });
+    if (id && !String(id).startsWith('local-')) {
+      Promise.resolve(apiClient.patch?.(`/notifications/${encodeURIComponent(id)}/read`)).catch(
+        () => {}
+      );
+    }
   },
 
-  addNotification: (notification) => {
+  addNotification: (notification, options = {}) => {
+    const { showBanner = true } = options;
+    const newItem = normalizeNotificationItem({
+      read: false,
+      ...notification,
+    });
     set((state) => {
-      const newItem = {
-        id: notification.id || `notif-${Date.now()}`,
-        title: notification.title,
-        message: notification.message,
-        type: notification.type || 'INFO',
-        read: false,
-        timestamp: 'Just now',
-        ...notification,
-      };
-      const updated = [newItem, ...state.notifications];
+      if (state.notifications.some((n) => n.id === newItem.id)) {
+        return state;
+      }
+      const updated = [newItem, ...state.notifications].slice(0, 100);
       return {
         notifications: updated,
         unreadCount: updated.filter((n) => !n.read).length,
+        activeBanner: showBanner ? newItem : state.activeBanner,
       };
     });
+    return newItem;
+  },
+
+  handleIncomingNotification: (payload) => {
+    if (!payload || (!payload.title && !payload.message)) return null;
+    return get().addNotification(
+      {
+        ...payload,
+        read: false,
+        timestamp: 'Just now',
+      },
+      { showBanner: true }
+    );
+  },
+
+  createNotification: (notification) => {
+    const tempId = notification?.id || `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const optimistic = get().addNotification(
+      {
+        ...notification,
+        id: tempId,
+        read: false,
+        timestamp: 'Just now',
+      },
+      { showBanner: true }
+    );
+
+    // Best-effort persist to MongoDB backend so notification survives app restarts
+    Promise.resolve(
+      apiClient.post?.('/notifications', {
+        type: optimistic.type,
+        title: optimistic.title,
+        message: optimistic.message,
+        metadata: optimistic.metadata || {},
+      })
+    )
+      .then((res) => {
+        const persisted = res?.data || res;
+        if (persisted?.id && persisted.id !== tempId) {
+          set((state) => {
+            const withoutDup = state.notifications.filter((n) => n.id !== persisted.id);
+            const replaced = withoutDup.map((n) =>
+              n.id === tempId ? normalizeNotificationItem({ ...n, ...persisted }) : n
+            );
+            return {
+              notifications: replaced,
+              unreadCount: replaced.filter((n) => !n.read).length,
+            };
+          });
+        }
+      })
+      .catch(() => {});
+
+    return optimistic;
   },
 
   resetNotifications: () => {
     set({
       notifications: DEFAULT_NOTIFICATIONS,
-      unreadCount: DEFAULT_NOTIFICATIONS.filter((n) => !n.read).length,
+      unreadCount: 0,
+      activeBanner: null,
+      isLoading: false,
     });
   },
 }));

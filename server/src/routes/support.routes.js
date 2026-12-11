@@ -3,6 +3,19 @@ const router = express.Router();
 const supportController = require('../controllers/support.controller');
 const { authenticate, optionalAuthenticate } = require('../middlewares/auth.middleware');
 
+// Tier-0 Knowledge Base & Tier-1 RAG AI Support Chatbox endpoints
+router.get('/kb', (req, res, next) => {
+  supportController.getKnowledgeBase(req, res, next);
+});
+
+router.post('/ai-chat', optionalAuthenticate, (req, res, next) => {
+  supportController.aiChat(req, res, next);
+});
+
+router.post('/triage/deflected', optionalAuthenticate, (req, res, next) => {
+  supportController.recordDeflection(req, res, next);
+});
+
 // Customer ticket endpoints (supports both authenticated travelers and booking-PIN guest inquiries)
 router.post('/tickets', optionalAuthenticate, (req, res, next) => {
   supportController.createTicket(req, res, next);

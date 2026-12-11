@@ -10,14 +10,14 @@ jest.mock('../../src/api/client', () => ({
   },
 }));
 
-describe('Frontend Test: useSupportStore (Customer Live Support & Ticket Flow)', () => {
+describe('Frontend Test: useSupportStore (Zero Sample Data, Customer Live Support & Ticket Flow)', () => {
   beforeEach(() => {
     useSupportStore.getState().resetSupport();
   });
 
-  it('RED-FE-SUP-01: creates a support ticket and stores in active tickets list', async () => {
+  it('RED-FE-SUP-01: starts with zero sample tickets, creates a real support ticket, and stores in active tickets list', async () => {
     const store = useSupportStore.getState();
-    const initialCount = store.tickets.length;
+    expect(store.tickets).toEqual([]);
 
     await store.createTicket({
       subject: 'Flight VN128 Reschedule',
@@ -27,16 +27,21 @@ describe('Frontend Test: useSupportStore (Customer Live Support & Ticket Flow)',
     });
 
     const updated = useSupportStore.getState();
-    expect(updated.tickets.length).toBe(initialCount + 1);
+    expect(updated.tickets.length).toBe(1);
     expect(updated.tickets[0].subject).toBe('Flight VN128 Reschedule');
     expect(updated.tickets[0].status).toBe('OPEN');
   });
 
-  it('RED-FE-SUP-02: appends customer message to live ticket chat thread', async () => {
-    const store = useSupportStore.getState();
-    const ticketId = store.tickets[0].id;
+  it('RED-FE-SUP-02: appends customer message to real live ticket chat thread', async () => {
+    const created = await useSupportStore.getState().createTicket({
+      subject: 'Flight Change Fee Question',
+      category: 'FLIGHT_BOOKING',
+      priority: 'MEDIUM',
+      message: 'Checking change fee policy.',
+    });
+    const ticketId = created.id;
 
-    await store.sendMessage(ticketId, 'Is there any change fee for this flight?');
+    await useSupportStore.getState().sendMessage(ticketId, 'Is there any change fee for this flight?');
 
     const messages = useSupportStore.getState().messagesByTicket[ticketId] || [];
     expect(messages.length).toBeGreaterThan(0);

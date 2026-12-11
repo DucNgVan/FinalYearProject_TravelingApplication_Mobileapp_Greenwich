@@ -42,7 +42,8 @@ const FEATURED_STAYS = [
     rating: '★ 4.9',
     price: '1,850,000 ₫',
     destination: 'Da Nang',
-    emoji: '🌊',
+    thumbnailUrl:
+      'https://images.unsplash.com/photo-1566073771259-6a8506099945?q=80&w=900&auto=format&fit=crop',
   },
   {
     id: 'featured-2',
@@ -51,7 +52,8 @@ const FEATURED_STAYS = [
     rating: '★ 4.8',
     price: '2,400,000 ₫',
     destination: 'Hoi An',
-    emoji: '🏮',
+    thumbnailUrl:
+      'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?q=80&w=900&auto=format&fit=crop',
   },
 ];
 
@@ -309,14 +311,19 @@ export default function HotelSearchScreen({ navigation }) {
                   style={[
                     styles.featuredBanner,
                     {
-                      backgroundColor: stay.id === 'featured-1' ? (mode === 'light' ? '#EBF5FF' : '#1A2E44') : (mode === 'light' ? '#F3E8FF' : '#2D1B4E'),
+                      backgroundColor: mode === 'dark' ? '#1A2E44' : '#E2E8F0',
                     },
                   ]}
                 >
+                  <Image
+                    testID={`featured-stay-img-${stay.id}`}
+                    source={{ uri: stay.thumbnailUrl }}
+                    style={styles.featuredBannerImg}
+                    resizeMode="cover"
+                  />
                   <View style={styles.featuredBadge}>
                     <Text style={styles.featuredBadgeText}>{stay.rating}</Text>
                   </View>
-                  <Text style={styles.featuredEmoji}>{stay.emoji}</Text>
                 </View>
 
                 <View style={styles.featuredBody}>
@@ -1267,17 +1274,25 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   featuredBanner: {
-    height: 80,
+    height: 118,
+    width: '100%',
+    position: 'relative',
+    overflow: 'hidden',
     padding: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
   },
+  featuredBannerImg: {
+    ...StyleSheet.absoluteFillObject,
+    width: '100%',
+    height: '100%',
+  },
   featuredBadge: {
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 10,
+    backgroundColor: 'rgba(14, 27, 44, 0.78)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
   },
   featuredBadgeText: {
     fontSize: 10,

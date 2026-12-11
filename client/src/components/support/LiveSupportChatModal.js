@@ -13,24 +13,17 @@ import {
 import { useSupportStore } from '../../stores/support.store';
 import { useThemeStore } from '../../stores/theme.store';
 import { useAuthStore } from '../../stores/auth.store';
+import { subscribeSocketEvent } from '../../realtime/chatSocket';
 
-export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001', onClose }) {
+export default function LiveSupportChatModal({ visible, ticketId = null, onClose }) {
   const { colors: themeColors, mode } = useThemeStore();
   const isDark = mode === 'dark';
   const { user } = useAuthStore();
 
-  const { tickets, messagesByTicket, sendMessage, syncTicketDetails } = useSupportStore();
-  const activeTicket = (tickets || []).find((t) => t.id === ticketId) || null;
+  const { tickets, messagesByTicket, sendMessage, syncTicketDetails, error: storeError } = useSupportStore();
+  const activeTicket = ticketId ? (tickets || []).find((t) => t.id === ticketId) || null : null;
 
-  const messages = messagesByTicket[ticketId] || [
-    {
-      id: 'm-default-1',
-      senderRole: 'ADMIN',
-      senderName: 'Alex Danvers (Support Desk)',
-      message: 'Hello! I am Alex from the Nomadix Priority Support team. How can I help you today?',
-      createdAt: 'Just now',
-    },
-  ];
+  const messages = (ticketId && messagesByTicket[ticketId]) || [];
 
   const [inputText, setInputText] = useState('');
 
@@ -42,17 +35,29 @@ export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001'
       p.catch(() => {});
     }
 
+    const unsubNotif = subscribeSocketEvent('notification:new', (evt) => {
+      if (evt?.type === 'SUPPORT' && (!evt?.metadata?.ticketId || evt.metadata.ticketId === ticketId)) {
+        const synced = syncTicketDetails(ticketId);
+        if (synced && typeof synced.catch === 'function') synced.catch(() => {});
+      }
+    });
+
     if (process.env.NODE_ENV !== 'test') {
       const interval = setInterval(() => {
         const poll = syncTicketDetails(ticketId);
         if (poll && typeof poll.catch === 'function') {
           poll.catch(() => {});
         }
-      }, 3000);
-      return () => clearInterval(interval);
+      }, 6000);
+      return () => {
+        unsubNotif?.();
+        clearInterval(interval);
+      };
     }
-    return undefined;
+    return () => unsubNotif?.();
   }, [visible, ticketId]);
+
+  if (!visible || !ticketId) return null;
 
   const handleSend = () => {
     if (!inputText.trim()) return;
@@ -61,7 +66,7 @@ export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001'
     setInputText('');
   };
 
-  const agentDisplayName = activeTicket?.assignedAgent || 'Alex Danvers';
+  const agentDisplayName = activeTicket?.assignedAgent || 'Nomadix Support Desk';
   const agentInitials = agentDisplayName
     .split(' ')
     .map((w) => w[0])
@@ -172,6 +177,13 @@ export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001'
 
             {/* Messages Scroll View */}
             <ScrollView style={styles.messagesList} showsVerticalScrollIndicator={false}>
+              {messages.length === 0 ? (
+                <View style={{ paddingVertical: 28, alignItems: 'center' }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textMuted, textAlign: 'center' }}>
+                    Your ticket is in the priority queue. A Nomadix specialist will respond here shortly — you will also receive a live notification.
+                  </Text>
+                </View>
+              ) : null}
               {messages.map((item, idx) => {
                 const isUser = item.senderRole === 'USER';
                 return (
@@ -228,6 +240,12 @@ export default function LiveSupportChatModal({ visible, ticketId = 'ticket-1001'
                 );
               })}
             </ScrollView>
+
+            {storeError ? (
+              <View style={{ paddingHorizontal: 16, paddingVertical: 6, backgroundColor: 'rgba(239,68,68,0.1)' }}>
+                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#EF4444' }}>{storeError}</Text>
+              </View>
+            ) : null}
 
             {/* Bottom Message Input Bar */}
             <View
