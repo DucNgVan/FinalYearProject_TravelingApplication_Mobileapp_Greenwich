@@ -48,4 +48,37 @@ describe('TD-126 RED: Production Deploy Readiness (Docker / Render / EAS / Uploa
     expect(eas.build?.preview?.env?.EXPO_PUBLIC_API_URL).toBeTruthy();
     expect(eas.build?.production?.env?.EXPO_PUBLIC_API_URL).toBeTruthy();
   });
+
+  test('RED-DEPLOY-04: Mobile EAS/App configs point to live Render API, declare iOS/Android photo permissions & real PNG icons, and render.yaml includes Web OAuth vars', () => {
+    const eas = JSON.parse(fs.readFileSync(path.join(rootDir, 'client', 'eas.json'), 'utf8'));
+    expect(eas.build?.preview?.env?.EXPO_PUBLIC_API_URL).toBe(
+      'https://nomadix-api-yz9y.onrender.com/api/v1'
+    );
+    expect(eas.build?.production?.env?.EXPO_PUBLIC_API_URL).toBe(
+      'https://nomadix-api-yz9y.onrender.com/api/v1'
+    );
+
+    const appJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'client', 'app.json'), 'utf8'));
+    expect(appJson.expo?.extra?.eas?.projectId).not.toBe('nomadix-fyp-greenwich-2026');
+    expect(appJson.expo?.ios?.infoPlist?.NSPhotoLibraryUsageDescription).toBeTruthy();
+    expect(appJson.expo?.ios?.infoPlist?.ITSAppUsesNonExemptEncryption).toBe(false);
+    expect(appJson.expo?.android?.permissions).toContain('READ_MEDIA_IMAGES');
+    expect(appJson.expo?.icon).toBe('./assets/icon.png');
+    expect(appJson.expo?.splash?.image).toBe('./assets/splash-icon.png');
+    expect(appJson.expo?.android?.adaptiveIcon?.foregroundImage).toBe('./assets/adaptive-icon.png');
+
+    const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    for (const assetName of ['icon.png', 'adaptive-icon.png', 'splash-icon.png']) {
+      const assetPath = path.join(rootDir, 'client', 'assets', assetName);
+      expect(fs.existsSync(assetPath)).toBe(true);
+      const header = fs.readFileSync(assetPath).subarray(0, 8);
+      expect(header.equals(pngSignature)).toBe(true);
+    }
+
+    const renderYaml = fs.readFileSync(path.join(rootDir, 'render.yaml'), 'utf8');
+    expect(renderYaml).toContain('key: GOOGLE_WEB_CLIENT_ID');
+    expect(renderYaml).toContain('key: GOOGLE_WEB_CLIENT_SECRET');
+    expect(renderYaml).toContain('key: WEB_APP_URL');
+    expect(renderYaml).toContain('key: VITE_GOOGLE_CLIENT_ID');
+  });
 });

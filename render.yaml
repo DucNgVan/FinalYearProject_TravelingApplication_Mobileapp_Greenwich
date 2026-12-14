@@ -4,7 +4,7 @@ services:
     runtime: docker
     dockerfilePath: ./server/Dockerfile
     dockerContext: ./server
-    plan: starter
+    plan: free
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
@@ -36,6 +36,12 @@ services:
       - key: OPENTRIPMAP_API_KEY
         sync: false
       - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_WEB_CLIENT_ID
+        sync: false
+      - key: GOOGLE_WEB_CLIENT_SECRET
+        sync: false
+      - key: WEB_APP_URL
         sync: false
       - key: R2_ACCOUNT_ID
         sync: false
@@ -89,7 +95,11 @@ services:
         source: /*
         destination: /index.html
     envVars:
+      - key: VITE_API_URL
+        sync: false
       - key: VITE_API_BASE_URL
         sync: false
       - key: VITE_MAPBOX_TOKEN
+        sync: false
+      - key: VITE_GOOGLE_CLIENT_ID
         sync: false
