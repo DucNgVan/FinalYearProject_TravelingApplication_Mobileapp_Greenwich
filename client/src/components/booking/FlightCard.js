@@ -42,6 +42,17 @@ const formatCurrency = (priceObj) => {
   return amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',') + ' ₫';
 };
 
+const normalizeEnglishFlightCopy = (text) => {
+  if (!text || typeof text !== 'string') return text;
+  return text
+    .replace(/kiện ký gửi/gi, 'checked bag')
+    .replace(/ký gửi/gi, 'checked')
+    .replace(/kiện xách tay/gi, 'carry-on')
+    .replace(/xách tay/gi, 'carry-on')
+    .replace(/Tự chuyển hành lý\s*\(Thủ công\)/gi, 'Self-transfer baggage (Manual)')
+    .replace(/Chuyển hành lý tự động/gi, 'Automatic baggage transfer');
+};
+
 export default function FlightCard({ flight, onSelect, testID }) {
   const { mode, colors: themeColors } = useThemeStore();
   const isDark = mode === 'dark';
@@ -54,7 +65,9 @@ export default function FlightCard({ flight, onSelect, testID }) {
   const carrierCode = (flight.airlineCode || (flight.flightNumber ? flight.flightNumber.slice(0, 2) : 'VN')).toUpperCase();
   const aircraft = flight.aircraft || (flight.flightNumber?.includes('VN-0240') ? 'Airbus A350-900' : 'Airbus A321');
   const logoUri = flight.airlineLogo || `https://images.kiwi.com/airlines/64x64/${carrierCode}.png`;
-  const baggageText = flight.baggageSummary || '1 checked bag (20kg) • 1 carry-on (7kg)';
+  const baggageText = normalizeEnglishFlightCopy(
+    flight.baggageSummary || '1 checked bag (20kg) • 1 carry-on (7kg)'
+  );
 
   // Format departure / arrival times
   const depTime = flight.departureTime
@@ -96,7 +109,12 @@ export default function FlightCard({ flight, onSelect, testID }) {
   const isVnd = flight.price?.currency === 'VND' || (typeof flight.price?.amount === 'number' && flight.price.amount >= 1000) || (typeof flight.price === 'number' && flight.price >= 1000);
 
   const baggageTransferText = !isDirect
-    ? flight.baggageTransfer || (flight.baggageTransferType === 'manual' ? '⚠️ Self-transfer baggage' : '🔄 Automatic baggage transfer')
+    ? normalizeEnglishFlightCopy(
+        flight.baggageTransfer ||
+          (flight.baggageTransferType === 'manual'
+            ? 'Self-transfer baggage (Manual)'
+            : 'Automatic baggage transfer')
+      )
     : null;
 
   const styles = getStyles(themeColors, isDark);

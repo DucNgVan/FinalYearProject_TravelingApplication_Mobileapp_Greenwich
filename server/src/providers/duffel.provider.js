@@ -219,8 +219,8 @@ class DuffelProvider {
       const checkedBags = baggages.filter((b) => b.type === 'checked');
       const carryOnBags = baggages.filter((b) => b.type === 'carry_on');
       const baggageSummary = checkedBags.length > 0
-        ? `${checkedBags.length} kiện ký gửi (${checkedBags.length * 20}kg) • ${carryOnBags.length || 1} kiện xách tay (7kg)`
-        : '1 kiện xách tay (7kg)';
+        ? `${checkedBags.length} checked bag${checkedBags.length > 1 ? 's' : ''} (${checkedBags.length * 20}kg) • ${carryOnBags.length || 1} carry-on (7kg)`
+        : '1 carry-on (7kg)';
 
       return {
         id: offer.id,
@@ -246,7 +246,7 @@ class DuffelProvider {
         durationMinutes: this._parseDuration(slice.duration),
         stops: Math.max(0, segments.length - 1),
         baggageTransfer: segments.length > 1
-          ? (offer.is_self_transfer ? 'Tự chuyển hành lý (Thủ công)' : 'Chuyển hành lý tự động')
+          ? (offer.is_self_transfer ? 'Self-transfer baggage (Manual)' : 'Automatic baggage transfer')
           : null,
         baggageTransferType: segments.length > 1
           ? (offer.is_self_transfer ? 'manual' : 'automatic')

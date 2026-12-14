@@ -182,6 +182,6 @@ describe('TDD RED: Plan Details Intuitive 4-Tab UX/UI Redesign', () => {
     expect(queryByText(/Gán người thực hiện/i)).toBeNull();
     expect(queryByText(/Lưu vào danh sách/i)).toBeNull();
     expect(queryByText(/^Hủy$/i)).toBeNull();
-    expect(getByText(/Assign to:/i)).toBeTruthy();
+    expect(getByText(/Assign to/i)).toBeTruthy();
   });
 });

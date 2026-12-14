@@ -134,23 +134,65 @@ router.get('/:tripId/chat', authenticate, async (req, res, next) => {
 router.post('/:tripId/chat', authenticate, async (req, res, next) => {
   try {
     const { tripId } = req.params;
-    const content = String(req.body?.content || '').trim();
-    if (!content) {
+    const rawType = String(req.body?.type || req.body?.messageType || 'TEXT').trim().toUpperCase();
+    const allowedTypes = new Set(['TEXT', 'IMAGE', 'LOCATION', 'LOCATION_CARD']);
+    const msgType = allowedTypes.has(rawType) ? rawType : 'TEXT';
+    const rawAttachment = req.body?.attachment && typeof req.body.attachment === 'object'
+      ? { ...req.body.attachment }
+      : null;
+
+    if (msgType === 'IMAGE' && !rawAttachment?.url && req.body?.mediaUrl) {
+      if (rawAttachment) rawAttachment.url = req.body.mediaUrl;
+    }
+
+    let content = String(req.body?.content || '').trim();
+    if (msgType === 'TEXT' && !content) {
       const err = new Error('Message content is required');
       err.statusCode = 400;
       err.code = 'VALIDATION_ERROR';
       throw err;
+    }
+    if (msgType === 'IMAGE') {
+      const photoUrl = rawAttachment?.url || req.body?.mediaUrl;
+      if (!photoUrl) {
+        const err = new Error('Photo attachment URL is required for IMAGE messages');
+        err.statusCode = 400;
+        err.code = 'VALIDATION_ERROR';
+        throw err;
+      }
+      if (!content) content = 'Shared a photo';
+    }
+    if (msgType === 'LOCATION' || msgType === 'LOCATION_CARD') {
+      const lat = Number(rawAttachment?.lat);
+      const lng = Number(rawAttachment?.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        const err = new Error('Valid GPS coordinates (lat, lng) are required for LOCATION messages');
+        err.statusCode = 400;
+        err.code = 'VALIDATION_ERROR';
+        throw err;
+      }
+      if (!content) {
+        content = rawAttachment?.placeName
+          ? `Shared location: ${rawAttachment.placeName}`
+          : `Shared GPS location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+      }
     }
 
     const { trip, participantIds, userId } = await authorizeSquadMember(req, tripId);
     const conv = await loadOrCreateTripChat(tripId, trip, participantIds);
 
     let senderName = req.body?.senderName || req.user?.fullName || null;
-    if (!senderName) {
-      try {
-        const userRec = await userRepository.findById(userId);
-        senderName = userRec?.full_name || req.user?.email?.split('@')[0] || 'Squad Member';
-      } catch (_) {
+    let senderAvatarUrl = req.body?.senderAvatarUrl || null;
+    try {
+      const userRec = await userRepository.findById(userId);
+      if (!senderName) {
+        senderName = userRec?.full_name || userRec?.fullName || req.user?.email?.split('@')[0] || 'Squad Member';
+      }
+      if (!senderAvatarUrl) {
+        senderAvatarUrl = userRec?.avatar_url || userRec?.avatarUrl || null;
+      }
+    } catch (_) {
+      if (!senderName) {
         senderName = req.user?.email?.split('@')[0] || 'Squad Member';
       }
     }
@@ -160,8 +202,10 @@ router.post('/:tripId/chat', authenticate, async (req, res, next) => {
       conversationId: conv.id,
       senderId: userId,
       senderName,
-      type: 'TEXT',
+      senderAvatarUrl,
+      type: msgType,
       content,
+      attachment: rawAttachment,
       readBy: [userId],
       createdAt: new Date().toISOString(),
     };
@@ -213,11 +257,26 @@ router.post('/:tripId/chat', authenticate, async (req, res, next) => {
 
     const recipients = (participantIds || []).filter((uid) => String(uid) !== String(userId));
     if (recipients.length > 0) {
+      const previewMessage =
+        msgType === 'IMAGE'
+          ? `Sent a photo${content && content !== 'Shared a photo' ? `: ${content}` : ''}`
+          : msgType === 'LOCATION' || msgType === 'LOCATION_CARD'
+          ? content
+          : content.slice(0, 140);
+
       await notificationService.notifyMany(recipients, {
         type: 'CHAT',
-        title: `${senderName} · ${trip.title || 'Squad Chat'}`,
-        message: content.slice(0, 140),
-        metadata: { tripId, conversationId: conv.id, senderId: userId, messageId: message.id },
+        title: `${senderName} · ${trip?.title || 'Squad Chat'}`,
+        message: previewMessage.slice(0, 140),
+        metadata: {
+          tripId,
+          conversationId: conv.id,
+          senderId: userId,
+          senderName,
+          senderAvatarUrl,
+          messageId: message.id,
+          messageType: msgType,
+        },
       });
     }
 

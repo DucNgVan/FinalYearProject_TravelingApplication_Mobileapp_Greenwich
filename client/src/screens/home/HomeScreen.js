@@ -60,7 +60,18 @@ const GPS_WEATHER_DATA = {
   ],
 };
 
-export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
+const normalizeSearchText = (val) =>
+  String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u0110\u0111]/g, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const EXACT_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export default function HomeScreen({ onNavigateTab, onOpenProfile, onSelectNotification }) {
   const { colors: themeColors, mode } = useThemeStore();
   const { user } = useAuthStore();
   const trips = useItineraryStore((state) => state.trips) || [];
@@ -144,8 +155,66 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
     }
   };
 
+  const [emailSearchApplied, setEmailSearchApplied] = useState(false);
+
+  const handleBlueprintSearchSubmit = () => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      if (emailSearchApplied && typeof fetchBlueprints === 'function') {
+        setEmailSearchApplied(false);
+        fetchBlueprints();
+      }
+      return;
+    }
+    if (EXACT_EMAIL_REGEX.test(trimmed) && typeof fetchBlueprints === 'function') {
+      setEmailSearchApplied(true);
+      fetchBlueprints({ q: trimmed });
+    }
+  };
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed && emailSearchApplied && typeof fetchBlueprints === 'function') {
+      setEmailSearchApplied(false);
+      fetchBlueprints();
+      return undefined;
+    }
+    if (EXACT_EMAIL_REGEX.test(trimmed) && typeof fetchBlueprints === 'function') {
+      const timer = setTimeout(() => {
+        setEmailSearchApplied(true);
+        fetchBlueprints({ q: trimmed });
+      }, 300);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [searchQuery]);
+
+  const exploreCityChips = (() => {
+    const defaults = ['ALL', 'Da Nang', 'Ha Noi', 'Ho Chi Minh City', 'Phu Quoc', 'Da Lat', 'Hoi An'];
+    const seen = new Set(defaults.map((c) => normalizeSearchText(c).replace(/\s+/g, '')));
+    const combined = [...defaults];
+    for (const bp of blueprints || []) {
+      const rawCity = String(bp?.destinationCity || '').trim();
+      if (!rawCity) continue;
+      const key = normalizeSearchText(rawCity).replace(/\s+/g, '');
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        combined.push(rawCity);
+      }
+    }
+    return combined;
+  })();
+
   const filteredBlueprints = (() => {
-    const q = searchQuery.trim().toLowerCase();
+    const rawQ = searchQuery.trim();
+    const isEmailInput = rawQ.includes('@');
+    const isExactEmail = EXACT_EMAIL_REGEX.test(rawQ);
+    const normQ = !isEmailInput ? normalizeSearchText(rawQ) : '';
+    const compactQ = normQ.replace(/\s+/g, '');
+    const normCity = selectedCity !== 'ALL' ? normalizeSearchText(selectedCity) : '';
+    const compactCity = normCity.replace(/\s+/g, '');
+
     return blueprints.filter((bp) => {
       if (reportedBlueprintIds.has(bp.id)) {
         return false;
@@ -156,15 +225,32 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
       if (selectedPace !== 'ALL' && String(bp.tripPace || 'BALANCED').toUpperCase() !== selectedPace) {
         return false;
       }
-      if (
-        selectedCity !== 'ALL' &&
-        !String(bp.destinationCity || '').toLowerCase().includes(selectedCity.toLowerCase())
-      ) {
+      if (normCity) {
+        const destNorm = normalizeSearchText(bp.destinationCity || '');
+        const titleNorm = normalizeSearchText(bp.title || '');
+        const destCompact = destNorm.replace(/\s+/g, '');
+        const titleCompact = titleNorm.replace(/\s+/g, '');
+        const cityMatched =
+          destNorm.includes(normCity) ||
+          titleNorm.includes(normCity) ||
+          (compactCity.length >= 3 && (destCompact.includes(compactCity) || titleCompact.includes(compactCity)));
+        if (!cityMatched) return false;
+      }
+      if (isEmailInput && !isExactEmail) {
+        // Strict email privacy: never return partial email prefix matches
         return false;
       }
-      if (q) {
-        const hay = `${bp.title || ''} ${bp.destinationCity || ''} ${bp.country || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (normQ) {
+        const stopNames = (bp.days || [])
+          .flatMap((d) => (d.items || []).map((it) => it.name || it.title || ''))
+          .join(' ');
+        const hay = normalizeSearchText(
+          `${bp.title || ''} ${bp.destinationCity || ''} ${bp.country || ''} ${bp.author?.displayName || ''} ${stopNames}`
+        );
+        const hayCompact = hay.replace(/\s+/g, '');
+        if (!hay.includes(normQ) && !(compactQ.length >= 3 && hayCompact.includes(compactQ))) {
+          return false;
+        }
       }
       return true;
     });
@@ -389,7 +475,10 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
             testID="blueprint-search-input"
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder="Search destination or itinerary..."
+            onSubmitEditing={handleBlueprintSearchSubmit}
+            returnKeyType="search"
+            autoCapitalize="none"
+            placeholder="Search city, plan, or exact email..."
             placeholderTextColor={textMuted}
             style={{ flex: 1, fontSize: 13.5, color: textColor }}
           />
@@ -454,12 +543,12 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
           contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
           style={{ marginBottom: 14 }}
         >
-          {['ALL', 'Da Nang', 'Ha Noi', 'Ho Chi Minh City', 'Phu Quoc', 'Da Lat', 'Hoi An'].map((city) => {
+          {exploreCityChips.map((city) => {
             const active = selectedCity === city;
             return (
               <TouchableOpacity
                 key={city}
-                testID={`blueprint-city-chip-${city.toLowerCase().replace(/\s+/g, '-')}`}
+                testID={`blueprint-city-chip-${normalizeSearchText(city).replace(/\s+/g, '-')}`}
                 onPress={() => setSelectedCity(city)}
                 activeOpacity={0.8}
                 style={{
@@ -963,34 +1052,8 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
                     {bp.title}
                   </Text>
 
-                  {/* Privacy Trust, Verified Anonymized Expense Reference & Forks Strip */}
+                  {/* Verified Anonymized Expense Reference & Forks Strip (Privacy Status Pill Hidden per UX Spec) */}
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <View
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 5,
-                        paddingHorizontal: 9,
-                        paddingVertical: 4,
-                        borderRadius: 99,
-                        backgroundColor: isDark ? 'rgba(16,185,129,0.16)' : '#ECFDF5',
-                      }}
-                    >
-                      <LucideIcon
-                        name={hasSelectedPhotos ? 'shield-check' : 'lock'}
-                        size={11}
-                        color="#10B981"
-                      />
-                      <Text
-                        testID={`blueprint-privacy-badge-${bp.id}`}
-                        style={{ fontSize: 11, fontWeight: '700', color: '#059669' }}
-                      >
-                        {hasSelectedPhotos
-                          ? 'Selected Place Photos Only'
-                          : 'Route Only · Photos Hidden'}
-                      </Text>
-                    </View>
-
                     {expenseSummary?.isVerifiedActualSpend ? (
                       <View
                         testID={`blueprint-verified-expense-${bp.id}`}
@@ -1144,11 +1207,11 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
                     </View>
                   )}
 
-                  {/* Primary Action CTA: Fork & Remix with AI */}
+                  {/* Primary Action CTA: Use This Plan */}
                   <TouchableOpacity
                     testID={`blueprint-fork-remix-btn-${bp.id}`}
                     accessibilityRole="button"
-                    accessibilityLabel={`Fork and remix ${bp.title} with AI`}
+                    accessibilityLabel={`Use this plan ${bp.title}`}
                     disabled={isForkingBlueprint}
                     onPress={() => handleForkBlueprint(bp)}
                     activeOpacity={0.85}
@@ -1164,7 +1227,7 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
                   >
                     <LucideIcon name="copy" size={15} color={isDark ? '#0E1B2C' : '#FFFFFF'} />
                     <Text style={{ fontSize: 13.5, fontWeight: '800', color: isDark ? '#0E1B2C' : '#FFFFFF' }}>
-                      {isForkingBlueprint ? 'Remixing with AI...' : 'Fork & Remix with AI'}
+                      {isForkingBlueprint ? 'Preparing your plan...' : 'Use This Plan'}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -1891,6 +1954,7 @@ export default function HomeScreen({ onNavigateTab, onOpenProfile }) {
         <NotificationModal
           visible={true}
           onClose={() => setNotifModalVisible(false)}
+          onSelectNotification={onSelectNotification}
         />
       )}
 

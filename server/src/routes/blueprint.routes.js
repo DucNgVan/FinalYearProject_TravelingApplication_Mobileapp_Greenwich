@@ -11,6 +11,7 @@ router.get('/', optionalAuthenticate, async (req, res, next) => {
     const data = await blueprintService.listPublicBlueprints({
       city: req.query.city || '',
       pace: req.query.pace || '',
+      q: req.query.q || '',
       viewerId,
     });
     return res.status(200).json({ success: true, data });

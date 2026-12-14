@@ -61,7 +61,7 @@ export default function AchievementBadgesGrid({
   isDark = false,
   frameColor = '#10B981',
   testID = 'profile-badges-showcase',
-  emptyText = 'Finish journeys with photos to unlock verified city stamps, or share plans (+150 XP) to earn Level Milestones.',
+  emptyText = 'Finish journeys with photos or share plans (+150 XP) to unlock verified achievements.',
   style,
 }) {
   const list = Array.isArray(badges) ? badges : [];
@@ -97,7 +97,7 @@ export default function AchievementBadgesGrid({
           </View>
           <View>
             <Text style={[styles.headerTitle, { color: textColor }]}>
-              Achievements &amp; City Stamps
+              Achievements
             </Text>
             <Text style={[styles.headerSub, { color: textMuted }]}>
               Verified explorer milestones

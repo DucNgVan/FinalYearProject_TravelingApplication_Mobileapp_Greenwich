@@ -1276,6 +1276,13 @@ class SocialService {
 
     const recipients = (conv.participants || []).filter((id) => String(id) !== String(senderId));
     if (recipients.length > 0) {
+      let senderAvatarUrl = msg.senderAvatarUrl || null;
+      if (!senderAvatarUrl) {
+        try {
+          const senderRec = await userRepository.findById(senderId);
+          senderAvatarUrl = senderRec?.avatar_url || senderRec?.avatarUrl || null;
+        } catch (_) {}
+      }
       const preview =
         msg.content && msg.content.trim()
           ? msg.content.trim().slice(0, 120)
@@ -1288,7 +1295,13 @@ class SocialService {
         type: 'CHAT',
         title: `New message from ${msg.senderName}`,
         message: preview,
-        metadata: { conversationId, senderId, messageId: msg.id },
+        metadata: {
+          conversationId,
+          senderId,
+          senderName: msg.senderName,
+          senderAvatarUrl,
+          messageId: msg.id,
+        },
       });
     }
 

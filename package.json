@@ -3,9 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "dev:web": "cd web && npm run dev",
+    "build:web": "cd web && npm run build",
+    "test:web": "cd web && npm test",
     "test:server": "cd server && npm test",
     "test:client": "cd client && npm test",
     "test:e2e": "cd e2e && npx e2e run",
-    "test:all": "npm run test:server && npm run test:client && npm run test:e2e"
+    "test:all": "npm run test:server && npm run test:client && npm run test:web && npm run test:e2e"
   }
 }

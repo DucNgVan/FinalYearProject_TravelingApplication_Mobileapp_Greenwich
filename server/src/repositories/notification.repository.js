@@ -1,8 +1,9 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
-const { UserNotificationModel } = require('../models/community.model');
+const { UserNotificationModel, UserPushTokenModel } = require('../models/community.model');
 
 const memoryNotifications = [];
+const memoryPushTokens = new Map(); // token -> { userId, token, platform, deviceName, updatedAt }
 
 function isMongoReady() {
   return mongoose.connection && mongoose.connection.readyState === 1;
@@ -115,8 +116,89 @@ class NotificationRepository {
     return true;
   }
 
+  async upsertPushToken({ userId, token, platform = 'unknown', deviceName = '' }) {
+    const cleanToken = String(token || '').trim();
+    const record = {
+      userId: String(userId),
+      token: cleanToken,
+      platform: ['ios', 'android', 'web'].includes(String(platform).toLowerCase())
+        ? String(platform).toLowerCase()
+        : 'unknown',
+      deviceName: String(deviceName || '').trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (isMongoReady() && UserPushTokenModel) {
+      try {
+        const doc = await UserPushTokenModel.findOneAndUpdate(
+          { token: cleanToken },
+          { $set: record },
+          { upsert: true, new: true }
+        ).lean();
+        return {
+          userId: String(doc.userId),
+          token: doc.token,
+          platform: doc.platform,
+          deviceName: doc.deviceName || '',
+          updatedAt: doc.updatedAt,
+        };
+      } catch (_) {
+        // Fallback to memory map
+      }
+    }
+
+    memoryPushTokens.set(cleanToken, record);
+    return { ...record };
+  }
+
+  async removePushToken({ userId, token }) {
+    const cleanToken = String(token || '').trim();
+    const uid = String(userId);
+    let removed = false;
+
+    if (isMongoReady() && UserPushTokenModel) {
+      try {
+        const res = await UserPushTokenModel.deleteOne({ userId: uid, token: cleanToken });
+        removed = Boolean(res?.deletedCount > 0);
+      } catch (_) {
+        // Fallback to memory map
+      }
+    }
+
+    const existing = memoryPushTokens.get(cleanToken);
+    if (existing && existing.userId === uid) {
+      memoryPushTokens.delete(cleanToken);
+      removed = true;
+    }
+
+    return removed;
+  }
+
+  async listPushTokensByUser(userId) {
+    const uid = String(userId);
+    if (isMongoReady() && UserPushTokenModel) {
+      try {
+        const docs = await UserPushTokenModel.find({ userId: uid }).lean();
+        return docs.map((d) => ({
+          userId: String(d.userId),
+          token: d.token,
+          platform: d.platform || 'unknown',
+          deviceName: d.deviceName || '',
+          updatedAt: d.updatedAt,
+        }));
+      } catch (_) {
+        // Fallback to memory map
+      }
+    }
+
+    return Array.from(memoryPushTokens.values())
+      .filter((t) => t.userId === uid)
+      .map((t) => ({ ...t }));
+  }
+
   clearMemory() {
     memoryNotifications.length = 0;
+    memoryPushTokens.clear();
   }
 }
 

@@ -6,6 +6,7 @@ const {
   validate,
   registerSchema,
   loginSchema,
+  refreshTokenSchema,
   googleAuthSchema,
   updateProfileSchema,
   sendOtpSchema,
@@ -29,6 +30,21 @@ router.post('/register', validate(registerSchema), (req, res, next) => {
 
 router.post('/login', validate(loginSchema), (req, res, next) => {
   authController.login(req, res, next);
+});
+
+router.post('/refresh', validate(refreshTokenSchema), (req, res, next) => {
+  authController.refreshToken(req, res, next);
+});
+
+router.get('/google/config', (req, res) => {
+  const clientId = String(process.env.GOOGLE_WEB_CLIENT_ID || '').trim();
+  return res.status(200).json({
+    success: true,
+    data: {
+      clientId,
+      configured: Boolean(clientId),
+    },
+  });
 });
 
 router.post('/google', validate(googleAuthSchema), (req, res, next) => {

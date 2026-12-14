@@ -237,11 +237,18 @@ class ItineraryService {
     }
 
     if (trip.visibility === 'PRIVATE') {
-      const isMember = trip.collaborators?.some(
+      const myMember = trip.collaborators?.find(
         (c) => String(c.userId) === String(userId) && c.status !== 'DECLINED'
       );
-      if (!isMember) {
+      if (!myMember) {
         throw createHttpError(403, 'FORBIDDEN', 'You do not have permission to view this itinerary');
+      }
+      if (myMember.status === 'PENDING' && myMember.joinSource === 'JOIN_REQUEST') {
+        throw createHttpError(
+          403,
+          'PENDING_OWNER_APPROVAL',
+          'Your join request is waiting for the trip owner to approve'
+        );
       }
     }
 
@@ -330,6 +337,7 @@ class ItineraryService {
         ...nextCollaborators[existingIndex],
         role,
         status: 'PENDING',
+        joinSource: 'OWNER_INVITE',
         email: targetEmail || nextCollaborators[existingIndex].email || '',
         fullName: targetFullName || nextCollaborators[existingIndex].fullName || '',
         avatarUrl: targetAvatarUrl || nextCollaborators[existingIndex].avatarUrl || null,
@@ -342,6 +350,7 @@ class ItineraryService {
         avatarUrl: targetAvatarUrl,
         role,
         status: 'PENDING',
+        joinSource: 'OWNER_INVITE',
         joinedAt: new Date(),
       });
     }
@@ -396,6 +405,13 @@ class ItineraryService {
       const caller = nextCollaborators.find((c) => String(c.userId) === String(callerUserId));
       const isSelf = String(callerUserId) === String(targetUserId);
       const isOwner = caller && caller.role === 'OWNER';
+      if (member.joinSource === 'JOIN_REQUEST' && status === 'ACCEPTED' && !isOwner) {
+        throw createHttpError(
+          403,
+          'OWNER_APPROVAL_REQUIRED',
+          'Only the trip owner can approve join requests'
+        );
+      }
       if (!isSelf && !isOwner) {
         throw createHttpError(
           403,
@@ -466,7 +482,16 @@ class ItineraryService {
 
     if (existingIndex >= 0 && nextCollaborators[existingIndex].status === 'ACCEPTED') {
       const hydrated = await this.hydrateTrip(trip);
-      return { itinerary: hydrated, alreadyMember: true };
+      return { itinerary: hydrated, alreadyMember: true, pendingApproval: false };
+    }
+
+    if (
+      existingIndex >= 0 &&
+      nextCollaborators[existingIndex].status === 'PENDING' &&
+      nextCollaborators[existingIndex].joinSource === 'JOIN_REQUEST'
+    ) {
+      const hydrated = await this.hydrateTrip(trip);
+      return { itinerary: hydrated, alreadyMember: false, pendingApproval: true };
     }
 
     let userProfile = null;
@@ -476,13 +501,15 @@ class ItineraryService {
       userProfile = null;
     }
 
+    // Both Share Link & Invite Code require Owner approval (status: PENDING, joinSource: JOIN_REQUEST)
     if (existingIndex >= 0) {
       nextCollaborators[existingIndex] = {
         ...nextCollaborators[existingIndex],
         email: userProfile?.email || nextCollaborators[existingIndex].email || '',
         fullName: userProfile?.full_name || nextCollaborators[existingIndex].fullName || '',
         avatarUrl: userProfile?.avatar_url || nextCollaborators[existingIndex].avatarUrl || null,
-        status: 'ACCEPTED',
+        status: 'PENDING',
+        joinSource: 'JOIN_REQUEST',
         joinedAt: new Date(),
       };
     } else {
@@ -492,7 +519,8 @@ class ItineraryService {
         fullName: userProfile?.full_name || '',
         avatarUrl: userProfile?.avatar_url || null,
         role: 'EDITOR',
-        status: 'ACCEPTED',
+        status: 'PENDING',
+        joinSource: 'JOIN_REQUEST',
         joinedAt: new Date(),
       });
     }
@@ -505,27 +533,28 @@ class ItineraryService {
     });
 
     const hydrated = await this.hydrateTrip(updated);
+    const ownerIds = nextCollaborators
+      .filter((c) => c.role === 'OWNER' && c.userId)
+      .map((c) => String(c.userId));
     emitTripUpdate({
       tripId,
-      eventType: 'COLLABORATOR_JOINED',
-      participantIds: getTripParticipantIds(hydrated),
+      eventType: 'COLLABORATOR_JOIN_REQUESTED',
+      participantIds: [...new Set([...ownerIds, String(callerUserId)])],
       actorUserId: callerUserId,
     });
     try {
-      const recipients = getTripParticipantIds(hydrated).filter(
-        (uid) => String(uid) !== String(callerUserId)
-      );
+      const recipients = ownerIds.filter((uid) => String(uid) !== String(callerUserId));
       if (recipients.length > 0) {
         const joinerName = userProfile?.full_name || userProfile?.email || 'A traveler';
         await notificationService.notifyMany(recipients, {
           type: 'TRIP',
-          title: 'New Squad Member Joined',
-          message: `${joinerName} joined "${hydrated.title || 'Travel Plan'}" via invite code.`,
-          metadata: { tripId, joinedUserId: callerUserId },
+          title: 'Join Request Pending Approval',
+          message: `${joinerName} requested to join "${hydrated.title || 'Travel Plan'}". Open Manage to approve or reject.`,
+          metadata: { tripId, requesterId: callerUserId, action: 'APPROVE_JOIN' },
         });
       }
     } catch (_) {}
-    return { itinerary: hydrated, alreadyMember: false };
+    return { itinerary: hydrated, alreadyMember: false, pendingApproval: true };
   }
 
   async updateCollaboratorRole(itineraryId, callerUserId, targetUserId, role) {
@@ -875,11 +904,26 @@ class ItineraryService {
       throw createHttpError(400, 'VALIDATION_ERROR', 'Packing item title is required');
     }
 
+    const rawAssignees = Array.isArray(itemData?.assignees)
+      ? [...new Set(itemData.assignees.map((a) => String(a || '').trim()).filter(Boolean))]
+      : [];
+    const formattedAssignee =
+      rawAssignees.length > 0
+        ? rawAssignees.join(', ')
+        : String(itemData?.assignee || 'All Squad').trim() || 'All Squad';
+    const normalizedAssignees =
+      rawAssignees.length > 0
+        ? rawAssignees
+        : formattedAssignee === 'All Squad'
+        ? ['All Squad']
+        : formattedAssignee.split(',').map((s) => s.trim()).filter(Boolean);
+
     const newItem = {
       id: itemData.id || `pck-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       title: cleanTitle,
       category: itemData.category || 'General',
-      assignee: itemData.assignee || 'All Squad',
+      assignee: formattedAssignee,
+      assignees: normalizedAssignees,
       checked: !!itemData.checked,
       createdAt: new Date().toISOString(),
     };

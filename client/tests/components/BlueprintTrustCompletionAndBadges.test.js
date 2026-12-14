@@ -291,20 +291,16 @@ describe('TD-108 Frontend RED: Remove Explore Hero, Blueprint Author Trust & Lev
       <HomeScreen onNavigateTab={jest.fn()} onOpenProfile={jest.fn()} />
     );
 
-    // 1. Horizontal swipeable peek carousel with both real photos rendered
+    // 1. Horizontal swipeable peek carousel with both real photos rendered (privacy status pill hidden per TD-127)
     const carousel = getByTestId('blueprint-traveler-carousel-bp-td112-carousel');
     expect(carousel.props.horizontal).toBe(true);
     expect(getByTestId('blueprint-traveler-slide-bp-td112-carousel-0')).toBeTruthy();
     expect(getByTestId('blueprint-traveler-slide-bp-td112-carousel-1')).toBeTruthy();
-    expect(getByTestId('blueprint-privacy-badge-bp-td112-carousel').props.children).toBe(
-      'Selected Place Photos Only'
-    );
+    expect(queryByTestId('blueprint-privacy-badge-bp-td112-carousel')).toBeNull();
 
-    // 2. Honest badge when privacyLevel is SELECTED_PHOTOS but 0 valid photos exist
+    // 2. No photo carousel rendered when privacyLevel is SELECTED_PHOTOS but 0 valid photos exist
     expect(queryByTestId('blueprint-traveler-carousel-bp-td112-empty-selected')).toBeNull();
-    expect(getByTestId('blueprint-privacy-badge-bp-td112-empty-selected').props.children).toBe(
-      'Route Only · Photos Hidden'
-    );
+    expect(queryByTestId('blueprint-privacy-badge-bp-td112-empty-selected')).toBeNull();
 
     // 3. TripPrivacyConsentModal: shows available photo count & warns if Save pressed with 0 selected photos
     const onSavePrivacy = jest.fn();

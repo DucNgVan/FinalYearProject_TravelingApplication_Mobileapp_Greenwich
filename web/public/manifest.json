@@ -1,0 +1,9 @@
+{
+  "name": "Nomadix — Privacy-First Smart Travel Platform",
+  "short_name": "Nomadix",
+  "start_url": "/explore",
+  "display": "standalone",
+  "background_color": "#0E1B2C",
+  "theme_color": "#0E1B2C",
+  "description": "Cross-platform Flights, Hotels, 5-Agent AI Planner, Squad Chat & Group Expense Splitting."
+}

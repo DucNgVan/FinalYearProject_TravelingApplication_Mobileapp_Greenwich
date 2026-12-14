@@ -90,43 +90,34 @@ describe('TDD RED: PlanScreen Split Map-on-Top & Connected Destinations Sheet (M
     fireEvent.press(utils.getByTestId('plan-subtab-map'));
   };
 
-  test('RED-MAP-SHEET-01: Top Mapbox route map is paired with floating Origin -> Destination summary card', () => {
+  test('RED-MAP-SHEET-01: Pure full-screen Mapbox route map renders without cluttered bottom sheet and shows concise Next stop pill (TD-138/TD-142)', () => {
     const utils = render(<PlanScreen />);
     openMapTab(utils);
 
     expect(utils.getByTestId('plan-mapbox-route-image')).toBeTruthy();
-
-    const summaryCard = utils.getByTestId('map-route-summary-card');
-    expect(summaryCard).toBeTruthy();
-    expect(utils.getByTestId('map-route-origin-name').props.children).toBe('Dragon Bridge');
-    expect(utils.getByTestId('map-route-destination-name').props.children).toBe('Lady Buddha');
+    expect(utils.queryByTestId('route-day-pill-all')).toBeNull();
+    expect(utils.queryByTestId('map-route-stops-sheet')).toBeNull();
+    expect(utils.getByTestId('map-next-stop-pill')).toBeTruthy();
+    expect(utils.getByText(/Next · #1 Dragon Bridge/i)).toBeTruthy();
   });
 
-  test('RED-MAP-SHEET-02: Bottom dark sheet lists connected destination legs with connectors, durations & Directions button', () => {
+  test('RED-MAP-SHEET-02: Pure Map mode provides per-day pills (Day 1, Day 2) without redundant scrolling stop sheet', () => {
     const utils = render(<PlanScreen />);
     openMapTab(utils);
 
-    expect(utils.getByTestId('map-route-stops-sheet')).toBeTruthy();
-    expect(utils.getByTestId('map-route-leg-1')).toBeTruthy();
-    expect(utils.getByTestId('map-route-leg-2')).toBeTruthy();
-    expect(utils.getByTestId('map-route-leg-3')).toBeTruthy();
-    expect(utils.getByTestId('map-route-leg-4')).toBeTruthy();
-    expect(utils.getByTestId('map-route-leg-connector-1')).toBeTruthy();
-    expect(utils.getByTestId('map-route-leg-directions-d1-s1')).toBeTruthy();
+    expect(utils.getByTestId('route-day-pill-1')).toBeTruthy();
+    expect(utils.getByTestId('route-day-pill-2')).toBeTruthy();
+    expect(utils.getByTestId('interactive-mapbox-container')).toBeTruthy();
   });
 
-  test('RED-MAP-SHEET-03: Selecting Day 2 pill filters both floating summary card and connected stops sheet to Day 2 only', () => {
+  test('RED-MAP-SHEET-03: Selecting Day 2 pill switches pure Map and concise Next stop pill directly to Day 2 stops only', () => {
     const utils = render(<PlanScreen />);
     openMapTab(utils);
 
     fireEvent.press(utils.getByTestId('route-day-pill-2'));
 
-    expect(utils.getByTestId('map-route-origin-name').props.children).toBe('Marble Mountains');
-    expect(utils.getByTestId('map-route-destination-name').props.children).toBe('Lady Buddha');
-    expect(utils.getByTestId('map-route-leg-1')).toBeTruthy();
-    expect(utils.getByTestId('map-route-leg-2')).toBeTruthy();
-    expect(utils.queryByTestId('map-route-leg-3')).toBeNull();
-    expect(utils.queryByText('Dragon Bridge')).toBeNull();
+    expect(utils.getByText(/Next · #1 Marble Mountains/i)).toBeTruthy();
+    expect(utils.queryByText(/Next · #1 Dragon Bridge/i)).toBeNull();
   });
 
   test('RED-MAP-SHEET-04: Fetches real street-level route geometry from Mapbox Directions API and embeds it in map URL', async () => {

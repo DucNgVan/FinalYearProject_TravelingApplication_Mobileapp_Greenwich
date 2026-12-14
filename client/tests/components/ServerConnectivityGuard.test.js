@@ -82,7 +82,7 @@ describe('TD-104: Pre-Flight Server Connectivity Guard & RN 0.88 Auto-IP Resolut
 
     expect(offlineState.ok).toBe(false);
     expect(useConnectivityStore.getState().status).toBe('offline');
-    expect(useConnectivityStore.getState().lastError).toMatch(/cannot connect|unreachable/i);
+    expect(useConnectivityStore.getState().lastError).toMatch(/unable to connect|cannot connect|unreachable/i);
   });
 
   test('RED-CONN-03: LoginScreen immediately shows ServerStatusBanner BEFORE typing when server is offline and blocks 10s hang', async () => {
@@ -100,7 +100,7 @@ describe('TD-104: Pre-Flight Server Connectivity Guard & RN 0.88 Auto-IP Resolut
     // Banner must be visible IMMEDIATELY before typing anything
     const banner = getByTestId('server-status-banner');
     expect(banner).toBeTruthy();
-    expect(getByText(/cannot connect to nomadix server/i)).toBeTruthy();
+    expect(getByText(/connection unavailable/i)).toBeTruthy();
     expect(getByTestId('server-retry-btn')).toBeTruthy();
 
     // Filling form & pressing Login must NOT fire a hanging login() while offline
@@ -123,7 +123,7 @@ describe('TD-104: Pre-Flight Server Connectivity Guard & RN 0.88 Auto-IP Resolut
     });
 
     expect(formatted.code).toBe('SERVER_UNREACHABLE');
-    expect(formatted.message).toMatch(/cannot reach nomadix server/i);
-    expect(formatted.message).not.toMatch(/timeout of 10000ms exceeded/i);
+    expect(formatted.message).toMatch(/unable to connect/i);
+    expect(formatted.message).not.toMatch(/timeout of 10000ms exceeded|port 5001|172\.15/i);
   });
 });

@@ -56,10 +56,10 @@ describe('Plan Wizard, Map & Dark Mode Harmonization (RED Phase)', () => {
     });
     const tripRender = render(<PlanScreen />);
     fireEvent.press(tripRender.getByText('Map & Places'));
-    const quickBar = tripRender.getByTestId('plan-wizard-quick-bar');
-    const quickBarFlat = StyleSheet.flatten(quickBar.props.style);
-    expect(quickBarFlat.backgroundColor).toBe('#1C1D21');
-    expect(quickBarFlat.backgroundColor).not.toBe('#EEF2FF');
+    const mapContainer = tripRender.getByTestId('interactive-mapbox-container');
+    const mapFlat = StyleSheet.flatten(mapContainer.props.style);
+    expect(mapFlat.backgroundColor).toBe('#0B131F');
+    expect(tripRender.queryByTestId('route-day-pill-all')).toBeNull();
   });
 
   test('RED-MAP-HARMONIZATION-01: PlanMapDiscovery active cards do not have red #EF4444 border, and bottomBar has dock clearance', () => {

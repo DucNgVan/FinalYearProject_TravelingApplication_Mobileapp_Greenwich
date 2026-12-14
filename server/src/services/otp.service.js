@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const smsProvider = require('../providers/sms.provider');
 
 class OtpService {
   constructor() {
@@ -84,7 +85,8 @@ class OtpService {
     }
 
     // Use fixed default OTP for phone verification until an external SMS provider API is configured
-    const useDefaultPhoneOtp = type === 'phone' && !process.env.SMS_PROVIDER_API_KEY;
+    const smsLive = smsProvider.isLiveConfigured();
+    const useDefaultPhoneOtp = type === 'phone' && !smsLive;
     const otp = useDefaultPhoneOtp
       ? process.env.DEFAULT_PHONE_OTP || '123456'
       : crypto.randomInt(100000, 1000000).toString();
@@ -102,8 +104,34 @@ class OtpService {
 
     await this._setEntry(key, entry, expiresInSeconds);
 
+    let providerMode = 'SANDBOX';
+    let deliveryChannel = type === 'phone' ? 'SMS_SANDBOX' : 'EMAIL_CONSOLE';
+    let messageId = null;
+
+    if (type === 'phone') {
+      try {
+        const smsRes = await smsProvider.sendOtpSms({
+          to: String(identifier || '').trim(),
+          code: otp,
+          expiresInSeconds,
+        });
+        providerMode = smsRes.mode || 'SANDBOX';
+        deliveryChannel =
+          smsRes.provider === 'SANDBOX_FALLBACK'
+            ? 'SMS_SANDBOX'
+            : `SMS_${smsRes.provider}`;
+        messageId = smsRes.messageId || null;
+      } catch (err) {
+        if (process.env.NODE_ENV !== 'test') {
+          console.warn('[Nomadix OTP Engine] Live SMS delivery failed, keeping OTP stored:', err.message);
+        }
+      }
+    }
+
     if (process.env.NODE_ENV !== 'test') {
-      console.log(`[Nomadix OTP Engine] 📬 Sent OTP to ${key} (${type}): [${otp}] (TTL 300s)`);
+      console.log(
+        `[Nomadix OTP Engine] 📬 Sent OTP to ${key} (${type}/${deliveryChannel}): [${otp}] (TTL 300s)`
+      );
     }
 
     return {
@@ -112,6 +140,9 @@ class OtpService {
       type,
       expiresInSeconds,
       cooldownSeconds,
+      providerMode,
+      deliveryChannel,
+      ...(messageId ? { messageId } : {}),
     };
   }
 

@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const paymentProvider = require('../providers/payment.provider');
 
 const ALLOWED_METHODS = ['STRIPE', 'VNPAY', 'MOMO', 'CREDIT_CARD'];
 
@@ -41,23 +42,31 @@ class PaymentService {
     }
 
     const transactionReference = `NX-PAY-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const clientSecret = `pi_${crypto.randomBytes(12).toString('hex')}_secret_${crypto.randomBytes(8).toString('hex')}`;
+    const roundedAmount = Math.round(numAmount * 100) / 100;
+    const normalizedCurrency = String(currency || 'VND').toUpperCase();
+
+    const gatewayRes = await paymentProvider.createGatewayIntent({
+      paymentMethod: normalizedMethod,
+      amount: roundedAmount,
+      currency: normalizedCurrency,
+      transactionReference,
+      description,
+    });
 
     const intent = {
       id: crypto.randomUUID(),
       transactionReference,
       userId,
       bookingType,
-      amount: Math.round(numAmount * 100) / 100,
-      currency: String(currency || 'VND').toUpperCase(),
+      amount: roundedAmount,
+      currency: normalizedCurrency,
       paymentMethod: normalizedMethod,
       cardLast4: cleanCardLast4 || null,
       description,
-      clientSecret,
-      checkoutUrl:
-        normalizedMethod === 'VNPAY' || normalizedMethod === 'MOMO'
-          ? `https://pay.nomadix.app/gateway/${normalizedMethod.toLowerCase()}/${transactionReference}`
-          : null,
+      providerMode: gatewayRes.providerMode || 'SANDBOX',
+      gatewayTransactionId: gatewayRes.gatewayTransactionId || transactionReference,
+      clientSecret: gatewayRes.clientSecret,
+      checkoutUrl: gatewayRes.checkoutUrl,
       status: 'REQUIRES_CONFIRMATION',
       createdAt: new Date().toISOString(),
       paidAt: null,
@@ -65,6 +74,37 @@ class PaymentService {
 
     this.intents.set(transactionReference, intent);
     return intent;
+  }
+
+  getCapabilities() {
+    return paymentProvider.getCapabilities();
+  }
+
+  async handleWebhook({ provider = 'STRIPE', eventType, transactionReference, signature, payload }) {
+    const valid = paymentProvider.verifyWebhookSignature({
+      provider,
+      payload,
+      signature,
+    });
+
+    if (!valid) {
+      const err = new Error('Invalid payment webhook signature');
+      err.code = 'INVALID_WEBHOOK_SIGNATURE';
+      err.statusCode = 401;
+      throw err;
+    }
+
+    const normalizedEvent = String(eventType || '').toLowerCase();
+    if (
+      normalizedEvent.includes('succeeded') ||
+      normalizedEvent.includes('paid') ||
+      normalizedEvent.includes('success')
+    ) {
+      const receipt = await this.verifyPayment({ transactionReference });
+      return { handled: true, eventType, receipt };
+    }
+
+    return { handled: true, eventType, receipt: null };
   }
 
   async verifyPayment({ transactionReference }) {

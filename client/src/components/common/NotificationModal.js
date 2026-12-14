@@ -6,6 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  Image,
 } from 'react-native';
 import { useNotificationStore } from '../../stores/notification.store';
 import { useThemeStore } from '../../stores/theme.store';
@@ -34,7 +35,7 @@ function getNotificationIconSpec(type, isDark) {
   }
 }
 
-export default function NotificationModal({ visible, onClose }) {
+export default function NotificationModal({ visible, onClose, onSelectNotification }) {
   const { colors: themeColors, mode } = useThemeStore();
   const isDark = mode === 'dark';
   const { notifications, unreadCount, markAllAsRead, markAsRead, fetchNotifications } = useNotificationStore();
@@ -125,10 +126,43 @@ export default function NotificationModal({ visible, onClose }) {
                       borderBottomColor: isDark ? '#2A2D35' : '#F3F4F6',
                     },
                   ]}
-                  onPress={() => markAsRead(item.id)}
+                  onPress={() => {
+                    markAsRead(item.id);
+                    if (typeof onClose === 'function') onClose();
+                    if (typeof onSelectNotification === 'function') {
+                      onSelectNotification(item);
+                    }
+                  }}
                   activeOpacity={0.7}
                 >
                   {(() => {
+                    const isChat = String(item.type || '').toUpperCase() === 'CHAT';
+                    const senderAvatarUrl =
+                      item.metadata?.senderAvatarUrl || item.senderAvatarUrl || null;
+                    if (isChat) {
+                      const initials = String(
+                        item.metadata?.senderName || item.title || 'U'
+                      )
+                        .trim()
+                        .slice(0, 2)
+                        .toUpperCase();
+                      return senderAvatarUrl ? (
+                        <Image
+                          testID={`notification-item-avatar-${item.id}`}
+                          source={{ uri: senderAvatarUrl }}
+                          style={styles.itemAvatarImg}
+                        />
+                      ) : (
+                        <View
+                          testID={`notification-item-avatar-${item.id}`}
+                          style={[styles.itemIconContainer, { backgroundColor: '#0E1B2C' }]}
+                        >
+                          <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+                            {initials}
+                          </Text>
+                        </View>
+                      );
+                    }
                     const iconSpec = getNotificationIconSpec(item.type, isDark);
                     return (
                       <View style={[styles.itemIconContainer, { backgroundColor: iconSpec.bg }]}>
@@ -267,6 +301,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  itemAvatarImg: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#E2E8F0',
   },
   itemIcon: {
     fontSize: 18,

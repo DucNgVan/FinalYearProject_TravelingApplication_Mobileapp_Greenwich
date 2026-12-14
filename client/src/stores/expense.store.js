@@ -63,5 +63,47 @@ export const useExpenseStore = create((set, get) => ({
     }
   },
 
+  exportExpenses: async (tripId, format = 'csv') => {
+    const normalized = String(format || 'csv').toLowerCase() === 'html' ? 'html' : 'csv';
+    try {
+      const res = await apiClient.get(`/trips/${tripId}/expenses/export`, {
+        params: { format: normalized },
+      });
+      if (typeof res === 'string') return res;
+      if (typeof res?.content === 'string') return res.content;
+      if (typeof res?.data === 'string') return res.data;
+    } catch {
+      // Offline fallback from local Zustand expense snapshot
+    }
+
+    const list = get().expenses || [];
+    const escapeCsv = (val) => {
+      let s = val === null || val === undefined ? '' : String(val);
+      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+
+    if (normalized === 'html') {
+      const rows = list
+        .map((e) => `<tr><td>${e.title || 'Expense'}</td><td>${Number(e.amount || 0)} ${e.currency || 'VND'}</td></tr>`)
+        .join('');
+      return `<!DOCTYPE html><html><body><h1>Nomadix Offline Expense Summary (${tripId})</h1><table>${rows}</table></body></html>`;
+    }
+
+    const lines = ['Title,Category,Payer,Amount,Currency'];
+    for (const e of list) {
+      lines.push(
+        [
+          escapeCsv(e.title || 'Expense'),
+          escapeCsv(e.category || 'other'),
+          escapeCsv(e.payerId || e.paidBy || ''),
+          escapeCsv(Number(e.amount || 0)),
+          escapeCsv(e.currency || 'VND'),
+        ].join(',')
+      );
+    }
+    return lines.join('\n');
+  },
+
   resetExpenses: () => set({ expenses: [], debtSummary: null, isLoading: false, error: null }),
 }));

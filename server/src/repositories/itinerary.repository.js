@@ -148,15 +148,33 @@ class ItineraryRepository {
   }
 
   async findPublicBlueprints({ city = '', pace = '' } = {}) {
-    const cleanCity = String(city || '').trim().toLowerCase();
+    const normalizeText = (val) =>
+      String(val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[đĐ]/g, 'd')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const cleanCity = normalizeText(city);
+    const compactCity = cleanCity.replace(/\s+/g, '');
     const cleanPace = String(pace || '').trim().toUpperCase();
 
     const matchesFilter = (item) => {
       if (!item) return false;
       const lvl = item.privacyLevel || 'PRIVATE';
       if (lvl === 'PRIVATE') return false;
-      if (cleanCity && !String(item.destinationCity || '').toLowerCase().includes(cleanCity)) {
-        return false;
+      if (cleanCity) {
+        const destNorm = normalizeText(item.destinationCity || '');
+        const titleNorm = normalizeText(item.title || '');
+        const destCompact = destNorm.replace(/\s+/g, '');
+        const titleCompact = titleNorm.replace(/\s+/g, '');
+        const cityMatched =
+          destNorm.includes(cleanCity) ||
+          titleNorm.includes(cleanCity) ||
+          (compactCity.length >= 3 && (destCompact.includes(compactCity) || titleCompact.includes(compactCity)));
+        if (!cityMatched) return false;
       }
       if (cleanPace && String(item.tripPace || 'BALANCED').toUpperCase() !== cleanPace) {
         return false;

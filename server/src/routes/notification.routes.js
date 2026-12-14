@@ -39,6 +39,35 @@ router.post('/', authenticate, async (req, res, next) => {
   }
 });
 
+// POST /api/v1/notifications/push-token — Register Expo push notification token for native background alerts
+router.post('/push-token', authenticate, async (req, res, next) => {
+  try {
+    const userId = req.user?.userId || req.user?.id;
+    const { token, platform = 'unknown', deviceName = '' } = req.body || {};
+    const saved = await notificationService.registerPushToken({
+      userId,
+      token,
+      platform,
+      deviceName,
+    });
+    res.status(201).json({ success: true, data: saved });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/v1/notifications/push-token — Unregister Expo push notification token on logout/opt-out
+router.delete('/push-token', authenticate, async (req, res, next) => {
+  try {
+    const userId = req.user?.userId || req.user?.id;
+    const token = req.body?.token || req.query?.token || '';
+    const data = await notificationService.unregisterPushToken({ userId, token });
+    res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // PATCH /api/v1/notifications/read-all — Mark every notification as read
 router.patch('/read-all', authenticate, async (req, res, next) => {
   try {

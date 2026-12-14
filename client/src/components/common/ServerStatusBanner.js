@@ -28,13 +28,12 @@ export default function ServerStatusBanner({ autoCheck = true, compact = false, 
   }
 
   const isChecking = status === 'checking';
-  const serverOrigin = toServerOrigin(activeBaseUrl);
   const detailMessage = (() => {
-    if (!lastError) {
-      return `Server ${serverOrigin} is unreachable. Start backend on port 5001 and verify both devices share the same Wi-Fi.`;
+    const raw = String(lastError || '').trim();
+    if (!raw || /5001|localhost|\d+\.\d+\.\d+\.\d+|backend|Wi-Fi/i.test(raw)) {
+      return 'Unable to connect right now. Please check your internet connection and try again.';
     }
-    const stripped = String(lastError).replace(/^Cannot connect to Nomadix server\s*/i, '').trim();
-    return stripped || `Server ${serverOrigin} is unreachable. Start backend on port 5001 and verify both devices share the same Wi-Fi.`;
+    return raw;
   })();
 
   return (
@@ -57,8 +56,8 @@ export default function ServerStatusBanner({ autoCheck = true, compact = false, 
           )}
           <Text style={[styles.title, isChecking && styles.titleChecking]}>
             {isChecking
-              ? 'Checking connection to Nomadix server...'
-              : 'Cannot connect to Nomadix server'}
+              ? 'Checking connection...'
+              : 'Connection unavailable'}
           </Text>
         </View>
 

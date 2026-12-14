@@ -168,7 +168,7 @@ class GamificationRepository {
     return this.landmarks.find((l) => l.id === id);
   }
 
-  async recordCheckin({ userId, landmarkId, latitude, longitude, distanceMeters }) {
+  async recordCheckin({ userId, landmarkId, latitude, longitude, distanceMeters, photoUrl = '' }) {
     const id = crypto.randomUUID();
     const verifiedAt = new Date().toISOString();
     const record = {
@@ -178,15 +178,16 @@ class GamificationRepository {
       latitude,
       longitude,
       distanceMeters,
+      photoUrl: String(photoUrl || ''),
       verifiedAt,
     };
 
     if (this.hasRealPool() && UUID_REGEX.test(String(userId || ''))) {
       try {
         await this.pool.query(
-          `INSERT INTO checkins (id, user_id, landmark_id, user_latitude, user_longitude, distance_meters, verified_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [id, userId, landmarkId, latitude, longitude, distanceMeters, verifiedAt]
+          `INSERT INTO checkins (id, user_id, landmark_id, latitude, longitude, distance_meters, photo_url, verified_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [id, userId, landmarkId, latitude, longitude, distanceMeters, record.photoUrl, verifiedAt]
         );
         return record;
       } catch (err) {
@@ -203,8 +204,9 @@ class GamificationRepository {
       try {
         const res = await this.pool.query(
           `SELECT id, user_id AS "userId", landmark_id AS "landmarkId",
-                  user_latitude AS latitude, user_longitude AS longitude,
-                  distance_meters AS "distanceMeters", verified_at AS "verifiedAt"
+                  latitude, longitude,
+                  distance_meters AS "distanceMeters", photo_url AS "photoUrl",
+                  verified_at AS "verifiedAt"
            FROM checkins WHERE user_id = $1 ORDER BY verified_at DESC`,
           [userId]
         );

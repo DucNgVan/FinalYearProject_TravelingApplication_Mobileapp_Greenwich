@@ -113,7 +113,7 @@ describe('Unit Test: DuffelProvider', () => {
     expect(flights[0].aircraft).toBe('Airbus A321');
     expect(flights[0].originAirportName).toBe('Noi Bai International Airport');
     expect(flights[0].destinationAirportName).toBe('Da Nang International Airport');
-    expect(flights[0].baggageSummary).toContain('1 kiện');
+    expect(flights[0].baggageSummary).toContain('1 checked bag');
     expect(flights[0].emissionsKg).toBe('52');
     expect(flights[0].conditionsUrl).toBe('https://www.vietnamairlines.com/vn/vi/terms-and-conditions');
 

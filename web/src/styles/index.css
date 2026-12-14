@@ -1,0 +1,91 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --nx-bg: #F5F6F2;
+  --nx-surface: #FFFFFF;
+  --nx-text: #0E1B2C;
+  --nx-muted: #5B6776;
+  --nx-border: #E3E6E0;
+  --nx-teal: #0B7A75;
+}
+
+.dark {
+  --nx-bg: #121316;
+  --nx-surface: #1C1D21;
+  --nx-text: #FFFFFF;
+  --nx-muted: #9CA3AF;
+  --nx-border: #2A2D35;
+  --nx-teal: #34D399;
+}
+
+body {
+  background-color: var(--nx-bg);
+  color: var(--nx-text);
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.nx-card {
+  background-color: var(--nx-surface);
+  border: 1px solid var(--nx-border);
+  border-radius: 22px;
+  box-shadow: 0 8px 24px rgba(14, 27, 44, 0.05);
+}
+
+.dark .nx-card {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.nx-perforation {
+  background-image: radial-gradient(circle at 0 50%, var(--nx-bg) 10px, transparent 10.5px),
+    radial-gradient(circle at 100% 50%, var(--nx-bg) 10px, transparent 10.5px);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.3);
+  border-radius: 99px;
+}
+
+/* TD-144: Midnight Minimal Editorial Loading Animations (Pure GPU) */
+@keyframes nxBreathingRing {
+  0%, 100% {
+    opacity: 0.38;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0;
+    transform: scale(1.34);
+  }
+}
+
+@keyframes nxFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.nx-anim-breath {
+  animation: nxBreathingRing 2.6s ease-in-out infinite;
+}
+
+.nx-anim-fade-up {
+  animation: nxFadeUp 0.28s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-anim-breath,
+  .nx-anim-fade-up {
+    animation: none;
+  }
+}

@@ -246,13 +246,16 @@ export const probeAndResolveServer = async ({
   }
 
   const primaryOrigin = toServerOrigin(list[0] || apiClient.defaults.baseURL);
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    console.warn(`[Nomadix Connectivity] Health check unreachable: ${primaryOrigin} (${lastFailureReason})`);
+  }
   return {
     ok: false,
     baseUrl: list[0] || apiClient.defaults.baseURL,
     healthUrl: toHealthUrl(list[0] || apiClient.defaults.baseURL),
     latencyMs: null,
     tried,
-    error: `Cannot connect to Nomadix server (${primaryOrigin}). Check that the backend is running on port 5001 and on the same Wi-Fi network.`,
+    error: 'Unable to connect right now. Please check your internet connection and try again.',
     reason: lastFailureReason,
   };
 };
@@ -279,10 +282,13 @@ export const formatApiError = (error) => {
 
   if (isUnreachableOrTimeout) {
     const serverOrigin = toServerOrigin(error?.config?.baseURL || apiClient?.defaults?.baseURL);
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      console.warn(`[Nomadix API] Request unreachable: ${serverOrigin}`);
+    }
     return {
       status: 503,
       code: 'SERVER_UNREACHABLE',
-      message: `Cannot reach Nomadix server (${serverOrigin}). Verify the backend is running on port 5001 and on the same Wi-Fi.`,
+      message: 'Unable to connect right now. Please check your internet connection and try again.',
       details: [],
     };
   }

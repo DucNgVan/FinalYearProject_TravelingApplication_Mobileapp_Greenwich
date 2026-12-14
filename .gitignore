@@ -2,6 +2,8 @@
 node_modules/
 server/node_modules/
 e2e/node_modules/
+web/node_modules/
+web/dist/
 .e2e/
 e2e/.e2e/
 
@@ -31,11 +33,12 @@ Thumbs.db
 *.swp
 *.swo
 
-# Temporary folders
+# Temporary folders & local runtime uploads
 tmp/
 temp/
 .expo/
 client/.expo/
+server/uploads/
 
 # AI Meta-data & Agent System (Local Only)
 .agents/

@@ -1,9 +1,10 @@
 const crypto = require('crypto');
 const userRepository = require('../repositories/user.repository');
 const socialRepository = require('../repositories/social.repository');
+const socialService = require('./social.service');
 const otpService = require('./otp.service');
 const { hashPassword, comparePassword } = require('../utils/password.util');
-const { generateAccessToken, generateRefreshToken } = require('./token.service');
+const { generateAccessToken, generateRefreshToken, hashToken } = require('./token.service');
 const { normalizePhoneE164 } = require('../utils/phone.util');
 
 class AuthService {
@@ -140,6 +141,7 @@ class AuthService {
         phoneNumber: user.phone_number || null,
         phone: user.phone_number || null,
         dateOfBirth: user.date_of_birth || null,
+        avatarUrl: user.avatar_url || null,
         role: user.role,
         xp: user.xp,
         level: user.level,
@@ -150,17 +152,147 @@ class AuthService {
     };
   }
 
+  async refreshAccessToken({ refreshToken }) {
+    const cleaned = String(refreshToken || '').trim();
+    if (!cleaned) {
+      const err = new Error('Refresh token is required');
+      err.code = 'INVALID_REFRESH_TOKEN';
+      err.statusCode = 401;
+      throw err;
+    }
+
+    const tokenHash = hashToken(cleaned);
+    const stored = await userRepository.findValidRefreshToken(tokenHash);
+    if (!stored) {
+      const err = new Error('Invalid, revoked, or expired refresh token');
+      err.code = 'INVALID_REFRESH_TOKEN';
+      err.statusCode = 401;
+      throw err;
+    }
+
+    const user = await userRepository.findById(stored.user_id);
+    if (!user || user.is_active === false) {
+      await userRepository.revokeRefreshTokenByHash(tokenHash);
+      const err = new Error('Account no longer active');
+      err.code = 'INVALID_REFRESH_TOKEN';
+      err.statusCode = 401;
+      throw err;
+    }
+
+    const sanction = await socialRepository.getUserSanction(user.id);
+    if (sanction?.accountSuspended) {
+      await userRepository.revokeAllRefreshTokens(user.id);
+      const err = new Error('Your account has been suspended.');
+      err.code = 'ACCOUNT_SUSPENDED';
+      err.statusCode = 403;
+      throw err;
+    }
+
+    // Rotate refresh token (revoke old token, issue new 7-day token)
+    await userRepository.revokeRefreshTokenByHash(tokenHash);
+    const { rawToken: nextRefreshToken, tokenHash: nextHash } = generateRefreshToken();
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    await userRepository.saveRefreshToken({
+      userId: user.id,
+      tokenHash: nextHash,
+      expiresAt,
+    });
+
+    const accessToken = generateAccessToken({
+      userId: user.id,
+      email: user.email,
+      role: user.role || 'traveler',
+    });
+
+    return {
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.full_name,
+        phoneNumber: user.phone_number || null,
+        phone: user.phone_number || null,
+        dateOfBirth: user.date_of_birth || null,
+        avatarUrl: user.avatar_url || null,
+        role: user.role || 'traveler',
+        xp: user.xp || 0,
+        level: user.level || 1,
+        socialStatus: sanction?.socialBanned ? 'SOCIAL_BANNED' : 'ACTIVE',
+      },
+      accessToken,
+      refreshToken: nextRefreshToken,
+    };
+  }
+
+  async exchangeGoogleAuthCode({ code, redirectUri }) {
+    const clientId = String(
+      process.env.GOOGLE_WEB_CLIENT_ID || process.env.GOOGLE_CLIENT_ID || ''
+    ).trim();
+    const clientSecret = String(
+      process.env.GOOGLE_WEB_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET || ''
+    ).trim();
+
+    if (!clientId || !clientSecret) {
+      const err = new Error('Google Web OAuth is not configured on the server');
+      err.code = 'GOOGLE_OAUTH_NOT_CONFIGURED';
+      err.statusCode = 500;
+      throw err;
+    }
+
+    const params = new URLSearchParams({
+      code: String(code || '').trim(),
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: String(redirectUri || 'http://localhost:5173/auth/google/callback').trim(),
+      grant_type: 'authorization_code',
+    });
+
+    let response;
+    try {
+      response = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: params.toString(),
+      });
+    } catch {
+      const err = new Error('Unable to reach Google OAuth token service');
+      err.code = 'INVALID_GOOGLE_TOKEN';
+      err.statusCode = 401;
+      throw err;
+    }
+
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+
+    if (!response || !response.ok || (!payload?.id_token && !payload?.access_token)) {
+      const err = new Error(
+        payload?.error_description || 'Invalid or expired Google authorization code'
+      );
+      err.code = 'INVALID_GOOGLE_TOKEN';
+      err.statusCode = 401;
+      throw err;
+    }
+
+    return {
+      idToken: payload.id_token || null,
+      accessToken: payload.access_token || null,
+    };
+  }
+
   async verifyGoogleToken({ idToken, accessToken }) {
     let response;
     try {
-      if (accessToken) {
-        response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
-      } else if (idToken) {
+      if (idToken) {
         response = await fetch(
           `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
         );
+      } else if (accessToken) {
+        response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
       }
     } catch (networkErr) {
       const err = new Error('Unable to reach Google OAuth verification service');
@@ -184,8 +316,14 @@ class AuthService {
       throw err;
     }
 
-    const expectedClientId = process.env.GOOGLE_CLIENT_ID;
-    if (idToken && expectedClientId && payload.aud && payload.aud !== expectedClientId) {
+    const allowedClientIds = [
+      process.env.GOOGLE_CLIENT_ID,
+      process.env.GOOGLE_WEB_CLIENT_ID,
+    ]
+      .map((cid) => String(cid || '').trim())
+      .filter(Boolean);
+
+    if (idToken && allowedClientIds.length > 0 && payload.aud && !allowedClientIds.includes(payload.aud)) {
       const err = new Error('Google token audience mismatch');
       err.code = 'INVALID_GOOGLE_TOKEN';
       err.statusCode = 401;
@@ -200,15 +338,38 @@ class AuthService {
     };
   }
 
-  async googleAuth({ idToken, accessToken: googleAccessToken = null, profile = null, verifyReal = false }) {
+  async googleAuth({
+    idToken = null,
+    accessToken: googleAccessToken = null,
+    code = null,
+    redirectUri = null,
+    profile = null,
+    verifyReal = false,
+  }) {
+    let resolvedIdToken = idToken;
+    let resolvedAccessToken = googleAccessToken;
+
+    if (code) {
+      const exchanged = await this.exchangeGoogleAuthCode({ code, redirectUri });
+      resolvedIdToken = exchanged.idToken;
+      resolvedAccessToken = exchanged.accessToken;
+    }
+
     let email;
     let fullName;
     let avatarUrl;
 
-    const shouldVerifyWithGoogle = Boolean(verifyReal) || Boolean(googleAccessToken) || process.env.NODE_ENV !== 'test';
+    const shouldVerifyWithGoogle =
+      Boolean(code) ||
+      Boolean(verifyReal) ||
+      Boolean(resolvedAccessToken) ||
+      process.env.NODE_ENV !== 'test';
 
     if (shouldVerifyWithGoogle) {
-      const verified = await this.verifyGoogleToken({ idToken, accessToken: googleAccessToken });
+      const verified = await this.verifyGoogleToken({
+        idToken: resolvedIdToken,
+        accessToken: resolvedAccessToken,
+      });
       email = verified.email;
       fullName = verified.fullName;
       avatarUrl = verified.avatarUrl;
@@ -218,9 +379,9 @@ class AuthService {
       avatarUrl = profile?.avatarUrl || profile?.photoUrl || profile?.picture;
 
       // If profile is not provided in test mode, try decoding JWT idToken payload
-      if ((!email || !avatarUrl) && idToken && typeof idToken === 'string' && idToken.includes('.')) {
+      if ((!email || !avatarUrl) && resolvedIdToken && typeof resolvedIdToken === 'string' && resolvedIdToken.includes('.')) {
         try {
-          const payloadBase64 = idToken.split('.')[1];
+          const payloadBase64 = resolvedIdToken.split('.')[1];
           const decoded = JSON.parse(Buffer.from(payloadBase64, 'base64').toString('utf8'));
           email = email || decoded.email;
           fullName = fullName || decoded.name || decoded.given_name;
@@ -243,7 +404,6 @@ class AuthService {
 
     if (!user) {
       // 2. Create user if not exists
-      const crypto = require('crypto');
       const randomPassword = crypto.randomBytes(16).toString('hex') + 'Aa1!';
       const passwordHash = await hashPassword(randomPassword);
       user = await userRepository.create({
@@ -255,6 +415,16 @@ class AuthService {
         avatarUrl,
       });
     } else {
+      const sanction = await socialRepository.getUserSanction(user.id);
+      if (sanction?.accountSuspended || user.is_active === false) {
+        const err = new Error(
+          'Your account has been suspended due to a severe safety violation. Contact support for existing booking records.'
+        );
+        err.code = 'ACCOUNT_SUSPENDED';
+        err.statusCode = 403;
+        throw err;
+      }
+
       // If user exists, update their profile with latest Google info
       const needsUpdate = (fullName && fullName !== user.full_name) || (avatarUrl && avatarUrl !== user.avatar_url);
       if (needsUpdate) {
@@ -289,6 +459,9 @@ class AuthService {
         id: user.id,
         email: user.email,
         fullName: user.full_name || user.fullName,
+        phoneNumber: user.phone_number || null,
+        phone: user.phone_number || null,
+        dateOfBirth: user.date_of_birth || null,
         avatarUrl: user.avatar_url || user.avatarUrl || avatarUrl || null,
         role: user.role,
         xp: user.xp || 0,
@@ -305,12 +478,36 @@ class AuthService {
     };
   }
 
-  async updateProfile(userId, { fullName, phoneNumber, phone, dateOfBirth }) {
+  async updateProfile(
+    userId,
+    { fullName, phoneNumber, phone, dateOfBirth, avatarUrl, avatarFileData, baseUrl = '' }
+  ) {
     const resolvedPhone = phoneNumber !== undefined ? phoneNumber : phone;
+    let resolvedAvatarUrl = avatarUrl;
+
+    if (typeof avatarFileData === 'string' && avatarFileData.trim().length > 0) {
+      if (!/^data:image\/(png|jpe?g|webp|gif|heic);base64,/i.test(avatarFileData.trim())) {
+        const err = new Error('Avatar must be a valid PNG, JPEG, WebP, or GIF image');
+        err.code = 'INVALID_AVATAR_IMAGE';
+        err.statusCode = 400;
+        throw err;
+      }
+      const uploaded = await socialService.uploadRealMedia({
+        userId,
+        fileData: avatarFileData.trim(),
+        fileName: `avatar-${userId}.jpg`,
+        baseUrl,
+      });
+      if (uploaded?.url) {
+        resolvedAvatarUrl = uploaded.url;
+      }
+    }
+
     const updated = await userRepository.updateProfile(userId, {
       fullName,
       phoneNumber: resolvedPhone,
       dateOfBirth,
+      avatarUrl: resolvedAvatarUrl,
     });
 
     if (!updated) {

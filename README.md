@@ -2,7 +2,7 @@
 
 > **Final Year Project (FYP) — University of Greenwich**  
 > **Author:** Nguyễn Văn Đức · BSc (Hons) Computing  
-> **Status:** Production-Ready Baseline (`TD-124`) · **308+ CI Test Suites · 1,093+ Automated Tests PASS**  
+> **Status:** Cross-Platform Mobile + Web Release (`TD-128`) · **Backend 103 Suites + Mobile 215 Suites + Web 7 Suites + E2E 10 Suites PASS**  
 
 ---
 
@@ -62,25 +62,16 @@
 
 ---
 
-## 🗂️ Monorepo Structure
+## 📑 Complete 4-Phase Product & Engineering Documentation
 
-```text
-FYP/
-├── client/                  # React Native / Expo Mobile App (16 Zustand Stores · 211+ Jest Suites)
-│   ├── src/screens/         # onboarding, auth, home, booking, plan, group, chat, account
-│   ├── src/components/      # common, booking, plan, map, gamification, social, support
-│   ├── src/stores/          # 16 domain stores with full logout hygiene reset
-│   └── preview/admin.html   # Omnichannel Support & Content Moderation Console (/admin)
-├── server/                  # Node.js / Express Modular Monolith + Socket.IO (96+ CI Suites)
-│   ├── src/routes/          # 18 REST API route modules
-│   ├── src/services/        # 23 domain services (AI Support RAG, Greedy Split, RBAC, Normalizer)
-│   ├── src/agents/planner/  # 5-Agent Neuro-Symbolic Gemini Planner + Critic Loop
-│   ├── src/realtime/        # JWT-gated Socket.IO server (trip:updated, chat:message, notification:new)
-│   └── src/providers/       # Duffel v2, Nuitée/LiteAPI v3, StayingAPI, Cloudflare R2, Cloudinary, Open-Meteo
-├── docker/init-db/          # PostgreSQL 16 3NF ACID & PostGIS DDL schemas
-├── docker-compose.yml       # Local Polyglot stack (PostgreSQL 16 + MongoDB 7 + Redis 7)
-└── render.yaml              # Production Docker web service blueprint
-```
+All project specifications, evolutionary history (`TD-01` → `TD-123`), UX/UI design system, and SAD/HLD architecture diagrams live in **[docs/product-engineering/README.md](./docs/product-engineering/README.md)**:
+
+| Phase | Documents | Highlights |
+|---|---|---|
+| **1. Ideation & Discovery** | [Project Charter](./docs/product-engineering/01-ideation-and-discovery/01-project-charter.md) · [Business Case & Feasibility](./docs/product-engineering/01-ideation-and-discovery/02-business-case-and-feasibility.md) · [User Research & Journey Map](./docs/product-engineering/01-ideation-and-discovery/03-user-research-and-journey-map.md) · [PoC Report](./docs/product-engineering/01-ideation-and-discovery/04-poc-report.md) | Vision, Scope, Unit Economics/ROI, GDPR & PCI-DSS, 4 Personas, 7 Empirical PoCs (incl. `ZRH -> DAD` case study) |
+| **2. Product Definition** | [PRD](./docs/product-engineering/02-product-definition/01-prd.md) · [BRD & SRS](./docs/product-engineering/02-product-definition/02-brd-and-srs.md) · [User Stories & AC](./docs/product-engineering/02-product-definition/03-user-stories-and-acceptance-criteria.md) | 9 Core Modules, KPIs, MoSCoW, `BR-01..08`, `FR-01..12`, ISO 25010 `NFR-01..08`, Gherkin AC & Edge Cases |
+| **3. UX/UI Design** | [IA & User Flows](./docs/product-engineering/03-ux-ui-design/01-information-architecture-and-user-flows.md) · [Wireframes & Prototype Spec](./docs/product-engineering/03-ux-ui-design/02-wireframes-and-prototype-spec.md) · [Design System](./docs/product-engineering/03-ux-ui-design/03-design-system-and-ui-style-guide.md) | 5-Tab Sitemap, Mermaid Flows (Empty/Error/Offline/Viewer), Figma Specs, Light (`#0E1B2C`) / Dark (`#121316`) & Lucide Tokens |
+| **4. System & Technical Design** | [SAD / HLD — C4 Model (L1–L4)](./docs/product-engineering/04-system-and-technical-design/01-sad-hld-c4-model.md) · [SAD / HLD — 4+1 Architectural Views](./docs/product-engineering/04-system-and-technical-design/02-sad-hld-4-plus-1-views.md) | Complete C4 Levels 1–4, Polyglot ERD, Socket.IO Process View, Monorepo Development View, Render Physical View & +1 Scenarios |
 
 ---
 
@@ -89,6 +80,7 @@ FYP/
 | Layer | Technologies |
 |---|---|
 | **Mobile Client** | React Native, Expo, Zustand (16 stores), Mapbox WebGL, `lucide-react-native`, Socket.IO Client |
+| **Web Client (`web/`)** | React 19, TypeScript, Vite 6, React Router v7, Tailwind CSS, Zustand, Mapbox GL JS v3, `lucide-react`, Socket.IO Client, Vitest + RTL |
 | **API & Real-Time Server** | Node.js, Express.js, Socket.IO, Helmet, CORS, Bcrypt, JWT Access/Refresh, Mongoose 8, `pg` |
 | **Polyglot Databases** | PostgreSQL 16 (Supabase / Docker 3NF ACID), MongoDB Atlas 7, Redis 7 |
 | **AI & Support Engines** | Google Gemini 2.5 Flash / Flash-Lite (5-Agent Neuro-Symbolic Planner + RAG AI Support Chatbox) |
@@ -113,18 +105,33 @@ npm start
 # Support Admin:  GET http://localhost:5001/admin
 ```
 
-### 3. Run Expo Mobile Client
+### 3. Run Nomadix Web App (`http://localhost:5173`)
+```bash
+cd web
+npm install
+npm run dev
+# Or from root: npm run dev:web
+```
+
+### 4. Run Expo Mobile Client
 ```bash
 cd client
 npm install
 npx expo start
 ```
 
-### 4. Run Full Automated CI Test Suite
+### 5. Run Full Automated CI Test Suite
 ```bash
 # Backend CI Suite (excludes external live-network tests)
 cd server && npx jest --testPathIgnorePatterns='\.live\.test\.js$|database\.real\.connection\.test\.js$' --no-coverage
 
-# Frontend CI Suite
+# Mobile Client CI Suite
 cd client && npx jest --no-coverage
+
+# Web Client Unit & Component Suite + Production Build
+cd web && npx tsc --noEmit && npm test && npm run build
+
+# Full Live E2E Suite (API + Admin + Web Recap + Nomadix Web Chromium)
+cd e2e && npm test
+```
 ```

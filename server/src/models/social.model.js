@@ -97,9 +97,10 @@ const MessageSchema = new mongoose.Schema(
     conversationId: { type: String, required: true },
     senderId: { type: String, required: true },
     senderName: { type: String, default: 'Traveler' },
+    senderAvatarUrl: { type: String, default: null },
     type: {
       type: String,
-      enum: ['TEXT', 'IMAGE', 'VIDEO', 'LOCATION_CARD', 'POST_CARD'],
+      enum: ['TEXT', 'IMAGE', 'VIDEO', 'LOCATION', 'LOCATION_CARD', 'POST_CARD'],
       default: 'TEXT',
     },
     content: { type: String, default: '' },

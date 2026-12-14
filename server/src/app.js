@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 
@@ -77,9 +78,50 @@ app.get('/health', async (req, res) => {
 
 // Serve dedicated Booking.com-style Omnichannel Support Agent Console & Interactive Web Recaps
 app.get('/admin', (req, res) => {
-  res.sendFile(path.resolve(__dirname, '../../client/preview/admin.html'));
+  const serverPublicAdmin = path.resolve(__dirname, '../public/admin.html');
+  const clientPreviewAdmin = path.resolve(__dirname, '../../client/preview/admin.html');
+  const target = fs.existsSync(serverPublicAdmin) ? serverPublicAdmin : clientPreviewAdmin;
+  res.sendFile(target);
 });
 app.use('/recap', recapPublicRouter);
+
+// Public Squad Share-Link Landing & Deep-Link Redirect (/join/:inviteCode)
+app.get('/join/:inviteCode', (req, res) => {
+  const safeCode = String(req.params.inviteCode || '')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64);
+  if (!safeCode) {
+    return res.status(400).send('Invalid invite code');
+  }
+  const webOrigin = (process.env.WEB_APP_URL || 'http://localhost:5173').replace(/\/+$/, '');
+  const webJoinUrl = `${webOrigin}/join/${encodeURIComponent(safeCode)}`;
+  const mobileDeepLink = `nomadix://join/${encodeURIComponent(safeCode)}`;
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  return res.status(200).send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Join Nomadix Squad Trip</title>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0E1B2C;color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:24px;">
+  <div style="max-width:420px;width:100%;background:#16253A;border:1px solid rgba(255,255,255,0.12);border-radius:24px;padding:28px;text-align:center;">
+    <div style="width:48px;height:48px;border-radius:14px;background:#FFFFFF;color:#0E1B2C;font-weight:900;font-size:22px;display:inline-flex;align-items:center;justify-content:center;margin-bottom:14px;">N</div>
+    <h1 style="margin:0 0 8px;font-size:22px;">Join Nomadix Squad Trip</h1>
+    <p style="margin:0 0 18px;font-size:13px;color:#CBD5E1;line-height:1.5;">
+      Invite Code: <strong style="color:#34D399;font-family:monospace;font-size:15px;">${safeCode}</strong><br/>
+      Your join request will be sent to the trip owner for approval.
+    </p>
+    <div style="display:flex;flex-direction:column;gap:10px;">
+      <a href="${mobileDeepLink}" style="display:block;padding:13px 16px;border-radius:14px;background:#0B7A75;color:#FFFFFF;font-weight:800;font-size:14px;text-decoration:none;">Open in Nomadix App</a>
+      <a href="${webJoinUrl}" style="display:block;padding:13px 16px;border-radius:14px;background:#FFFFFF;color:#0E1B2C;font-weight:800;font-size:14px;text-decoration:none;">Continue on Nomadix Web</a>
+    </div>
+  </div>
+</body>
+</html>`);
+});
+
 app.use('/preview', express.static(path.resolve(__dirname, '../../client/preview')));
 app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
 

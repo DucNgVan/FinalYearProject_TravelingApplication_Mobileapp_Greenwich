@@ -138,6 +138,17 @@ const UserNotificationSchema = new mongoose.Schema(
   { versionKey: false }
 );
 
+const UserPushTokenSchema = new mongoose.Schema(
+  {
+    userId: { type: String, required: true, index: true },
+    token: { type: String, required: true, unique: true, index: true },
+    platform: { type: String, enum: ['ios', 'android', 'web', 'unknown'], default: 'unknown' },
+    deviceName: { type: String, default: '' },
+    updatedAt: { type: String, required: true },
+  },
+  { versionKey: false }
+);
+
 const TripMemoryModel =
   mongoose.models.TripMemory || mongoose.model('TripMemory', TripMemorySchema);
 const UgcPlaceModel =
@@ -150,6 +161,9 @@ const UserGamificationBadgeModel =
 const UserNotificationModel =
   mongoose.models.UserNotification ||
   mongoose.model('UserNotification', UserNotificationSchema);
+const UserPushTokenModel =
+  mongoose.models.UserPushToken ||
+  mongoose.model('UserPushToken', UserPushTokenSchema);
 
 module.exports = {
   TripMemoryModel,
@@ -157,4 +171,5 @@ module.exports = {
   SupportTicketModel,
   UserGamificationBadgeModel,
   UserNotificationModel,
+  UserPushTokenModel,
 };

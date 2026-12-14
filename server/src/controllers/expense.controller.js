@@ -20,17 +20,21 @@ class ExpenseController {
         taxTipAmount,
       } = req.body;
 
-      const resolvedSplitStrategy = splitStrategy || req.body.splitType || 'equal';
+      const resolvedSplitStrategy = String(splitStrategy || req.body.splitType || 'equal').toLowerCase();
       let resolvedParticipants = participants;
       let resolvedCustomSplits = customSplits;
 
-      if ((!resolvedParticipants || resolvedParticipants.length === 0) && Array.isArray(req.body.splits)) {
-        resolvedParticipants = req.body.splits.map((s) => (typeof s === 'string' ? s : s.userId));
-        resolvedCustomSplits = req.body.splits.map((s) => ({
-          userId: s.userId || s,
-          splitAmount: s.amount !== undefined ? s.amount : s.splitAmount,
-          percentage: s.percentage,
-        }));
+      if (Array.isArray(req.body.splits) && req.body.splits.length > 0) {
+        if (!resolvedParticipants || resolvedParticipants.length === 0) {
+          resolvedParticipants = req.body.splits.map((s) => (typeof s === 'string' ? s : s.userId));
+        }
+        if (!resolvedCustomSplits || resolvedCustomSplits.length === 0) {
+          resolvedCustomSplits = req.body.splits.map((s) => ({
+            userId: s.userId || s,
+            splitAmount: s.amount !== undefined ? s.amount : s.splitAmount,
+            percentage: s.percentage,
+          }));
+        }
       }
 
       const expense = await expenseService.addExpense({
@@ -177,6 +181,20 @@ class ExpenseController {
         success: true,
         data: { settlement },
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async exportExpenses(req, res, next) {
+    try {
+      const { tripId } = req.params;
+      const format = req.query.format || 'csv';
+      const exported = await expenseService.exportTripExpenses(tripId, format);
+
+      res.setHeader('Content-Type', exported.contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+      return res.status(200).send(exported.content);
     } catch (err) {
       next(err);
     }

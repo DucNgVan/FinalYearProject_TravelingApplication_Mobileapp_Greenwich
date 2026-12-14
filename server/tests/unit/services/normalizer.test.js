@@ -71,7 +71,7 @@ describe('Unit Test: Booking Data Normalizer & Deduplication Service', () => {
 
       const normalized = normalizeFlight(transitRawFlight);
       expect(normalized.stops).toBe(1);
-      expect(normalized.baggageTransfer).toBe('Chuyển hành lý tự động');
+      expect(normalized.baggageTransfer).toBe('Automatic baggage transfer');
       expect(normalized.baggageTransferType).toBe('automatic');
     });
 

@@ -17,7 +17,7 @@ export const useConnectivityStore = create((set, get) => ({
       activeBaseUrl: targetUrl,
       lastError:
         errorMessage ||
-        `Cannot connect to Nomadix server (${toServerOrigin(targetUrl)}). Check that the backend is running on port 5001.`,
+        'Unable to connect right now. Please check your internet connection and try again.',
       latencyMs: null,
       lastCheckedAt: Date.now(),
     });

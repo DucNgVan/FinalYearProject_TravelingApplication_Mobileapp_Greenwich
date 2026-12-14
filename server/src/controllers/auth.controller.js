@@ -49,6 +49,18 @@ class AuthController {
     }
   }
 
+  async refreshToken(req, res, next) {
+    try {
+      const result = await authService.refreshAccessToken(req.body);
+      return res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async googleAuth(req, res, next) {
     try {
       const result = await authService.googleAuth(req.body);
@@ -63,7 +75,12 @@ class AuthController {
 
   async updateProfile(req, res, next) {
     try {
-      const result = await authService.updateProfile(req.user.userId, req.body);
+      const host = req.get?.('host');
+      const baseUrl = host ? `${req.protocol || 'http'}://${host}` : '';
+      const result = await authService.updateProfile(req.user.userId, {
+        ...req.body,
+        baseUrl,
+      });
       return res.status(200).json({
         success: true,
         data: result,

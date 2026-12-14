@@ -326,6 +326,188 @@ class ExpenseService {
     }
     return updated;
   }
+
+  _escapeCsvCell(value) {
+    let str = value === null || value === undefined ? '' : String(value);
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  _escapeHtml(value) {
+    return String(value === null || value === undefined ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  async exportTripExpenses(tripId, format = 'csv') {
+    const normalizedFormat = String(format || 'csv').trim().toLowerCase();
+    if (normalizedFormat !== 'csv' && normalizedFormat !== 'html') {
+      const err = new Error(`Unsupported export format: ${format}. Allowed formats: csv, html`);
+      err.code = 'UNSUPPORTED_EXPORT_FORMAT';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const expenses = await this.getTripExpenses(tripId);
+    const summary = await this.getExpenseSummary(tripId);
+    const { settlementPlan } = await this.getSettlementPlan(tripId);
+    const itinerary = await itineraryRepository.findById(tripId);
+    const tripTitle = itinerary?.title || `Trip ${tripId}`;
+    const generatedAt = new Date().toISOString();
+
+    if (normalizedFormat === 'csv') {
+      const lines = [];
+      lines.push('Title,Category,Payer,Amount,Currency,Split Strategy,Created At');
+      for (const exp of expenses) {
+        lines.push(
+          [
+            this._escapeCsvCell(exp.title),
+            this._escapeCsvCell(exp.category || 'other'),
+            this._escapeCsvCell(exp.payerId),
+            this._escapeCsvCell(Number(exp.amount || 0)),
+            this._escapeCsvCell(exp.currency || 'VND'),
+            this._escapeCsvCell(exp.splitStrategy || 'equal'),
+            this._escapeCsvCell(exp.createdAt || ''),
+          ].join(',')
+        );
+      }
+
+      lines.push('');
+      lines.push('MEMBER BALANCES');
+      lines.push('Member,Total Paid,Total Share,Net Balance');
+      for (const b of summary.memberBalances || []) {
+        lines.push(
+          [
+            this._escapeCsvCell(b.userId),
+            this._escapeCsvCell(Number(b.totalPaid || 0)),
+            this._escapeCsvCell(Number(b.totalOwed || 0)),
+            this._escapeCsvCell(Number(b.netBalance || 0)),
+          ].join(',')
+        );
+      }
+
+      lines.push('');
+      lines.push('SETTLEMENT PLAN');
+      lines.push('From Debtor,To Creditor,Amount');
+      for (const tx of settlementPlan || []) {
+        lines.push(
+          [
+            this._escapeCsvCell(tx.fromUserId),
+            this._escapeCsvCell(tx.toUserId),
+            this._escapeCsvCell(Number(tx.amount || 0)),
+          ].join(',')
+        );
+      }
+
+      return {
+        format: 'csv',
+        contentType: 'text/csv; charset=utf-8',
+        filename: `nomadix-expenses-${tripId}.csv`,
+        content: lines.join('\n'),
+      };
+    }
+
+    const formatNum = (val) => Number(val || 0).toLocaleString('en-US');
+    const expenseRowsHtml = expenses
+      .map(
+        (exp) => `<tr>
+          <td>${this._escapeHtml(exp.title)}</td>
+          <td>${this._escapeHtml(exp.category || 'other')}</td>
+          <td>${this._escapeHtml(exp.payerId)}</td>
+          <td style="text-align:right;font-weight:600">${formatNum(exp.amount)} ${this._escapeHtml(exp.currency || 'VND')}</td>
+          <td>${this._escapeHtml(exp.splitStrategy || 'equal')}</td>
+        </tr>`
+      )
+      .join('');
+
+    const balanceRowsHtml = (summary.memberBalances || [])
+      .map(
+        (b) => `<tr>
+          <td>${this._escapeHtml(b.userId)}</td>
+          <td style="text-align:right">${formatNum(b.totalPaid)}</td>
+          <td style="text-align:right">${formatNum(b.totalOwed)}</td>
+          <td style="text-align:right;font-weight:700;color:${b.netBalance >= 0 ? '#15803D' : '#DC2626'}">${b.netBalance >= 0 ? '+' : ''}${formatNum(b.netBalance)}</td>
+        </tr>`
+      )
+      .join('');
+
+    const settlementRowsHtml =
+      (settlementPlan || []).length > 0
+        ? settlementPlan
+            .map(
+              (tx) => `<tr>
+                <td>${this._escapeHtml(tx.fromUserId)}</td>
+                <td>&rarr;</td>
+                <td>${this._escapeHtml(tx.toUserId)}</td>
+                <td style="text-align:right;font-weight:700">${formatNum(tx.amount)} VND</td>
+              </tr>`
+            )
+            .join('')
+        : '<tr><td colspan="4" style="text-align:center;color:#64748B">All squad balances are settled.</td></tr>';
+
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Nomadix Expense Report — ${this._escapeHtml(tripTitle)}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0F172A; background: #F8FAFC; margin: 0; padding: 32px; }
+    .sheet { max-width: 820px; margin: 0 auto; background: #FFFFFF; border-radius: 16px; padding: 32px; border: 1px solid #E2E8F0; }
+    .header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #0E1B2C; padding-bottom: 16px; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 22px; color: #0E1B2C; }
+    .total { font-size: 24px; font-weight: 800; color: #0E1B2C; }
+    h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.8px; color: #475569; margin: 24px 0 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #E2E8F0; text-align: left; }
+    th { background: #F1F5F9; color: #334155; font-weight: 700; }
+    .meta { font-size: 12px; color: #64748B; margin-top: 24px; text-align: right; }
+    @media print { body { background: #FFF; padding: 0; } .sheet { border: none; padding: 16px; } }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div>
+        <h1>Nomadix · Group Expense Report</h1>
+        <div style="color:#64748B;font-size:13px;margin-top:4px">${this._escapeHtml(tripTitle)} (${this._escapeHtml(tripId)})</div>
+      </div>
+      <div class="total">${formatNum(summary.totalTripExpense)} VND</div>
+    </div>
+    <h2>Expenses (${expenses.length})</h2>
+    <table>
+      <thead><tr><th>Title</th><th>Category</th><th>Payer</th><th style="text-align:right">Amount</th><th>Split</th></tr></thead>
+      <tbody>${expenseRowsHtml || '<tr><td colspan="5" style="text-align:center;color:#64748B">No expenses recorded.</td></tr>'}</tbody>
+    </table>
+    <h2>Member Net Balances</h2>
+    <table>
+      <thead><tr><th>Member</th><th style="text-align:right">Paid</th><th style="text-align:right">Share</th><th style="text-align:right">Net Balance</th></tr></thead>
+      <tbody>${balanceRowsHtml}</tbody>
+    </table>
+    <h2>Optimal Settlement Plan (Greedy O(N log N))</h2>
+    <table>
+      <thead><tr><th>Debtor</th><th></th><th>Creditor</th><th style="text-align:right">Transfer Amount</th></tr></thead>
+      <tbody>${settlementRowsHtml}</tbody>
+    </table>
+    <div class="meta">Generated by Nomadix Privacy-First Travel Platform · ${this._escapeHtml(generatedAt)}</div>
+  </div>
+</body>
+</html>`;
+
+    return {
+      format: 'html',
+      contentType: 'text/html; charset=utf-8',
+      filename: `nomadix-expenses-${tripId}.html`,
+      content: html,
+    };
+  }
 }
 
 module.exports = new ExpenseService();

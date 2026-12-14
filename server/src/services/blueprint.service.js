@@ -133,6 +133,18 @@ async function computeAnonymizedExpenseSummary(tripId, rawTravelersCount = 1) {
   };
 }
 
+function normalizeSearchText(val) {
+  return String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const EXACT_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 class BlueprintService {
   async assertOwnerOrEditor(userId, tripId) {
     const trip = await itineraryRepository.findById(tripId);
@@ -300,14 +312,39 @@ class BlueprintService {
   /**
    * Pillar 2: Sanitized Blueprint Library (Trusted Public Author + Level Frame + Badges, ZERO private PII or squad lists)
    */
-  async listPublicBlueprints({ city = '', pace = '', viewerId = null } = {}) {
+  async listPublicBlueprints({ city = '', pace = '', q = '', viewerId = null } = {}) {
+    const trimmedQ = String(q || '').trim();
+    const isEmailQuery = trimmedQ.includes('@');
+    let exactEmailOwnerId = null;
+
+    if (isEmailQuery) {
+      if (!EXACT_EMAIL_REGEX.test(trimmedQ)) {
+        // Strict email privacy: never match or enumerate users on partial email prefixes
+        return [];
+      }
+      try {
+        const matchedUser = await userRepository.findByEmail(trimmedQ.toLowerCase());
+        if (!matchedUser?.id) return [];
+        exactEmailOwnerId = String(matchedUser.id);
+      } catch (_) {
+        return [];
+      }
+    }
+
     const rawTrips = await itineraryRepository.findPublicBlueprints({ city, pace });
     const sanitized = [];
+    const normQ = !isEmailQuery && trimmedQ ? normalizeSearchText(trimmedQ) : '';
+    const compactQ = normQ.replace(/\s+/g, '');
 
     for (const trip of rawTrips || []) {
       const tripId = trip.id || String(trip._id);
       const privacyLevel = trip.privacyLevel || 'PRIVATE';
       if (privacyLevel === 'PRIVATE') continue;
+
+      const ownerId = getTripOwnerId(trip);
+      if (exactEmailOwnerId && String(ownerId || '') !== exactEmailOwnerId) {
+        continue;
+      }
 
       let approvedPhotos = [];
       if (
@@ -345,7 +382,6 @@ class BlueprintService {
       }
 
       // Resolve Public Trust Profile of blueprint author (NO email, NO phone, NO squad collaborators)
-      const ownerId = getTripOwnerId(trip);
       let authorRec = null;
       if (ownerId) {
         try {
@@ -355,6 +391,22 @@ class BlueprintService {
         }
       }
       const author = await gamificationService.getPublicTrustProfile(ownerId, authorRec);
+
+      if (normQ) {
+        const stopNames = (trip.days || [])
+          .flatMap((d) => (d.items || []).map((it) => it.name || it.title || ''))
+          .join(' ');
+        const haystack = normalizeSearchText(
+          `${trip.title || ''} ${trip.destinationCity || ''} ${trip.country || ''} ${author?.displayName || ''} ${stopNames}`
+        );
+        const compactHaystack = haystack.replace(/\s+/g, '');
+        if (
+          !haystack.includes(normQ) &&
+          !(compactQ.length >= 3 && compactHaystack.includes(compactQ))
+        ) {
+          continue;
+        }
+      }
 
       const days = (trip.days || []).map((d, dIdx) => ({
         dayNumber: d.dayNumber || d.dayIndex || dIdx + 1,

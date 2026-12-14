@@ -6,8 +6,9 @@ WORKDIR /usr/src/app
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-# Copy application source and migrations
+# Copy application source, public assets, and migrations
 COPY src ./src
+COPY public ./public
 COPY migrations ./migrations
 COPY knexfile.js ./
 

@@ -11,6 +11,7 @@ import { useThemeStore } from '../../stores/theme.store';
 import { useAuthStore } from '../../stores/auth.store';
 import { colors } from '../../theme/colors';
 import LucideIcon from '../common/LucideIcon';
+import apiClient, { toServerOrigin } from '../../api/client';
 
 export const CITY_COVERS = {
   paris: 'https://images.unsplash.com/photo-1502602898657-3e91760cbb34?w=800&q=80',
@@ -136,10 +137,13 @@ export default function TripCardHero({ trip, onPress, onRename, onDelete, isComp
   const handleCopyInvite = async (e) => {
     e?.stopPropagation?.();
     setCopied(true);
+    const serverOrigin = toServerOrigin(apiClient?.defaults?.baseURL || '');
+    const shareUrl = serverOrigin ? `${serverOrigin}/join/${inviteCode}` : `nomadix://join/${inviteCode}`;
     try {
       if (Share && typeof Share.share === 'function' && !(typeof process !== 'undefined' && process.env?.JEST_WORKER_ID)) {
         await Share.share({
-          message: `Join my Nomadix trip "${displayTitle}": https://nomadix.app/join/${inviteCode} (Code: ${inviteCode})`,
+          message: `Join my Nomadix trip "${displayTitle}": ${shareUrl} (Code: ${inviteCode})`,
+          url: shareUrl,
         });
       }
     } catch (_) {

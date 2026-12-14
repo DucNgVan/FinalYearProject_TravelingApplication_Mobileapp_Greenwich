@@ -15,8 +15,10 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Location from 'expo-location';
 import { useItineraryStore } from '../../stores/itinerary.store';
 import { useExpenseStore } from '../../stores/expense.store';
+import { useNotificationStore } from '../../stores/notification.store';
 import { usePlacesStore } from '../../stores/places.store';
 import { useThemeStore } from '../../stores/theme.store';
 import { useSocialStore } from '../../stores/social.store';
@@ -40,7 +42,7 @@ import StopMemoryModal from '../../components/plan/StopMemoryModal';
 import DayCompletionModal from '../../components/plan/DayCompletionModal';
 import SwapStopModal from '../../components/plan/SwapStopModal';
 import TravelerProfileModal from '../../components/common/TravelerProfileModal';
-import apiClient from '../../api/client';
+import apiClient, { toServerOrigin } from '../../api/client';
 import { joinTripRoom, leaveTripRoom } from '../../realtime/chatSocket';
 import { pickImageFromDevice } from '../../utils/imagePicker.util';
 import { computeSmartBillSplit, parseCurrencyNumber } from '../../utils/expenseSplit.util';
@@ -73,7 +75,9 @@ export default function PlanScreen() {
   const [activeSubTab, setActiveSubTab] = useState('itinerary'); // 'itinerary' | 'map' | 'expense' | 'squad'
   const [isExpenseFormExpanded, setIsExpenseFormExpanded] = useState(false);
   const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
-  const [routeSelectedDay, setRouteSelectedDay] = useState('all'); // 'all' | 1 | 2 | 3...
+  const [routeSelectedDay, setRouteSelectedDay] = useState(1); // Strictly Day 1, Day 2... (no All Days)
+  const [userGpsLocation, setUserGpsLocation] = useState(null);
+  const [gpsStatus, setGpsStatus] = useState('idle');
   const [mapboxDayRoutes, setMapboxDayRoutes] = useState({});
   const [focusedMapStopId, setFocusedMapStopId] = useState(null);
   const [selectedDayIndex, setSelectedDayIndex] = useState(1);
@@ -120,8 +124,22 @@ export default function PlanScreen() {
   const [localPackingFallback, setLocalPackingFallback] = useState([]);
   const [newChecklistTitle, setNewChecklistTitle] = useState('');
   const [selectedPackingCategory, setSelectedPackingCategory] = useState('General');
-  const [selectedPackingAssignee, setSelectedPackingAssignee] = useState(defaultOwnerAssignee);
+  const [selectedPackingAssignees, setSelectedPackingAssignees] = useState([]);
   const [isAddingPackingItem, setIsAddingPackingItem] = useState(false);
+
+  const togglePackingAssignee = (assigneeName) => {
+    if (!assigneeName) return;
+    setSelectedPackingAssignees((prev) => {
+      if (assigneeName === 'All Squad') {
+        return ['All Squad'];
+      }
+      const withoutAll = prev.filter((name) => name !== 'All Squad');
+      if (withoutAll.includes(assigneeName)) {
+        return withoutAll.filter((name) => name !== assigneeName);
+      }
+      return [...withoutAll, assigneeName];
+    });
+  };
 
   // Expenses Tab State (Budget config, bill receipt, category, form inputs, local ledger)
   const [expenseTravelMode, setExpenseTravelMode] = useState('group'); // 'solo' | 'group'
@@ -201,6 +219,8 @@ export default function PlanScreen() {
     editItineraryDay,
     updateTripMeta,
     deleteTrip,
+    isOfflineSnapshot,
+    lastSyncedAt,
   } = useItineraryStore();
 
   useEffect(() => {
@@ -221,6 +241,7 @@ export default function PlanScreen() {
     debtSummary,
     addExpense,
     settleDebt,
+    exportExpenses,
   } = useExpenseStore();
 
   const [isCreating, setIsCreating] = useState(false);
@@ -241,6 +262,22 @@ export default function PlanScreen() {
     return selectedTrip || currentTrip;
   }, [selectedTrip, currentTrip]);
   const trip = rawTrip?.itinerary || rawTrip;
+
+  const handleExportTripExpenses = async (format = 'csv') => {
+    const tid = trip?.id || trip?._id;
+    if (!tid || typeof exportExpenses !== 'function') return;
+    try {
+      const content = await exportExpenses(tid, format);
+      if (Share && typeof Share.share === 'function' && content) {
+        await Share.share({
+          title: `Nomadix Expenses (${format.toUpperCase()})`,
+          message: String(content),
+        });
+      }
+    } catch {
+      // Non-fatal if user cancels share sheet
+    }
+  };
 
   // Strict RBAC flags for currently viewed trip
   const myTripCollab = React.useMemo(() => {
@@ -285,21 +322,33 @@ export default function PlanScreen() {
     }
   }, [trip?.id, trip?._id, activeSubTab, fetchPackingList]);
 
+  const pendingNavigationTarget = useNotificationStore((s) => s.pendingNavigationTarget);
+  const clearPendingNavigationTarget = useNotificationStore((s) => s.clearPendingNavigationTarget);
+
   useEffect(() => {
-    if (!inviteModalVisible || typeof searchInvitableUsers !== 'function') return undefined;
-    let active = true;
-    const timer = setTimeout(() => {
-      Promise.resolve(searchInvitableUsers(inviteEmail))
-        .then((list) => {
-          if (active && Array.isArray(list)) setInvitableUsers(list);
-        })
-        .catch(() => {});
-    }, 150);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [inviteModalVisible, inviteEmail, searchInvitableUsers]);
+    if (!pendingNavigationTarget || pendingNavigationTarget.screen !== 'plan') return;
+    const targetTripId = pendingNavigationTarget.tripId;
+    const targetSubTab = pendingNavigationTarget.subTab || 'itinerary';
+
+    if (targetTripId) {
+      const matched = (trips || []).find(
+        (t) => String(t.id || t._id) === String(targetTripId)
+      );
+      if (matched) {
+        setSelectedTrip(matched);
+        setCurrentTrip?.(matched);
+      } else if (typeof fetchTripDetails === 'function') {
+        Promise.resolve(fetchTripDetails(targetTripId)).catch(() => {});
+      }
+      setIsCreating(false);
+    }
+    if (['itinerary', 'expense', 'chat', 'squad'].includes(targetSubTab)) {
+      setActiveSubTab(targetSubTab);
+    }
+    clearPendingNavigationTarget?.();
+  }, [pendingNavigationTarget, trips]);
+
+  // Privacy-First Email Policy: NEVER auto-search or display an email autocomplete dropdown when inviting.
 
   const handleTogglePacking = (id) => {
     if (!canEditTrip) return;
@@ -318,10 +367,15 @@ export default function PlanScreen() {
     const cleanTitle = String(newChecklistTitle || '').trim();
     if (!cleanTitle) return;
     const tid = trip?.id || trip?._id;
+    const chosenAssignees =
+      selectedPackingAssignees.length > 0
+        ? selectedPackingAssignees
+        : [defaultOwnerAssignee || 'All Squad'];
     const payload = {
       title: cleanTitle,
       category: selectedPackingCategory || 'General',
-      assignee: selectedPackingAssignee || defaultOwnerAssignee || 'All Squad',
+      assignees: chosenAssignees,
+      assignee: chosenAssignees.join(', '),
       checked: false,
     };
     if (tid && typeof addPackingItem === 'function') {
@@ -333,6 +387,7 @@ export default function PlanScreen() {
       ]);
     }
     setNewChecklistTitle('');
+    setSelectedPackingAssignees([]);
   };
 
   const handleDeletePackingItem = (id) => {
@@ -354,24 +409,83 @@ export default function PlanScreen() {
   }, [trip?.id, trip?._id, fetchTripMemories]);
 
   const tripDays = trip?.days || [];
+  const effectiveRouteDay = Number(routeSelectedDay) || 1;
   const displayRouteStops = React.useMemo(() => {
     if (!tripDays.length) return [];
-    if (routeSelectedDay === 'all') {
-      return tripDays.flatMap((d, dIdx) =>
-        (d.items || []).map((item) => ({
-          ...item,
-          dayIndex: d.dayIndex || dIdx + 1,
-        }))
-      );
-    }
-    const targetDay = tripDays.find(
-      (d, dIdx) => (d.dayIndex || dIdx + 1) === Number(routeSelectedDay)
-    );
+    const targetDay =
+      tripDays.find((d, dIdx) => (d.dayIndex || d.dayNumber || dIdx + 1) === effectiveRouteDay) ||
+      tripDays[0];
     return (targetDay?.items || []).map((item) => ({
       ...item,
-      dayIndex: targetDay.dayIndex || Number(routeSelectedDay),
+      dayIndex: targetDay.dayIndex || targetDay.dayNumber || effectiveRouteDay,
+      dayNumber: targetDay.dayNumber || targetDay.dayIndex || effectiveRouteDay,
     }));
-  }, [tripDays, routeSelectedDay]);
+  }, [tripDays, effectiveRouteDay]);
+
+  const requestMobileGps = React.useCallback(async () => {
+    if (typeof process !== 'undefined' && process.env?.JEST_WORKER_ID) return;
+    setGpsStatus('locating');
+    try {
+      const perm = await Location.requestForegroundPermissionsAsync?.();
+      if (perm && perm.granted === false && perm.status !== 'granted') {
+        setGpsStatus('denied');
+        return;
+      }
+      let pos = null;
+      try {
+        pos = await Location.getCurrentPositionAsync?.({ accuracy: Location.Accuracy?.Balanced || 3 });
+      } catch {
+        pos = await Location.getLastKnownPositionAsync?.().catch(() => null);
+      }
+      const lat = Number(pos?.coords?.latitude);
+      const lng = Number(pos?.coords?.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        setUserGpsLocation({ lat, lng });
+        setGpsStatus('active');
+      } else {
+        setGpsStatus('unavailable');
+      }
+    } catch {
+      setGpsStatus('unavailable');
+    }
+  }, []);
+
+  // Live GPS tracking (initial fix + watchPositionAsync) while Map view is active
+  useEffect(() => {
+    if (activeSubTab !== 'map') return undefined;
+    if (typeof process !== 'undefined' && process.env?.JEST_WORKER_ID) return undefined;
+    let active = true;
+    let subscription = null;
+    (async () => {
+      await requestMobileGps();
+      if (!active || typeof Location.watchPositionAsync !== 'function') return;
+      try {
+        subscription = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy?.Balanced || 3,
+            timeInterval: 8000,
+            distanceInterval: 15,
+          },
+          (pos) => {
+            const lat = Number(pos?.coords?.latitude);
+            const lng = Number(pos?.coords?.longitude);
+            if (active && Number.isFinite(lat) && Number.isFinite(lng)) {
+              setUserGpsLocation({ lat, lng });
+              setGpsStatus('active');
+            }
+          }
+        );
+      } catch {
+        // Safe fallback when watchPosition is unavailable in simulator
+      }
+    })();
+    return () => {
+      active = false;
+      try {
+        subscription?.remove?.();
+      } catch {}
+    };
+  }, [activeSubTab, requestMobileGps]);
 
   const totalRouteKm = React.useMemo(() => {
     let km = 0;
@@ -1675,10 +1789,14 @@ export default function PlanScreen() {
       const joined = await joinTripByCode?.(cleanCode);
       setJoinCodeInput('');
       setJoinModalVisible(false);
-      if (joined) {
+      if (joined?.pendingApproval) {
+        showSquadToast('Join request sent! Waiting for trip owner approval.');
+      } else if (joined) {
         setSelectedTrip(joined);
+        showSquadToast('Joined squad trip!');
+      } else {
+        showSquadToast('Join request sent! Waiting for trip owner approval.');
       }
-      showSquadToast('Joined squad trip!');
     } catch (err) {
       setJoinError(
         err?.response?.data?.error?.message ||
@@ -1692,6 +1810,8 @@ export default function PlanScreen() {
 
   const handleShareInviteLink = async (code, tripTitle) => {
     setInviteLinkCopied(true);
+    const serverOrigin = toServerOrigin(apiClient?.defaults?.baseURL || '');
+    const shareUrl = serverOrigin ? `${serverOrigin}/join/${code}` : `nomadix://join/${code}`;
     try {
       if (
         Share &&
@@ -1699,7 +1819,8 @@ export default function PlanScreen() {
         !(typeof process !== 'undefined' && process.env?.JEST_WORKER_ID)
       ) {
         await Share.share({
-          message: `Join my Nomadix trip "${tripTitle || 'Travel Plan'}": https://nomadix.app/join/${code} (Invite Code: ${code})`,
+          message: `Join my Nomadix trip "${tripTitle || 'Travel Plan'}": ${shareUrl} (Invite Code: ${code})`,
+          url: shareUrl,
         });
       }
     } catch (_) {
@@ -1707,6 +1828,17 @@ export default function PlanScreen() {
     }
     if (inviteLinkTimerRef.current) clearTimeout(inviteLinkTimerRef.current);
     inviteLinkTimerRef.current = setTimeout(() => setInviteLinkCopied(false), 2400);
+  };
+
+  const handleOwnerReviewJoinRequest = async (requesterUserId, status) => {
+    const tid = trip?.id || trip?._id;
+    if (!tid || !requesterUserId || typeof respondToInvite !== 'function') return;
+    try {
+      await respondToInvite(tid, requesterUserId, status, { isOwnerAction: true });
+      showSquadToast(status === 'ACCEPTED' ? 'Approved join request!' : 'Join request rejected');
+    } catch (_) {
+      // Handled by store
+    }
   };
 
   const handleRespondToInvite = async (targetTripId, status) => {
@@ -2815,30 +2947,6 @@ export default function PlanScreen() {
               </TouchableOpacity>
             ) : null}
 
-            {isTripOwner ? (
-              <TouchableOpacity
-                testID="trip-detail-delete-btn"
-                accessibilityRole="button"
-                accessibilityLabel="Delete trip"
-                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: 18,
-                  backgroundColor: isDark ? 'rgba(239,68,68,0.16)' : '#FEF2F2',
-                  borderWidth: 1,
-                  borderColor: isDark ? 'rgba(239,68,68,0.35)' : '#FECACA',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-                onPress={() => setDeleteTargetTrip(trip)}
-                activeOpacity={0.8}
-              >
-                <LucideIcon name="trash" size={14} color="#EF4444" />
-              </TouchableOpacity>
-            ) : null}
-
             {canEditTrip ? (
               <TouchableOpacity
                 testID="trip-detail-invite-btn"
@@ -2906,6 +3014,38 @@ export default function PlanScreen() {
             <View testID="trip-status-badge-ready"><Text>🟢 Ready</Text></View>
           )}
         </View>
+
+        {/* Offline Read-Only Mode Banner (Cached Snapshot when server is unreachable) */}
+        {isOfflineSnapshot ? (
+          <View
+            testID="offline-readonly-banner"
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              backgroundColor: isDark ? '#272013' : '#FEF3C7',
+              borderWidth: 1,
+              borderColor: isDark ? '#78350F' : '#F59E0B',
+              borderRadius: 12,
+              paddingHorizontal: 12,
+              paddingVertical: 9,
+              marginBottom: 10,
+            }}
+          >
+            <LucideIcon name="alert-circle" size={15} color={isDark ? '#FBBF24' : '#B45309'} />
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 12,
+                fontWeight: '600',
+                color: isDark ? '#FDE68A' : '#92400E',
+              }}
+            >
+              Offline Read-Only Mode · Showing cached trip snapshot
+              {lastSyncedAt ? ` (${new Date(lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : ''}
+            </Text>
+          </View>
+        ) : null}
 
         {/* Intuitive 4-Tab Switcher: Itinerary | Expenses | Memories | Manage */}
         <View testID="plan-subtab-capsule">
@@ -3079,7 +3219,14 @@ export default function PlanScreen() {
                     ? (isDark ? '#FFFFFF' : '#0E1B2C')
                     : (isDark ? '#2A2D35' : '#E2E8F0'),
               }}
-              onPress={() => setActiveSubTab(activeSubTab === 'map' ? 'itinerary' : 'map')}
+              onPress={() => {
+                if (activeSubTab !== 'map') {
+                  setRouteSelectedDay(selectedDayIndex);
+                  setActiveSubTab('map');
+                } else {
+                  setActiveSubTab('itinerary');
+                }
+              }}
               activeOpacity={0.85}
             >
               <LucideIcon
@@ -3173,382 +3320,202 @@ export default function PlanScreen() {
           const displayDistanceKm =
             computedKm > 0.1 ? computedKm.toFixed(1) : totalRouteKm;
 
+          const mapStopsWithCompletion = stopsWithCoords.map((st, idx) => {
+            const stopKey = st.id || `stop-${idx}`;
+            return {
+              ...st,
+              completed: Boolean(
+                st.completed ||
+                  completedStopIds.has(stopKey) ||
+                  (st.id && completedStopIds.has(st.id))
+              ),
+            };
+          });
+
+          const handleMapPinPress = (stopId) => {
+            setFocusedMapStopId(stopId);
+            const matched =
+              displayRouteStops.find((s, idx) => String(s.id || `stop-${idx}`) === String(stopId)) ||
+              mapStopsWithCompletion.find((s) => String(s.id) === String(stopId));
+            if (matched) {
+              setActiveMemoryStop({
+                stop: { ...matched, id: matched.id || stopId },
+                dayNumber: Number(matched.dayNumber || matched.dayIndex || effectiveRouteDay),
+                isFromCompletion: false,
+              });
+            }
+          };
+
+          const dayOverlay = (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ position: 'absolute', top: 10, left: 10, right: 50, zIndex: 12 }}
+              contentContainerStyle={{ gap: 8, paddingRight: 12 }}
+            >
+              {tripDays.map((d, dIdx) => {
+                const dayNum = d.dayIndex || d.dayNumber || dIdx + 1;
+                const isSelected = effectiveRouteDay === dayNum;
+                const dayColor = DAY_PALETTE[(dayNum - 1) % DAY_PALETTE.length];
+                return (
+                  <TouchableOpacity
+                    key={dayNum}
+                    testID={`route-day-pill-${dayNum}`}
+                    style={[
+                      styles.darkSheetDayPill,
+                      {
+                        backgroundColor: isSelected
+                          ? '#0E1B2C'
+                          : isDark
+                          ? 'rgba(28,29,33,0.92)'
+                          : 'rgba(255,255,255,0.94)',
+                        borderColor: isSelected ? '#0E1B2C' : 'rgba(14,27,44,0.14)',
+                        borderWidth: 1,
+                      },
+                    ]}
+                    onPress={() => {
+                      setRouteSelectedDay(dayNum);
+                      setSelectedDayIndex(dayNum);
+                    }}
+                    activeOpacity={0.85}
+                  >
+                    <View
+                      style={[
+                        styles.darkSheetDayDot,
+                        { backgroundColor: isSelected ? '#34D399' : dayColor },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.darkSheetDayPillText,
+                        { color: isSelected ? '#FFFFFF' : isDark ? '#FFFFFF' : '#0E1B2C' },
+                      ]}
+                    >
+                      Day {dayNum}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          );
+
+          const nextUncompletedIdx = mapStopsWithCompletion.findIndex((s) => !s.completed);
+          const nextUncompletedStop =
+            nextUncompletedIdx >= 0 ? mapStopsWithCompletion[nextUncompletedIdx] : null;
+          const nextGpsDistKm =
+            userGpsLocation && nextUncompletedStop
+              ? calcHaversineKm(userGpsLocation, nextUncompletedStop)
+              : null;
+          const nextDistLabel =
+            nextGpsDistKm != null && nextGpsDistKm > 0.05
+              ? nextGpsDistKm >= 100
+                ? `${Math.round(nextGpsDistKm)} km`
+                : `${nextGpsDistKm.toFixed(1)} km`
+              : null;
+
+          const nextStopFooter = mapStopsWithCompletion.length > 0 ? (
+            <TouchableOpacity
+              testID="map-next-stop-pill"
+              accessibilityRole="button"
+              accessibilityLabel={
+                nextUncompletedStop
+                  ? `Next stop number ${nextUncompletedIdx + 1}: ${nextUncompletedStop.name || nextUncompletedStop.title}`
+                  : `Day ${effectiveRouteDay} completed`
+              }
+              activeOpacity={0.88}
+              disabled={!nextUncompletedStop}
+              onPress={() => {
+                if (nextUncompletedStop) {
+                  handleMapPinPress(nextUncompletedStop.id || `stop-${nextUncompletedIdx}`);
+                }
+              }}
+              style={{
+                position: 'absolute',
+                left: 14,
+                right: 14,
+                bottom: 14,
+                minHeight: 46,
+                borderRadius: 16,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                backgroundColor: isDark ? 'rgba(18, 19, 22, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+                borderWidth: 1,
+                borderColor: isDark ? '#2A2D35' : 'rgba(14, 27, 44, 0.1)',
+                shadowColor: '#0E1B2C',
+                shadowOffset: { width: 0, height: 4 },
+                shadowOpacity: isDark ? 0.35 : 0.12,
+                shadowRadius: 10,
+                elevation: 5,
+                zIndex: 14,
+              }}
+            >
+              <View
+                style={{
+                  width: 26,
+                  height: 26,
+                  borderRadius: 13,
+                  backgroundColor: nextUncompletedStop ? '#0284C7' : '#10B981',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <LucideIcon
+                  name={nextUncompletedStop ? 'navigation' : 'check'}
+                  size={13}
+                  color="#FFFFFF"
+                />
+              </View>
+              <Text
+                numberOfLines={1}
+                style={{
+                  flex: 1,
+                  fontSize: 13,
+                  fontWeight: '800',
+                  color: isDark ? '#FFFFFF' : '#0E1B2C',
+                }}
+              >
+                {nextUncompletedStop
+                  ? `Next · #${nextUncompletedIdx + 1} ${nextUncompletedStop.name || nextUncompletedStop.title}`
+                  : `Day ${effectiveRouteDay} completed`}
+              </Text>
+              {nextUncompletedStop ? (
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '700',
+                    color: '#0284C7',
+                  }}
+                >
+                  {nextDistLabel || nextUncompletedStop.startTime || nextUncompletedStop.arrivalTime || 'View'}
+                </Text>
+              ) : null}
+            </TouchableOpacity>
+          ) : null;
+
           return (
             <View
               testID="itinerary-route-map-container"
               style={[styles.scrollArea, { backgroundColor: themeColors.background, marginHorizontal: -16 }]}
             >
-              {/* True Full-Bleed Split View: Fixed Interactive Mapbox Map on Top + Scrollable Dark Destinations Sheet Below */}
-              <View
-                style={[
-                  styles.splitMapSheetWrapper,
-                  {
-                    flex: 1,
-                    marginBottom: 0,
-                    borderRadius: 0,
-                    borderTopLeftRadius: 22,
-                    borderTopRightRadius: 22,
-                    borderWidth: 0,
-                  },
-                ]}
-              >
-                {/* TOP: Clean Unobstructed Interactive Mapbox GL JS v3 Map */}
-                <View testID="itinerary-route-mapbox-canvas" style={{ width: '100%' }}>
-                  <InteractiveMapboxRouteMap
-                    stops={stopsWithCoords}
-                    mapboxToken={mapboxToken}
-                    isDark={isDark}
-                    focusedStopId={focusedMapStopId}
-                    onSelectStop={(stopId) => setFocusedMapStopId(stopId)}
-                    fallbackStaticImageUrl={mapboxRouteImageUrl}
-                    headerOverlay={null}
-                  />
-                </View>
-
-                {/* MIDDLE: Compact Floating White Origin -> Destination Summary Card */}
-                <View
-                  testID="map-route-summary-card"
-                  style={[
-                    styles.floatingRouteSummaryCard,
-                    {
-                      marginTop: -24,
-                      marginHorizontal: 14,
-                      paddingHorizontal: 13,
-                      paddingVertical: 9,
-                      backgroundColor: isDark ? '#1C1D21' : '#FFFFFF',
-                      borderColor: isDark ? '#2A2D35' : '#E2E8F0',
-                    },
-                  ]}
-                >
-                  <View style={styles.floatingRouteEndpointsCol}>
-                    {/* Origin Row */}
-                    <View style={styles.floatingEndpointRow}>
-                      <View style={styles.floatingRailCol}>
-                        <View
-                          style={[
-                            styles.floatingOriginRing,
-                            { borderColor: isDark ? '#FFFFFF' : '#0E1B2C' },
-                          ]}
-                        />
-                        <View style={styles.floatingRailDots} />
-                      </View>
-                      <Text
-                        testID="map-route-origin-name"
-                        style={[
-                          styles.floatingEndpointText,
-                          { color: isDark ? '#FFFFFF' : '#0F172A' },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {originName}
-                      </Text>
-                      <Text style={[styles.floatingEndpointTime, { color: themeColors.textMuted }]}>
-                        {startTimeLabel}
-                      </Text>
-                    </View>
-
-                    {/* Thin Divider */}
-                    <View
-                      style={[
-                        styles.floatingEndpointDivider,
-                        { backgroundColor: isDark ? '#2A2D35' : '#F1F5F9' },
-                      ]}
-                    />
-
-                    {/* Destination Row */}
-                    <View style={styles.floatingEndpointRow}>
-                      <View style={styles.floatingRailCol}>
-                        <View style={styles.floatingDestPin} />
-                      </View>
-                      <Text
-                        testID="map-route-destination-name"
-                        style={[
-                          styles.floatingEndpointText,
-                          styles.floatingEndpointTextBold,
-                          { color: isDark ? '#FFFFFF' : '#0F172A' },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {destName}
-                      </Text>
-                      <Text style={[styles.floatingEndpointTime, { color: themeColors.textMuted }]}>
-                        ETA {endTimeLabel}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Right Summary Metric Column */}
-                  <View
-                    style={[
-                      styles.floatingMetricCol,
-                      { borderLeftColor: isDark ? '#2A2D35' : '#F1F5F9' },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.floatingMetricDuration,
-                        { color: isDark ? '#FFFFFF' : '#0E1B2C' },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {durationSummaryLabel}
-                    </Text>
-                    <View
-                      style={[
-                        styles.floatingMetricPill,
-                        { backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C' },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.floatingMetricPillText,
-                          { color: isDark ? '#0E1B2C' : '#FFFFFF' },
-                        ]}
-                      >
-                        {displayDistanceKm} km
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {/* BOTTOM: Independently Scrollable Dark Midnight Navy Connected Stops Sheet */}
-                <ScrollView
-                  testID="map-route-stops-sheet"
-                  style={[
-                    styles.darkStopsSheet,
-                    { flex: 1, paddingTop: 12, paddingHorizontal: 16, backgroundColor: isDark ? '#15171C' : '#0E1B2C' },
-                  ]}
-                  contentContainerStyle={{ paddingBottom: 120 }}
-                  showsVerticalScrollIndicator={false}
-                >
-                  {/* Compact Sheet Header: Route Eyebrow + Smart Wizard Action */}
-                  <View style={styles.darkSheetSubHeaderRow}>
-                    <View style={{ flex: 1, paddingRight: 8 }}>
-                      <Text style={{ color: '#94A3B8', fontSize: 10, fontWeight: '800', letterSpacing: 0.7, textTransform: 'uppercase' }}>
-                        Connected Itinerary Route
-                      </Text>
-                      <Text style={styles.darkSheetSubTitle}>
-                        {trip.destinationCity || trip.title || 'Đà Nẵng'} • {displayRouteStops.length} stops
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      testID="plan-wizard-quick-bar"
-                      style={[
-                        styles.splitMapWizardChip,
-                        {
-                          backgroundColor: isDark ? '#1C1D21' : 'rgba(255, 255, 255, 0.14)',
-                          borderColor: isDark ? '#2A2D35' : 'rgba(255, 255, 255, 0.18)',
-                        },
-                      ]}
-                      onPress={() => setShowWizard(true)}
-                      activeOpacity={0.85}
-                    >
-                      <Text
-                        style={[
-                          styles.splitMapWizardChipText,
-                          { color: '#FFFFFF' },
-                        ]}
-                      >
-                        ✨ Smart Wizard
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* Day Filter Pills inside Dark Sheet */}
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={[styles.darkSheetDayPillsRow, { paddingBottom: 10 }]}
-                  >
-                    <TouchableOpacity
-                      testID="route-day-pill-all"
-                      style={[
-                        styles.darkSheetDayPill,
-                        routeSelectedDay === 'all' && styles.darkSheetDayPillActive,
-                      ]}
-                      onPress={() => setRouteSelectedDay('all')}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.darkSheetDayPillText,
-                          routeSelectedDay === 'all' && styles.darkSheetDayPillTextActive,
-                        ]}
-                      >
-                        All Days
-                      </Text>
-                    </TouchableOpacity>
-
-                    {tripDays.map((d, dIdx) => {
-                      const dayNum = d.dayIndex || dIdx + 1;
-                      const isSelected = routeSelectedDay === dayNum;
-                      const dayColor = DAY_PALETTE[(dayNum - 1) % DAY_PALETTE.length];
-                      return (
-                        <TouchableOpacity
-                          key={dayNum}
-                          testID={`route-day-pill-${dayNum}`}
-                          style={[
-                            styles.darkSheetDayPill,
-                            isSelected && styles.darkSheetDayPillActive,
-                          ]}
-                          onPress={() => setRouteSelectedDay(dayNum)}
-                          activeOpacity={0.8}
-                        >
-                          <View style={[styles.darkSheetDayDot, { backgroundColor: isSelected ? dayColor : '#94A3B8' }]} />
-                          <Text
-                            style={[
-                              styles.darkSheetDayPillText,
-                              isSelected && styles.darkSheetDayPillTextActive,
-                            ]}
-                          >
-                            Day {dayNum}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
-
-                  {/* Vertical Connected Destination Legs List */}
-                  {displayRouteStops.length === 0 ? (
-                    <View style={styles.darkSheetEmptyState}>
-                      <LucideIcon name="map-pin" size={24} color="#94A3B8" />
-                      <Text style={styles.darkSheetEmptyText}>
-                        No stops scheduled for this day yet.
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.darkStopsList}>
-                      {displayRouteStops.map((st, idx) => {
-                        const dayNum = Number(st.dayNumber || st.dayIndex || 1);
-                        const dayColor = DAY_PALETTE[(dayNum - 1) % DAY_PALETTE.length];
-                        const isFirst = idx === 0;
-                        const isLast = idx === displayRouteStops.length - 1;
-                        const stopKey = st.id || `stop-${idx}`;
-                        const isFocused = focusedMapStopId === stopKey;
-                        const legEyebrow = isFirst
-                          ? `START AT · DAY ${dayNum}`
-                          : isLast
-                          ? `ARRIVE AT · DAY ${dayNum}`
-                          : `HEADING TO · DAY ${dayNum}`;
-                        const stopDuration = parseDurationMinutes(st);
-                        const geoLegKm = !isLast
-                          ? calcHaversineKm(stopsWithCoords[idx], stopsWithCoords[idx + 1])
-                          : 0;
-                        const effectiveLegKm =
-                          geoLegKm > 0.1
-                            ? Number(geoLegKm.toFixed(1))
-                            : Number(st.transitToNext?.distanceKm || 0);
-                        const legDistance =
-                          !isLast && effectiveLegKm > 0
-                            ? `${effectiveLegKm} km`
-                            : `Day ${dayNum}`;
-                        const nextLegEtaMin =
-                          effectiveLegKm > 0
-                            ? Math.max(4, Math.round((effectiveLegKm / 26) * 60))
-                            : Number(st.transitToNext?.durationMinutes || st.transitToNext?.durationMin || 10);
-                        const categoryLabel = st.categoryName || st.category || 'Stop';
-
-                        return (
-                          <TouchableOpacity
-                            key={stopKey}
-                            testID={`map-route-leg-${idx + 1}`}
-                            style={[
-                              styles.darkStopLegRow,
-                              { paddingVertical: 6 },
-                              isFocused && styles.darkStopLegRowFocused,
-                            ]}
-                            onPress={() => setFocusedMapStopId(stopKey)}
-                            activeOpacity={0.82}
-                          >
-                            {/* Left Rail: Numbered Day Badge + Distance + Vertical Dotted Connector */}
-                            <View style={styles.darkStopRailCol}>
-                              <View
-                                style={[
-                                  styles.darkStopIndexBadge,
-                                  {
-                                    backgroundColor:
-                                      dayColor === '#0E1B2C' ? '#FFFFFF' : dayColor,
-                                  },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.darkStopIndexBadgeText,
-                                    {
-                                      color:
-                                        dayColor === '#0E1B2C' ? '#0E1B2C' : '#FFFFFF',
-                                    },
-                                  ]}
-                                >
-                                  {idx + 1}
-                                </Text>
-                              </View>
-                              <Text style={styles.darkStopRailMetric} numberOfLines={1}>
-                                {legDistance}
-                              </Text>
-                              {!isLast && (
-                                <View
-                                  testID={`map-route-leg-connector-${idx + 1}`}
-                                  style={styles.darkStopConnectorWrap}
-                                >
-                                  <View style={styles.darkStopDot} />
-                                  <View style={styles.darkStopDot} />
-                                  <Text style={styles.darkStopChevron}>⌄</Text>
-                                </View>
-                              )}
-                            </View>
-
-                            {/* Middle: Action Label + Stop Name + Category Tag + Inline Go Action */}
-                            <View
-                              style={[
-                                styles.darkStopCenterCol,
-                                { paddingBottom: 10 },
-                                !isLast && styles.darkStopCenterBorder,
-                              ]}
-                            >
-                              <Text style={styles.darkStopEyebrow}>{legEyebrow}</Text>
-                              <View style={styles.darkStopTitleRow}>
-                                <Text style={styles.darkStopTitle} numberOfLines={1}>
-                                  {st.name || st.title || `Stop ${idx + 1}`}
-                                </Text>
-                                <View style={styles.darkStopCategoryPill}>
-                                  <Text style={styles.darkStopCategoryText} numberOfLines={1}>
-                                    {categoryLabel}
-                                  </Text>
-                                </View>
-                              </View>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                <Text style={[styles.darkStopSubMeta, { flex: 1 }]} numberOfLines={1}>
-                                  {st.arrivalTime || st.time ? `Arrive ${st.arrivalTime || st.time}` : `Stop #${idx + 1}`}
-                                  {!isLast && effectiveLegKm > 0
-                                    ? ` · Next ${effectiveLegKm} km (${nextLegEtaMin}m)`
-                                    : ''}
-                                </Text>
-                                <TouchableOpacity
-                                  testID={`map-route-leg-directions-${st.id || idx}`}
-                                  style={styles.darkStopDirectionsBtn}
-                                  onPress={() => {
-                                    setActiveDirectionPlace(st);
-                                    setDirectionsModalVisible(true);
-                                  }}
-                                  activeOpacity={0.8}
-                                >
-                                  <Text style={styles.darkStopDirectionsBtnText}>Go →</Text>
-                                </TouchableOpacity>
-                              </View>
-                            </View>
-
-                            {/* Right: Clean Duration Stack (matches mockup 15.55.52) */}
-                            <View style={styles.darkStopRightCol}>
-                              <Text style={styles.darkStopDurationNum}>{stopDuration}</Text>
-                              <Text style={styles.darkStopDurationUnit}>min</Text>
-                            </View>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  )}
-                </ScrollView>
+              {/* Pure Full-Screen Interactive Map Mode: Tap any numbered pin to open Stop Details */}
+              <View testID="itinerary-route-mapbox-canvas" style={{ flex: 1, width: '100%' }}>
+                <InteractiveMapboxRouteMap
+                  stops={mapStopsWithCompletion}
+                  mapboxToken={mapboxToken}
+                  isDark={isDark}
+                  focusedStopId={focusedMapStopId}
+                  onSelectStop={handleMapPinPress}
+                  fallbackStaticImageUrl={mapboxRouteImageUrl}
+                  userLocation={userGpsLocation}
+                  gpsStatus={gpsStatus}
+                  onLocateGps={requestMobileGps}
+                  fullScreen={true}
+                  headerOverlay={dayOverlay}
+                  footerOverlay={nextStopFooter}
+                />
               </View>
 
               {/* Hidden backwards compatibility anchor for PlanMapDiscovery tests */}
@@ -3893,7 +3860,10 @@ export default function PlanScreen() {
                 <TouchableOpacity
                   testID="itinerary-optimal-route-badge"
                   style={styles.optimalRouteBadge}
-                  onPress={() => setActiveSubTab('map')}
+                  onPress={() => {
+                    setRouteSelectedDay(selectedDayIndex);
+                    setActiveSubTab('map');
+                  }}
                   activeOpacity={0.8}
                 >
                   <Text style={styles.optimalRouteBadgeText}>Optimal Route</Text>
@@ -4082,8 +4052,8 @@ export default function PlanScreen() {
                               isCompleted && styles.routeStopCardCompleted,
                             ]}
                           >
-                            {/* Left Chronological Rail: Number Node + Start Clock */}
-                            <View style={{ alignItems: 'center', marginRight: 12, width: 42 }}>
+                            {/* Left Index Circle (Single clean badge, no duplicated time below) */}
+                            <View style={{ alignItems: 'center', marginRight: 12, width: 32, paddingTop: 2 }}>
                               <View
                                 style={[
                                   styles.routeStopIndexCircle,
@@ -4107,18 +4077,6 @@ export default function PlanScreen() {
                                   {stopNum}
                                 </Text>
                               </View>
-                              {arrivalTime ? (
-                                <Text
-                                  style={{
-                                    fontSize: 10.5,
-                                    fontWeight: '800',
-                                    color: themeColors.textMuted,
-                                    marginTop: 5,
-                                  }}
-                                >
-                                  {arrivalTime}
-                                </Text>
-                              ) : null}
                             </View>
 
                             {/* Tappable Center Stop Info -> Opens Stop Squad Photos & Check-In Sheet */}
@@ -4149,42 +4107,21 @@ export default function PlanScreen() {
                                 </Text>
                               </View>
 
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-                                <View
-                                  style={{
-                                    paddingHorizontal: 8,
-                                    paddingVertical: 3,
-                                    borderRadius: 8,
-                                    backgroundColor: isDark ? '#24262C' : '#F1F5F9',
-                                  }}
+                              {/* Single Condensed Essential Line: Time · Duration · Category */}
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                                <LucideIcon name="clock" size={11} color={themeColors.textMuted} />
+                                <Text
+                                  numberOfLines={1}
+                                  style={[styles.routeStopSub, { marginTop: 0, flex: 1 }]}
                                 >
-                                  <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#CBD5E1' : '#334155' }}>
-                                    {item.categoryName || item.category || (isBasecamp ? 'Basecamp' : 'Landmark')}
-                                  </Text>
-                                </View>
-
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                                  <LucideIcon name="clock" size={11} color={themeColors.textMuted} />
-                                  <Text style={[styles.routeStopSub, { marginTop: 0 }]}>
-                                    {hasDeparture ? `${arrivalTime}–${departureTime} · ` : ''}
-                                    {String(durationMins).includes('h') ? durationMins : `${durationMins} min`}
-                                  </Text>
-                                </View>
-
-                                {item.bestTimeToVisit ? (
-                                  <View
-                                    style={{
-                                      paddingHorizontal: 7,
-                                      paddingVertical: 2,
-                                      borderRadius: 8,
-                                      backgroundColor: isDark ? 'rgba(245,158,11,0.18)' : '#FEF3C7',
-                                    }}
-                                  >
-                                    <Text style={{ fontSize: 10, fontWeight: '700', color: isDark ? '#FCD34D' : '#B45309' }}>
-                                      Best {item.bestTimeToVisit}
-                                    </Text>
-                                  </View>
-                                ) : null}
+                                  {[
+                                    hasDeparture ? `${arrivalTime}–${departureTime}` : arrivalTime,
+                                    String(durationMins).includes('h') ? durationMins : `${durationMins} min`,
+                                    item.categoryName || item.category || (isBasecamp ? 'Basecamp' : 'Landmark'),
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </Text>
                               </View>
 
                               <View style={[styles.stopCardQuickActionsRow, { marginTop: 9, gap: 8 }]}>
@@ -4502,7 +4439,7 @@ export default function PlanScreen() {
                           <TouchableOpacity
                             key={`compat-assign-${assigneeName}`}
                             testID={`packing-assignee-chip-${assigneeName}`}
-                            onPress={() => setSelectedPackingAssignee(assigneeName)}
+                            onPress={() => togglePackingAssignee(assigneeName)}
                           >
                             <Text>{assigneeName}</Text>
                           </TouchableOpacity>
@@ -4694,6 +4631,92 @@ export default function PlanScreen() {
               </View>
             ) : null}
 
+            {/* Owner Approval Queue for Join Requests (Share Link & Invite Code) */}
+            {isCurrentUserOwner &&
+              allCollaborators.some(
+                (c) => c.status === 'PENDING' && c.joinSource === 'JOIN_REQUEST'
+              ) ? (
+              <View
+                testID="owner-join-requests-card"
+                style={[
+                  styles.sectionCard,
+                  {
+                    borderColor: isDark ? '#1E4638' : '#A7F3D0',
+                    backgroundColor: isDark ? '#142521' : '#ECFDF5',
+                  },
+                ]}
+              >
+                <Text style={[styles.sectionTitle, { color: isDark ? '#6EE7B7' : '#065F46' }]}>
+                  Join Requests Pending Your Approval
+                </Text>
+                <Text style={[styles.sectionSubDesc, { color: isDark ? '#A7F3D0' : '#047857' }]}>
+                  Review travelers requesting to join via Share Link or Invite Code
+                </Text>
+                {allCollaborators
+                  .filter((c) => c.status === 'PENDING' && c.joinSource === 'JOIN_REQUEST')
+                  .map((req, rIdx) => {
+                    const reqName = resolveCollaboratorName(req, rIdx);
+                    return (
+                      <View
+                        key={`join-req-${req.userId || rIdx}`}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          paddingVertical: 8,
+                          gap: 8,
+                        }}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.memberName, { color: isDark ? '#FFFFFF' : '#0E1B2C' }]}>
+                            {reqName}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: isDark ? '#94A3B8' : '#475569' }}>
+                            Requested to join · Waiting for approval
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', gap: 6 }}>
+                          <TouchableOpacity
+                            testID={`owner-approve-join-${req.userId}`}
+                            onPress={() => handleOwnerReviewJoinRequest(req.userId, 'ACCEPTED')}
+                            style={{
+                              paddingHorizontal: 12,
+                              paddingVertical: 6,
+                              borderRadius: 99,
+                              backgroundColor: '#0B7A75',
+                            }}
+                          >
+                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+                              Approve
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            testID={`owner-reject-join-${req.userId}`}
+                            onPress={() => handleOwnerReviewJoinRequest(req.userId, 'DECLINED')}
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 6,
+                              borderRadius: 99,
+                              backgroundColor: isDark ? '#2A2D35' : '#E2E8F0',
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: isDark ? '#E2E8F0' : '#334155',
+                                fontSize: 11,
+                                fontWeight: '800',
+                              }}
+                            >
+                              Reject
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    );
+                  })}
+              </View>
+            ) : null}
+
             {/* Real Squad Members Roster Card */}
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeaderRow}>
@@ -4816,21 +4839,28 @@ export default function PlanScreen() {
                         )}
                         {isCurrentUserOwner && collab.role !== 'OWNER' ? (
                           <TouchableOpacity
-                            testID={`member-remove-btn-${collab.userId}`}
+                            testID={`member-kick-btn-${collab.userId}`}
                             accessibilityRole="button"
-                            accessibilityLabel={`Remove ${memberLabel}`}
+                            accessibilityLabel={`Kick ${memberLabel}`}
                             onPress={() => handleRemoveMember(collab, false)}
                             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                             style={{
-                              width: 28,
+                              paddingHorizontal: 9,
                               height: 28,
-                              borderRadius: 14,
+                              borderRadius: 99,
                               backgroundColor: isDark ? 'rgba(239,68,68,0.18)' : '#FEF2F2',
+                              borderWidth: 1,
+                              borderColor: isDark ? 'rgba(239,68,68,0.35)' : '#FECACA',
                               alignItems: 'center',
                               justifyContent: 'center',
                             }}
                           >
-                            <LucideIcon name="x" size={14} color="#EF4444" />
+                            <Text
+                              testID={`member-remove-btn-${collab.userId}`}
+                              style={{ fontSize: 11, fontWeight: '800', color: '#EF4444' }}
+                            >
+                              Kick
+                            </Text>
                           </TouchableOpacity>
                         ) : null}
                       </View>
@@ -5020,10 +5050,10 @@ export default function PlanScreen() {
 
                     <View testID="packing-assignee-selector" style={styles.assigneeSelectorRow}>
                       <Text style={[styles.assigneeLabel, { color: themeColors.textMuted }]}>
-                        Assign to:
+                        Assign to (multi-select):
                       </Text>
                       {packingAssigneeOptions.map((assigneeName) => {
-                        const isSelected = selectedPackingAssignee === assigneeName;
+                        const isSelected = selectedPackingAssignees.includes(assigneeName);
                         return (
                           <TouchableOpacity
                             key={assigneeName}
@@ -5032,7 +5062,7 @@ export default function PlanScreen() {
                               styles.assigneeChip,
                               isSelected && styles.assigneeChipActive,
                             ]}
-                            onPress={() => setSelectedPackingAssignee(assigneeName)}
+                            onPress={() => togglePackingAssignee(assigneeName)}
                             activeOpacity={0.7}
                           >
                             <Text
@@ -5041,7 +5071,7 @@ export default function PlanScreen() {
                                 isSelected && styles.assigneeChipTextActive,
                               ]}
                             >
-                              {assigneeName}
+                              {isSelected ? `✓ ${assigneeName}` : assigneeName}
                             </Text>
                           </TouchableOpacity>
                         );
@@ -5167,6 +5197,53 @@ export default function PlanScreen() {
                   </Text>
                 </TouchableOpacity>
               ) : null}
+              {/* Export Expenses Analytics (CSV / Printable HTML-PDF Report) */}
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                <TouchableOpacity
+                  testID="expense-export-csv-btn"
+                  onPress={() => handleExportTripExpenses('csv')}
+                  activeOpacity={0.8}
+                  style={{
+                    flex: 1,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    paddingVertical: 9,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: isDark ? '#334155' : '#CBD5E1',
+                    backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
+                  }}
+                >
+                  <LucideIcon name="file-text" size={14} color={isDark ? '#E2E8F0' : '#0F172A'} />
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: isDark ? '#E2E8F0' : '#0F172A' }}>
+                    Export CSV
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  testID="expense-export-report-btn"
+                  onPress={() => handleExportTripExpenses('html')}
+                  activeOpacity={0.8}
+                  style={{
+                    flex: 1,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    paddingVertical: 9,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: isDark ? '#334155' : '#CBD5E1',
+                    backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
+                  }}
+                >
+                  <LucideIcon name="share" size={14} color={isDark ? '#E2E8F0' : '#0F172A'} />
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: isDark ? '#E2E8F0' : '#0F172A' }}>
+                    Export Report
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             {/* 2. Collapsible Add Expense & Bill Receipt Form Card (Collapsed by default so screen stays clean!) */}
@@ -5903,7 +5980,7 @@ export default function PlanScreen() {
               <View style={styles.modalContent}>
                 <Text style={styles.modalTitle}>Invite Squad Member</Text>
                 <Text style={styles.modalSubtitle}>
-                  Search registered Nomadix travelers or enter their account email to collaborate
+                  Enter your companion's exact Nomadix account email to invite them privately
                 </Text>
 
                 <TextInput
@@ -5922,87 +5999,6 @@ export default function PlanScreen() {
                   autoCapitalize="none"
                   keyboardType="email-address"
                 />
-
-                {(() => {
-                  const existingIds = new Set(
-                    (trip?.collaborators || [])
-                      .filter((c) => c && c.status !== 'DECLINED')
-                      .map((c) => String(c.userId))
-                  );
-                  const existingEmails = new Set(
-                    (trip?.collaborators || [])
-                      .filter((c) => c && c.status !== 'DECLINED' && c.email)
-                      .map((c) => String(c.email).toLowerCase())
-                  );
-                  const suggestions = (invitableUsers || [])
-                    .filter(
-                      (u) =>
-                        u &&
-                        !existingIds.has(String(u.id)) &&
-                        !existingEmails.has(String(u.email || '').toLowerCase())
-                    )
-                    .slice(0, 4);
-
-                  if (suggestions.length === 0) return null;
-                  return (
-                    <View
-                      testID="invite-user-suggestions"
-                      style={{
-                        marginBottom: 12,
-                        borderRadius: 12,
-                        borderWidth: 1,
-                        borderColor: isDark ? '#2A2D35' : '#E2E8F0',
-                        backgroundColor: isDark ? '#121316' : '#F8FAFC',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      {suggestions.map((u, idx) => (
-                        <TouchableOpacity
-                          key={u.id || u.email || idx}
-                          testID={`invite-suggestion-${u.id || idx}`}
-                          onPress={() => {
-                            setInviteEmail(u.email);
-                            setInviteError('');
-                          }}
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            paddingHorizontal: 12,
-                            paddingVertical: 9,
-                            borderTopWidth: idx === 0 ? 0 : 1,
-                            borderTopColor: isDark ? '#242730' : '#E2E8F0',
-                            gap: 10,
-                          }}
-                          activeOpacity={0.75}
-                        >
-                          <View
-                            style={{
-                              width: 28,
-                              height: 28,
-                              borderRadius: 14,
-                              backgroundColor: isDark ? '#334155' : '#0E1B2C',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            <Text style={{ fontSize: 12, fontWeight: '800', color: '#FFFFFF' }}>
-                              {(u.fullName || u.email || 'U').charAt(0).toUpperCase()}
-                            </Text>
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.text }} numberOfLines={1}>
-                              {u.fullName || u.email}
-                            </Text>
-                            <Text style={{ fontSize: 11.5, color: themeColors.textMuted }} numberOfLines={1}>
-                              {u.email}
-                            </Text>
-                          </View>
-                          <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#0284C7' }}>Select</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  );
-                })()}
 
                 {inviteError ? (
                   <View

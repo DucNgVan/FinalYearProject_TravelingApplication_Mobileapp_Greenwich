@@ -17,6 +17,11 @@ router.get('/:tripId/expenses/summary', (req, res, next) =>
   expenseController.getSummary(req, res, next)
 );
 
+// Export Group Expenses & Greedy Settlements (CSV / Printable HTML-PDF Report)
+router.get('/:tripId/expenses/export', (req, res, next) =>
+  expenseController.exportExpenses(req, res, next)
+);
+
 // Group Expenses CRUD
 router.post('/:tripId/expenses', (req, res, next) =>
   expenseController.createExpense(req, res, next)

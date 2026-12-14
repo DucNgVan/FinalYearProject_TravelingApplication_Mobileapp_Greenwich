@@ -104,13 +104,15 @@ function computeInitialCamera(stops) {
  * 3. 2-Layer Glow/Casing + Core Line + `requestAnimationFrame` animated flow + bearing-rotated vehicle icon
  * 4. Custom HTML numbered markers with `nx-pulse` halo & parabolic `map.flyTo()`
  */
-export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = false }) {
+export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = false, userLocation = null }) {
   const palette = isDark ? DARK_DAY_PALETTE : LIGHT_DAY_PALETTE;
   const safeStops = (stops || [])
     .filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)))
     .map((s, idx) => {
       const dayNum = Number(s.dayNumber || s.dayIndex || 1);
-      const color = palette[(dayNum - 1) % palette.length];
+      const isCompleted = Boolean(s.completed);
+      const baseColor = palette[(dayNum - 1) % palette.length];
+      const color = isCompleted ? '#94A3B8' : baseColor;
       return {
         id: String(s.id || `stop-${idx}`),
         index: idx + 1,
@@ -119,17 +121,31 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
         arrivalTime: String(s.arrivalTime || ''),
         transitMode: String(s.transitToNext?.mode || '').toUpperCase(),
         dayNum,
+        completed: isCompleted,
         color,
+        baseColor,
         lat: Number(s.lat),
         lng: Number(s.lng),
       };
     });
+
+  const validUserLoc =
+    userLocation &&
+    Number.isFinite(Number(userLocation.lat)) &&
+    Number.isFinite(Number(userLocation.lng))
+      ? { lat: Number(userLocation.lat), lng: Number(userLocation.lng) }
+      : null;
+
+  const nextTargetStop = safeStops.find((s) => !s.completed) || null;
+  const nextTargetStopId = nextTargetStop ? nextTargetStop.id : null;
 
   const initialCamera = computeInitialCamera(safeStops);
   const styleUrl = isDark
     ? 'mapbox://styles/mapbox/dark-v11'
     : 'mapbox://styles/mapbox/light-v11';
   const stopsJson = JSON.stringify(safeStops).replace(/</g, '\\u003c');
+  const userLocJson = JSON.stringify(validUserLoc);
+  const nextTargetStopIdJson = JSON.stringify(nextTargetStopId);
   const tokenJson = JSON.stringify(mapboxToken || '');
 
   return `<!DOCTYPE html>
@@ -255,6 +271,8 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
     (function() {
       const TOKEN = ${tokenJson};
       const STOPS = ${stopsJson};
+      const USER_LOCATION = ${userLocJson};
+      const NEXT_TARGET_STOP_ID = ${nextTargetStopIdJson};
       const INITIAL_CENTER = ${JSON.stringify(initialCamera.center)};
       const INITIAL_ZOOM = ${initialCamera.zoom};
       const MAX_SPAN = ${initialCamera.maxSpan};
@@ -273,7 +291,7 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
 
       map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right');
 
-      let activeStopId = STOPS.length > 0 ? STOPS[0].id : null;
+      let activeStopId = NEXT_TARGET_STOP_ID || (STOPS.length > 0 ? STOPS[0].id : null);
       let activePopup = null;
       let routeBounds = null;
       const animatedFlowLayers = [];
@@ -560,9 +578,10 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
       }
 
       // Dual street routing: Mapbox Directions API first, OSRM open engine fallback
-      async function fetchRoadRoute(segmentStops, sourceId, color) {
+      async function fetchRoadRoute(segmentStops, sourceId, color, keepDashed) {
         if (!segmentStops || segmentStops.length < 2) return;
         const coordStr = segmentStops.slice(0, 24).map(function(s) { return s.lng + ',' + s.lat; }).join(';');
+        const dashedFlag = Boolean(keepDashed);
 
         // 1) Try Mapbox Directions API
         if (TOKEN) {
@@ -573,7 +592,7 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
               const data = await res.json();
               const coords = data && data.routes && data.routes[0] && data.routes[0].geometry && data.routes[0].geometry.coordinates;
               if (Array.isArray(coords) && coords.length >= 2) {
-                addOrUpdateRouteSource(sourceId, snapPolylineToStops(coords, segmentStops), color, false);
+                addOrUpdateRouteSource(sourceId, snapPolylineToStops(coords, segmentStops), color, dashedFlag);
                 return;
               }
             }
@@ -588,7 +607,7 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
             const data = await res.json();
             const coords = data && data.routes && data.routes[0] && data.routes[0].geometry && data.routes[0].geometry.coordinates;
             if (Array.isArray(coords) && coords.length >= 2) {
-              addOrUpdateRouteSource(sourceId, snapPolylineToStops(coords, segmentStops), color, false);
+              addOrUpdateRouteSource(sourceId, snapPolylineToStops(coords, segmentStops), color, dashedFlag);
             }
           }
         } catch (e) {}
@@ -605,10 +624,10 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
 
       function fitRouteCamera(bounds) {
         map.resize();
-        if (STOPS.length >= 2) {
+        if (STOPS.length >= 2 || (USER_LOCATION && NEXT_TARGET_STOP_ID)) {
           map.fitBounds(bounds, {
-            padding: { top: 28, bottom: 42, left: 32, right: 48 },
-            maxZoom: 14.2,
+            padding: { top: 62, bottom: 88, left: 40, right: 56 },
+            maxZoom: 14.4,
             duration: 0
           });
           if (MAX_SPAN < 0.4 && map.getZoom() < 10.5) {
@@ -618,6 +637,14 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
           map.jumpTo({ center: [STOPS[0].lng, STOPS[0].lat], zoom: 13.5 });
         }
       }
+
+      window.focusUserGps = function() {
+        if (USER_LOCATION) {
+          map.flyTo({ center: [USER_LOCATION.lng, USER_LOCATION.lat], zoom: 13.8, duration: 700 });
+        } else if (routeBounds) {
+          fitRouteCamera(routeBounds);
+        }
+      };
 
       map.on('style.load', filterNoiseLayers);
 
@@ -639,6 +666,7 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
               name: stop.name,
               category: stop.category,
               color: stop.color,
+              completed: Boolean(stop.completed),
               dayNum: stop.dayNum
             },
             geometry: {
@@ -790,6 +818,51 @@ export function buildInteractiveMapboxHtml({ stops = [], mapboxToken, isDark = f
           }
         }
 
+        // 4. Live GPS Blue Dot & Dashed Blue Route to First Uncompleted Stop (1 -> 2 -> 3; none when all done)
+        const nextActiveStop = NEXT_TARGET_STOP_ID
+          ? STOPS.find(function(s) { return s.id === NEXT_TARGET_STOP_ID; }) || null
+          : null;
+        if (USER_LOCATION) {
+          map.addSource('nx-user-gps-source', {
+            type: 'geojson',
+            data: {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [USER_LOCATION.lng, USER_LOCATION.lat] },
+              properties: { label: 'Your GPS' }
+            }
+          });
+          map.addLayer({
+            id: 'nx-user-gps-halo',
+            type: 'circle',
+            source: 'nx-user-gps-source',
+            paint: { 'circle-radius': 16, 'circle-color': '#0284C7', 'circle-opacity': 0.24 }
+          });
+          map.addLayer({
+            id: 'nx-user-gps-dot',
+            type: 'circle',
+            source: 'nx-user-gps-source',
+            paint: { 'circle-radius': 7.5, 'circle-color': '#0284C7', 'circle-stroke-color': '#FFFFFF', 'circle-stroke-width': 2.5 }
+          });
+
+          if (nextActiveStop) {
+            const gpsDistKm = haversineKm([USER_LOCATION.lng, USER_LOCATION.lat], [nextActiveStop.lng, nextActiveStop.lat]);
+            if (gpsDistKm <= 200) {
+              bounds.extend([USER_LOCATION.lng, USER_LOCATION.lat]);
+              fitRouteCamera(bounds);
+            }
+
+            const gpsLegStops = [
+              { lng: USER_LOCATION.lng, lat: USER_LOCATION.lat },
+              { lng: nextActiveStop.lng, lat: nextActiveStop.lat }
+            ];
+            const gpsPreview = createCurvedArc([USER_LOCATION.lng, USER_LOCATION.lat], [nextActiveStop.lng, nextActiveStop.lat], 0.08, 40);
+            addOrUpdateRouteSource('nx-gps-route', gpsPreview, '#0284C7', true);
+            if (gpsDistKm < 120) {
+              fetchRoadRoute(gpsLegStops, 'nx-gps-route', '#0284C7', true);
+            }
+          }
+        }
+
         // Start smooth flowing dash animation
         requestAnimationFrame(animateDashFlow);
       });
@@ -807,13 +880,18 @@ export default function InteractiveMapboxRouteMap({
   onSelectStop,
   fallbackStaticImageUrl = null,
   headerOverlay = null,
+  footerOverlay = null,
+  userLocation = null,
+  gpsStatus = 'idle',
+  onLocateGps,
+  fullScreen = false,
 }) {
   const webViewRef = useRef(null);
   const [isExpanded, setIsExpanded] = useState(false);
 
   const mapHtml = useMemo(
-    () => buildInteractiveMapboxHtml({ stops, mapboxToken, isDark }),
-    [stops, mapboxToken, isDark]
+    () => buildInteractiveMapboxHtml({ stops, mapboxToken, isDark, userLocation }),
+    [stops, mapboxToken, isDark, userLocation]
   );
 
   useEffect(() => {
@@ -847,11 +925,11 @@ export default function InteractiveMapboxRouteMap({
   return (
     <View
       testID="interactive-mapbox-container"
-      accessibilityState={{ expanded: isExpanded }}
+      accessibilityState={{ expanded: fullScreen || isExpanded }}
       style={[
         styles.container,
+        fullScreen ? { flex: 1 } : { height: mapHeight },
         {
-          height: mapHeight,
           backgroundColor: isDark ? '#0B131F' : '#E2E8F0',
         },
       ]}
@@ -891,8 +969,50 @@ export default function InteractiveMapboxRouteMap({
         />
       )}
 
-      {/* Optional top overlay bar */}
+      {/* Optional top & bottom compact overlays */}
       {headerOverlay}
+      {footerOverlay}
+
+      {/* Synchronized Live GPS Locate Button (1:1 parity with Web MapboxRouteMap) */}
+      <TouchableOpacity
+        testID="map-locate-gps-btn"
+        accessibilityRole="button"
+        accessibilityLabel="Locate my GPS position"
+        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+        style={[
+          styles.gpsLocateBtn,
+          {
+            bottom: footerOverlay ? 72 : 16,
+            backgroundColor: userLocation
+              ? '#0284C7'
+              : isDark
+              ? 'rgba(18, 19, 22, 0.94)'
+              : 'rgba(255, 255, 255, 0.96)',
+            borderColor: userLocation
+              ? '#0284C7'
+              : isDark
+              ? '#2A2D35'
+              : 'rgba(15, 23, 42, 0.14)',
+          },
+        ]}
+        onPress={() => {
+          onLocateGps?.();
+          if (userLocation && webViewRef.current?.injectJavaScript) {
+            webViewRef.current.injectJavaScript('window.focusUserGps && window.focusUserGps(); true;');
+          }
+        }}
+        activeOpacity={0.85}
+      >
+        <Text
+          style={{
+            fontSize: 11,
+            fontWeight: '800',
+            color: userLocation ? '#FFFFFF' : isDark ? '#FFFFFF' : '#0E1B2C',
+          }}
+        >
+          {gpsStatus === 'locating' ? '...' : userLocation ? 'GPS ON' : 'GPS'}
+        </Text>
+      </TouchableOpacity>
 
       {/* Expand / Collapse Interactive Map Size Toggle cleanly tucked at top-right */}
       <TouchableOpacity
@@ -944,5 +1064,22 @@ const styles = StyleSheet.create({
   expandBtnText: {
     fontSize: 15,
     fontWeight: '800',
+  },
+  gpsLocateBtn: {
+    position: 'absolute',
+    right: 14,
+    minWidth: 54,
+    height: 36,
+    paddingHorizontal: 10,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+    elevation: 5,
+    zIndex: 15,
   },
 });

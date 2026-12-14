@@ -82,6 +82,11 @@ const collaboratorSchema = new mongoose.Schema(
       enum: ['PENDING', 'ACCEPTED', 'DECLINED'],
       default: 'PENDING',
     },
+    joinSource: {
+      type: String,
+      enum: ['OWNER_INVITE', 'JOIN_REQUEST'],
+      default: 'OWNER_INVITE',
+    },
     joinedAt: { type: Date, default: Date.now },
   },
   { _id: false }
@@ -93,6 +98,7 @@ const packingItemSchema = new mongoose.Schema(
     title: { type: String, required: true },
     category: { type: String, default: 'General' },
     assignee: { type: String, default: 'All Squad' },
+    assignees: { type: [String], default: [] },
     checked: { type: Boolean, default: false },
     createdAt: { type: Date, default: Date.now },
   },

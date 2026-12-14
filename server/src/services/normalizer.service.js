@@ -3,6 +3,17 @@ const crypto = require('crypto');
 /**
  * Normalizer & Deduplication Service for Heterogeneous Booking Data
  */
+function normalizeEnglishBaggageText(text) {
+  if (!text || typeof text !== 'string') return text;
+  return text
+    .replace(/kiện ký gửi/gi, 'checked bag')
+    .replace(/ký gửi/gi, 'checked')
+    .replace(/kiện xách tay/gi, 'carry-on')
+    .replace(/xách tay/gi, 'carry-on')
+    .replace(/Tự chuyển hành lý\s*\(Thủ công\)/gi, 'Self-transfer baggage (Manual)')
+    .replace(/Chuyển hành lý tự động/gi, 'Automatic baggage transfer');
+}
+
 class NormalizerService {
   /**
    * Normalize raw flight offer to UnifiedFlight schema
@@ -22,7 +33,9 @@ class NormalizerService {
     const airlineCode = (raw.airlineCode || 'VN').toUpperCase();
     const fallbackLogo = `https://images.kiwi.com/airlines/64x64/${airlineCode}.png`;
     const aircraft = raw.aircraft || (raw.flightNumber?.includes('VN-0240') ? 'Airbus A350-900' : 'Airbus A321');
-    const baggageSummary = raw.baggageSummary || '1 kiện ký gửi (20kg) • 1 kiện xách tay (7kg)';
+    const baggageSummary = normalizeEnglishBaggageText(
+      raw.baggageSummary || '1 checked bag (20kg) • 1 carry-on (7kg)'
+    );
 
     return {
       id: raw.id || crypto.randomUUID(),
@@ -47,9 +60,14 @@ class NormalizerService {
       arrivalTime: raw.arrivalTime,
       durationMinutes: durationMinutes || 90,
       stops: typeof raw.stops === 'number' ? raw.stops : 0,
-      baggageTransfer: raw.baggageTransfer || (typeof raw.stops === 'number' && raw.stops > 0
-        ? (raw.baggageTransferType === 'manual' || raw.selfTransfer ? 'Tự chuyển hành lý (Thủ công)' : 'Chuyển hành lý tự động')
-        : null),
+      baggageTransfer: normalizeEnglishBaggageText(
+        raw.baggageTransfer ||
+          (typeof raw.stops === 'number' && raw.stops > 0
+            ? raw.baggageTransferType === 'manual' || raw.selfTransfer
+              ? 'Self-transfer baggage (Manual)'
+              : 'Automatic baggage transfer'
+            : null)
+      ),
       baggageTransferType: raw.baggageTransferType || (typeof raw.stops === 'number' && raw.stops > 0
         ? (raw.selfTransfer ? 'manual' : 'automatic')
         : null),

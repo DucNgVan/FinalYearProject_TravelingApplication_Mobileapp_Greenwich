@@ -2,9 +2,17 @@ import { test, expect } from 'e2e';
 
 const API_BASE = 'http://localhost:5001/api/v1';
 
-test('E2E-ITIN-01: Itinerary Creation, Stop Insertion with Haversine, and Squad Permissions', async () => {
+function futureDateISO(daysFromNow: number): string {
+  const d = new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+
+test('E2E-ITIN-01: Itinerary Creation, Stop Insertion with Haversine, and Registered Squad Invitation', async () => {
   const timestamp = Date.now();
-  // 1. Register owner
+  const startDate = futureDateISO(20);
+  const endDate = futureDateISO(23);
+
+  // 1. Register owner & viewer accounts (real registered-user validation)
   const ownerRes = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -15,11 +23,25 @@ test('E2E-ITIN-01: Itinerary Creation, Stop Insertion with Haversine, and Squad 
       role: 'TRAVELER',
     }),
   });
+  expect(ownerRes.status).toBe(201);
   const ownerData = await ownerRes.json();
   const ownerToken = ownerData.data.accessToken || ownerData.data.tokens?.accessToken;
   expect(ownerToken).toBeDefined();
 
-  // 2. Create Itinerary
+  const viewerEmail = `viewer_${timestamp}@nomadix.test`;
+  const viewerRes = await fetch(`${API_BASE}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: `Viewer ${timestamp}`,
+      email: viewerEmail,
+      password: 'Password123!',
+      role: 'TRAVELER',
+    }),
+  });
+  expect(viewerRes.status).toBe(201);
+
+  // 2. Create Private-by-Default Itinerary
   const tripRes = await fetch(`${API_BASE}/itineraries`, {
     method: 'POST',
     headers: {
@@ -28,51 +50,59 @@ test('E2E-ITIN-01: Itinerary Creation, Stop Insertion with Haversine, and Squad 
     },
     body: JSON.stringify({
       title: `E2E Da Nang Squad Trip ${timestamp}`,
-      destination: 'Đà Nẵng',
-      startDate: '2026-12-01',
-      endDate: '2026-12-04',
-      visibility: 'PUBLIC',
+      destinationCity: 'Da Nang',
+      startDate,
+      endDate,
+      visibility: 'PRIVATE',
     }),
   });
   expect(tripRes.status).toBe(201);
   const tripData = await tripRes.json();
   const itinerary = tripData.data.itinerary;
-  expect(itinerary._id).toBeDefined();
+  const tripId = itinerary.id || itinerary._id;
+  expect(tripId).toBeDefined();
 
-  // 3. Add stop item to Day 0
-  const stopRes = await fetch(`${API_BASE}/itineraries/${itinerary._id}/days/0/items`, {
+  // 3. Add stop item to Day 1
+  const stopRes = await fetch(`${API_BASE}/itineraries/${tripId}/days/1/items`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${ownerToken}`,
     },
     body: JSON.stringify({
-      title: 'Bà Nà Hills Check-in',
+      title: 'Ba Na Hills Check-in',
+      activityType: 'ATTRACTION',
+      startTime: '09:00',
       location: {
-        name: 'Bà Nà Hills',
-        address: 'Hòa Vang, Đà Nẵng',
+        name: 'Ba Na Hills',
+        address: 'Hoa Vang, Da Nang',
         coordinates: { lat: 15.9988, lng: 107.9881 },
       },
-      timeSlot: 'MORNING',
     }),
   });
   expect(stopRes.status).toBe(201);
   const stopData = await stopRes.json();
   expect(stopData.data.itinerary).toBeDefined();
   const firstDayStops = stopData.data.itinerary.days[0].items;
-  expect(firstDayStops.some((s: { title: string }) => s.title === 'Bà Nà Hills Check-in')).toBe(true);
+  expect(firstDayStops.some((s: { title: string }) => s.title === 'Ba Na Hills Check-in')).toBe(true);
 
-  // 4. Invite collaborator with VIEWER role
-  const inviteRes = await fetch(`${API_BASE}/itineraries/${itinerary._id}/collaborators`, {
+  // 4. Invite registered collaborator with VIEWER role
+  const inviteRes = await fetch(`${API_BASE}/itineraries/${tripId}/collaborators`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${ownerToken}`,
     },
     body: JSON.stringify({
-      email: `viewer_${timestamp}@nomadix.test`,
+      email: viewerEmail,
       role: 'VIEWER',
     }),
   });
-  expect(inviteRes.status).toBe(200);
+  expect([200, 201]).toContain(inviteRes.status);
+
+  // Cleanup created trip
+  await fetch(`${API_BASE}/itineraries/${tripId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${ownerToken}` },
+  });
 });

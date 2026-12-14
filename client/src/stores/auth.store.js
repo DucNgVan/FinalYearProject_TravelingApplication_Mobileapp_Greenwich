@@ -251,10 +251,12 @@ export const useAuthStore = create((set, get) => ({
   },
 
   updateProfile: async (updates) => {
+    const { avatarFileData, ...rest } = updates || {};
     const normalized = {
-      ...updates,
-      ...(updates?.phone && !updates?.phoneNumber ? { phoneNumber: updates.phone } : {}),
-      ...(updates?.phoneNumber && !updates?.phone ? { phone: updates.phoneNumber } : {}),
+      ...rest,
+      ...(rest?.phone && !rest?.phoneNumber ? { phoneNumber: rest.phone } : {}),
+      ...(rest?.phoneNumber && !rest?.phone ? { phone: rest.phoneNumber } : {}),
+      ...(avatarFileData && !rest?.avatarUrl ? { avatarUrl: avatarFileData } : {}),
     };
     set((state) => ({
       user: state.user ? { ...state.user, ...normalized } : normalized,
@@ -263,20 +265,27 @@ export const useAuthStore = create((set, get) => ({
     const { accessToken, isGuest } = get();
     if (accessToken && !isGuest) {
       try {
-        const res = await apiClient.put('/auth/profile', {
-          fullName: normalized.fullName,
-          phoneNumber: normalized.phoneNumber || normalized.phone,
-          dateOfBirth: normalized.dateOfBirth,
-        });
+        const payload = {
+          ...(normalized.fullName !== undefined ? { fullName: normalized.fullName } : {}),
+          ...(normalized.phoneNumber !== undefined || normalized.phone !== undefined
+            ? { phoneNumber: normalized.phoneNumber || normalized.phone }
+            : {}),
+          ...(normalized.dateOfBirth !== undefined ? { dateOfBirth: normalized.dateOfBirth } : {}),
+          ...(rest.avatarUrl !== undefined ? { avatarUrl: rest.avatarUrl } : {}),
+          ...(avatarFileData ? { avatarFileData } : {}),
+        };
+        const res = await apiClient.put('/auth/profile', payload);
         if (res?.user) {
           set((state) => ({
             user: { ...state.user, ...res.user },
           }));
+          return res.user;
         }
       } catch {
         // Keep optimistic local update when offline
       }
     }
+    return get().user;
   },
 
   changePassword: async (currentPassword, newPassword) => {
@@ -284,6 +293,20 @@ export const useAuthStore = create((set, get) => ({
   },
 
   logout: () => {
+    try {
+      const notifStore = require('./notification.store').useNotificationStore;
+      if (notifStore?.getState?.()?.registeredPushToken) {
+        Promise.resolve(notifStore.getState().unregisterPushToken?.()).catch(() => {});
+      }
+    } catch {
+      // Safe fallback
+    }
+    try {
+      const { clearAllOfflineCaches } = require('../utils/offlineCache.util');
+      Promise.resolve(clearAllOfflineCaches()).catch(() => {});
+    } catch {
+      // Safe fallback
+    }
     clearAuthToken();
     resetSessionStores();
     set({

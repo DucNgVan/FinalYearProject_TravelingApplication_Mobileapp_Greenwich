@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Image } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Image, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../stores/auth.store';
 import { useBookingStore } from '../../stores/booking.store';
 import { usePaymentStore } from '../../stores/payment.store';
+import { useNotificationStore } from '../../stores/notification.store';
 import { useThemeStore } from '../../stores/theme.store';
 import { useItineraryStore } from '../../stores/itinerary.store';
 import { useGamificationStore } from '../../stores/gamification.store';
@@ -36,9 +37,11 @@ import LevelAvatar from '../../components/common/LevelAvatar';
 import AchievementBadgesGrid from '../../components/common/AchievementBadgesGrid';
 import LucideIcon from '../../components/common/LucideIcon';
 import { getLevelFrameSpec } from '../../utils/levelFrame.util';
+import { pickImageFromDevice } from '../../utils/imagePicker.util';
 
 export default function ProfileScreen({ onLogout } = {}) {
-  const { user, logout, accessToken, isGuest } = useAuthStore();
+  const { user, logout, updateProfile, accessToken, isGuest } = useAuthStore();
+  const [avatarUpdating, setAvatarUpdating] = useState(false);
   const { mode, colors: themeColors, toggleTheme } = useThemeStore();
   const fetchGamificationProfile = useGamificationStore((state) => state.fetchProfile);
   const gamificationLevelFrame = useGamificationStore((state) => state.levelFrame);
@@ -93,6 +96,22 @@ export default function ProfileScreen({ onLogout } = {}) {
   const [isHelpSupportVisible, setIsHelpSupportVisible] = useState(false);
   const [isLegalPrivacyVisible, setIsLegalPrivacyVisible] = useState(false);
 
+  const pendingNavigationTarget = useNotificationStore((s) => s.pendingNavigationTarget);
+  const clearPendingNavigationTarget = useNotificationStore((s) => s.clearPendingNavigationTarget);
+
+  useEffect(() => {
+    if (!pendingNavigationTarget || pendingNavigationTarget.screen !== 'profile') return;
+    const modal = pendingNavigationTarget.modal;
+    if (modal === 'tickets') {
+      setIsMyTicketsVisible(true);
+    } else if (modal === 'bookings') {
+      setIsMyBookingsVisible(true);
+    } else if (modal === 'support') {
+      setIsHelpSupportVisible(true);
+    }
+    clearPendingNavigationTarget?.();
+  }, [pendingNavigationTarget]);
+
   const fullName = user?.fullName || 'Guest Traveler';
   const email = user?.email || 'guest@nomadix.app';
   const initial = (fullName.charAt(0) || 'G').toUpperCase();
@@ -134,6 +153,37 @@ export default function ProfileScreen({ onLogout } = {}) {
     setIsLegalPrivacyVisible(false);
   };
 
+  const handlePickAvatar = async () => {
+    if (avatarUpdating) return;
+    setAvatarUpdating(true);
+    try {
+      const picked = await pickImageFromDevice({
+        source: 'gallery',
+        aspect: [1, 1],
+        quality: 0.7,
+      });
+      if (picked?.error) {
+        Alert.alert('Photo Access', picked.error);
+        return;
+      }
+      if (picked?.canceled) return;
+      const dataUri =
+        picked?.dataUri ||
+        (picked?.base64 ? `data:image/jpeg;base64,${picked.base64}` : null);
+      if (!dataUri) {
+        Alert.alert('Photo Error', 'Could not read the selected photo. Please try another image.');
+        return;
+      }
+      if (typeof updateProfile === 'function') {
+        await updateProfile({ avatarFileData: dataUri });
+      }
+    } catch (err) {
+      Alert.alert('Upload Failed', err?.message || 'Unable to update your profile photo right now.');
+    } finally {
+      setAvatarUpdating(false);
+    }
+  };
+
   return (
     <View testID="profile-root-container" style={[styles.safeArea, { backgroundColor: bg }]}>
       <ScrollView
@@ -173,18 +223,40 @@ export default function ProfileScreen({ onLogout } = {}) {
           ]}
         >
           <View style={styles.heroUserRow}>
-            <LevelAvatar
-              size={56}
-              level={level}
-              levelFrame={gamificationLevelFrame}
-              avatarUrl={user?.avatarUrl || null}
-              name={fullName}
-              isDark={isDark}
-              testID="profile-avatar-container"
-              frameTestID="profile-level-avatar-frame"
-              imageTestID="profile-avatar-image"
-              initialTestID="profile-avatar-initial"
-            />
+            <TouchableOpacity
+              testID="profile-change-avatar-btn"
+              accessibilityRole="button"
+              accessibilityLabel="Change profile photo"
+              activeOpacity={0.8}
+              onPress={handlePickAvatar}
+              disabled={avatarUpdating}
+              style={{ position: 'relative' }}
+            >
+              <LevelAvatar
+                size={56}
+                level={level}
+                levelFrame={gamificationLevelFrame}
+                avatarUrl={user?.avatarUrl || null}
+                name={fullName}
+                isDark={isDark}
+                testID="profile-avatar-container"
+                frameTestID="profile-level-avatar-frame"
+                imageTestID="profile-avatar-image"
+                initialTestID="profile-avatar-initial"
+              />
+              <View
+                testID="profile-avatar-camera-badge"
+                style={[
+                  styles.avatarCameraBadge,
+                  {
+                    backgroundColor: isDark ? '#FFFFFF' : '#0E1B2C',
+                    borderColor: isDark ? '#1C1D21' : '#FFFFFF',
+                  },
+                ]}
+              >
+                <LucideIcon name="camera" size={11} color={isDark ? '#0E1B2C' : '#FFFFFF'} />
+              </View>
+            </TouchableOpacity>
             <View style={{ flex: 1 }}>
               <Text style={[styles.heroUserName, { color: textColor }]}>{fullName}</Text>
               <Text style={[styles.heroUserEmail, { color: textMuted }]}>{email}</Text>
@@ -480,15 +552,18 @@ export default function ProfileScreen({ onLogout } = {}) {
           </View>
         </View>
 
-        {/* Logout Button */}
+        {/* Logout Button — Refined Deep Crimson harmonized with Nomadix palette */}
         <TouchableOpacity
           testID="profile-logout-btn"
-          style={styles.logoutBtn}
+          style={[
+            styles.logoutBtn,
+            { backgroundColor: isDark ? '#991B1B' : '#B91C1C' },
+          ]}
           onPress={() => {
             logout?.();
             onLogout?.();
           }}
-          activeOpacity={0.7}
+          activeOpacity={0.82}
         >
           <Text style={styles.logoutText}>Log Out</Text>
         </TouchableOpacity>
@@ -905,18 +980,29 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
   },
+  avatarCameraBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   logoutBtn: {
     height: 50,
     borderRadius: 16,
-    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    backgroundColor: '#B91C1C',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 10,
     marginBottom: 20,
   },
   logoutText: {
-    color: '#EF4444',
+    color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '800',
   },
 });

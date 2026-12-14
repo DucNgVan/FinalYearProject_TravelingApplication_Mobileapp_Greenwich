@@ -145,14 +145,22 @@ describe('TDD RED (TD-117): Real Squad Collaboration, Invite Codes & DB Packing 
     expect(acceptRes.body.data.itinerary.travelersCount).toBe(2);
     expect(acceptRes.body.data.itinerary.travelMode).toBe('group');
 
-    // Friend C joins using full invite link
+    // Friend C joins using full invite link -> waits for Owner approval (TD-138), then Owner approves
     const joinRes = await request(app)
       .post('/api/v1/itineraries/join')
       .set('Authorization', `Bearer ${friendCToken}`)
       .send({ inviteCode: `https://nomadix.app/join/${inviteCode}` });
     expect(joinRes.status).toBe(200);
-    expect(joinRes.body.data.itinerary.travelersCount).toBe(3);
-    expect(joinRes.body.data.itinerary.collaborators).toEqual(
+    expect(joinRes.body.data.pendingApproval).toBe(true);
+    expect(joinRes.body.data.itinerary.travelersCount).toBe(2);
+
+    const approveCRes = await request(app)
+      .patch(`/api/v1/itineraries/${tripId}/collaborators/${friendCUser.id}/status`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ status: 'ACCEPTED' });
+    expect(approveCRes.status).toBe(200);
+    expect(approveCRes.body.data.itinerary.travelersCount).toBe(3);
+    expect(approveCRes.body.data.itinerary.collaborators).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           userId: friendCUser.id,

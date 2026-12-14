@@ -45,13 +45,21 @@ const loginSchema = Joi.object({
   }),
 });
 
+const refreshTokenSchema = Joi.object({
+  refreshToken: Joi.string().min(16).required().messages({
+    'any.required': 'Refresh token is required',
+  }),
+});
+
 const googleAuthSchema = Joi.object({
   idToken: Joi.string().optional(),
   accessToken: Joi.string().optional(),
+  code: Joi.string().optional(),
+  redirectUri: Joi.string().uri({ scheme: ['http', 'https'] }).optional(),
   profile: Joi.object().unknown(true).optional(),
   verifyReal: Joi.boolean().optional(),
-}).or('idToken', 'accessToken').messages({
-  'object.missing': 'idToken or accessToken is required',
+}).or('idToken', 'accessToken', 'code').messages({
+  'object.missing': 'idToken, accessToken, or authorization code is required',
 });
 
 const updateProfileSchema = Joi.object({
@@ -59,6 +67,8 @@ const updateProfileSchema = Joi.object({
   phoneNumber: Joi.string().allow('', null).optional(),
   phone: Joi.string().allow('', null).optional(),
   dateOfBirth: Joi.string().allow('', null).optional(),
+  avatarUrl: Joi.string().max(2048).allow('', null).optional(),
+  avatarFileData: Joi.string().max(12000000).allow('', null).optional(),
 });
 
 const forgotPasswordRequestSchema = Joi.object({
@@ -332,6 +342,7 @@ module.exports = {
   validateQuery,
   registerSchema,
   loginSchema,
+  refreshTokenSchema,
   googleAuthSchema,
   updateProfileSchema,
   sendOtpSchema,

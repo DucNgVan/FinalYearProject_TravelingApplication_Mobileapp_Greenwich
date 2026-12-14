@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nomadix Back-Office • Omnichannel Support & Booking Agent Console</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #0B0F17; color: #F8FAFC; }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: #111827; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[#0B0F17] text-slate-100 antialiased">
+
+  <!-- Top Agent Shift Bar (Booking.com / Trip.com Back-Office Standard) -->
+  <header class="h-16 border-b border-slate-800 bg-[#0E1B2C]/95 backdrop-blur-md px-6 flex items-center justify-between sticky top-0 z-50">
+    <div class="flex items-center gap-4">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-white flex items-center justify-center font-black text-[#0E1B2C] text-lg shadow">
+          N
+        </div>
+        <div>
+          <span class="font-extrabold text-base tracking-tight text-white">NOMADIX</span>
+          <span class="text-[11px] font-bold px-2 py-0.5 ml-2 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30">Omnichannel Agent Console</span>
+        </div>
+      </div>
+      <div class="h-5 w-px bg-slate-700 hidden md:block"></div>
+      <span class="text-xs font-medium text-slate-300 hidden lg:inline-block">Tier 1 & Tier 2 Live Booking Desk • GDS / Duffel / Refunds</span>
+    </div>
+
+    <div class="flex items-center gap-4">
+      <div id="gateway-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-semibold">
+        <span id="gateway-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span id="gateway-status-text">Connecting Live Gateway...</span>
+      </div>
+
+      <div class="flex items-center gap-2.5 pl-3 border-l border-slate-700">
+        <div class="w-8 h-8 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-xs font-extrabold text-sky-300" id="agent-initials">
+          AD
+        </div>
+        <div class="text-left">
+          <select id="agent-selector" onchange="handleSwitchAgent(this.value)" class="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer">
+            <option value="Alex Danvers" class="bg-slate-900 text-white">Alex Danvers (Flight & GDS Specialist)</option>
+            <option value="Linh Tran" class="bg-slate-900 text-white">Linh Tran (Hotel & Refund Finance)</option>
+          </select>
+          <p class="text-[10px] text-emerald-400 font-semibold">● On Duty • Shift Active</p>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-[1440px] w-full mx-auto p-5 flex flex-col gap-5">
+
+    <!-- SLA & Queue KPI Strip -->
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between">
+        <div class="flex items-center justify-between text-slate-400 text-[11px] font-bold uppercase tracking-wider">
+          <span>Total Inquiries</span>
+          <span class="mono text-sky-400">ALL</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-total" class="text-2xl font-black text-white mono">0</span>
+          <span class="text-[11px] text-slate-400 font-medium">Synced via REST</span>
+        </div>
+      </div>
+
+      <div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between">
+        <div class="flex items-center justify-between text-slate-400 text-[11px] font-bold uppercase tracking-wider">
+          <span>Unclaimed / Open</span>
+          <span class="mono text-amber-400">SLA &lt; 5m</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-open" class="text-2xl font-black text-amber-400 mono">0</span>
+          <span class="text-[11px] text-amber-400/80 font-semibold">Awaiting specialist</span>
+        </div>
+      </div>
+
+      <div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between">
+        <div class="flex items-center justify-between text-slate-400 text-[11px] font-bold uppercase tracking-wider">
+          <span>Pending Refunds</span>
+          <span class="mono text-rose-400">TIER 2</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-refunds" class="text-2xl font-black text-rose-400 mono">0</span>
+          <span class="text-[11px] text-rose-400/80 font-semibold">Finance approval</span>
+        </div>
+      </div>
+
+      <div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between">
+        <div class="flex items-center justify-between text-slate-400 text-[11px] font-bold uppercase tracking-wider">
+          <span>Resolved Cases</span>
+          <span class="mono text-emerald-400">CLOSED</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-resolved" class="text-2xl font-black text-emerald-400 mono">0</span>
+          <span class="text-[11px] text-emerald-400 font-semibold">99.4% CSAT</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Booking.com 3-Column Agent Workspace: [Col 1: Queue] | [Col 2: Live Chat & Quick Macros] | [Col 3: Booking & Customer Inspector] -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[620px]">
+
+      <!-- COLUMN 1 (3 cols): Omnichannel Ticket Queue -->
+      <section class="lg:col-span-3 bg-slate-900/70 border border-slate-800 rounded-2xl flex flex-col overflow-hidden">
+        <div class="p-3.5 border-b border-slate-800 flex flex-col gap-2.5">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-300">Live Ticket Queue</h3>
+            <button onclick="pollLiveWorkspace()" class="text-[11px] font-bold text-sky-400 hover:text-sky-300">↻ Sync Now</button>
+          </div>
+          <input
+            id="search-input"
+            type="text"
+            placeholder="Search Ticket #, PNR, Traveler..."
+            class="w-full px-3 py-2 bg-slate-950/80 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+          />
+          <div class="flex items-center gap-1 overflow-x-auto pb-1 custom-scroll text-[11px]">
+            <button onclick="setFilter('ALL')" id="filter-all" class="px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30">All</button>
+            <button onclick="setFilter('OPEN')" id="filter-open" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-medium">Open</button>
+            <button onclick="setFilter('IN_PROGRESS')" id="filter-in-progress" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-medium">Active</button>
+            <button onclick="setFilter('REFUND')" id="filter-refund" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-medium">Refunds</button>
+            <button onclick="setFilter('RESOLVED')" id="filter-resolved" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-medium">Resolved</button>
+          </div>
+        </div>
+
+        <div id="tickets-list" class="flex-1 overflow-y-auto custom-scroll p-2 space-y-1.5 max-h-[520px]"></div>
+      </section>
+
+      <!-- COLUMN 2 (5 cols): Live 2-Way Customer Chat & Quick Macros -->
+      <section class="lg:col-span-5 bg-slate-900/70 border border-slate-800 rounded-2xl flex flex-col overflow-hidden">
+        <div class="p-4 border-b border-slate-800 bg-slate-950/50 flex items-center justify-between">
+          <div>
+            <div class="flex items-center gap-2">
+              <span id="ticket-number-badge" class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-500/30 text-sky-300 mono text-xs font-bold">TICK-1001</span>
+              <span id="ticket-priority-badge" class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/30 text-rose-300 text-[10px] font-bold">HIGH</span>
+              <span id="ticket-status-pill" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">OPEN</span>
+            </div>
+            <h2 id="ticket-subject" class="text-sm font-extrabold text-white mt-1">Select a ticket from the queue</h2>
+          </div>
+        </div>
+
+        <!-- Messages Stream -->
+        <div id="messages-container" class="flex-1 overflow-y-auto p-4 space-y-3 custom-scroll bg-slate-950/30 max-h-[380px]"></div>
+
+        <!-- Quick Macros Bar (Booking.com Canned Agent Responses) -->
+        <div class="px-3 py-2 border-t border-slate-800/80 bg-slate-950/40">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Quick Macros (1-Click Canned Replies)</div>
+          <div class="flex items-center gap-1.5 overflow-x-auto custom-scroll pb-1">
+            <button type="button" onclick="insertMacro('Hello! I have claimed your case and am checking your PNR reservation with the airline desk right now.')" class="shrink-0 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 font-medium border border-slate-700">✈ Checking PNR</button>
+            <button type="button" onclick="insertMacro('Great news! The property front desk has confirmed your early check-in request at no extra cost.')" class="shrink-0 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 font-medium border border-slate-700">🏨 Early Check-in OK</button>
+            <button type="button" onclick="insertMacro('Your refund has been verified under carrier waiver rules. I am approving the refund back to your card now.')" class="shrink-0 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 font-medium border border-slate-700">💳 Refund Verified</button>
+          </div>
+        </div>
+
+        <!-- Agent Reply Composer -->
+        <form id="reply-form" onsubmit="handleSendReply(event)" class="p-3 border-t border-slate-800 bg-slate-950/80 flex items-center gap-2.5">
+          <input
+            id="reply-input"
+            type="text"
+            placeholder="Reply directly to traveler's mobile app..."
+            class="flex-1 px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+            required
+          />
+          <button
+            type="submit"
+            class="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold transition-all shadow-md shadow-sky-600/20"
+          >
+            Send ➤
+          </button>
+        </form>
+      </section>
+
+      <!-- COLUMN 3 (4 cols): Booking & Customer Inspector -->
+      <section class="lg:col-span-4 bg-slate-900/70 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-4">
+        <div class="space-y-4">
+          <div class="border-b border-slate-800 pb-3">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-sky-400">Booking & Customer Inspector</h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">Live PNR, payment ledger & specialist assignment</p>
+          </div>
+
+          <!-- Traveler Identity Card -->
+          <div class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Traveler Profile</div>
+            <div id="inspector-user-name" class="text-sm font-bold text-white">—</div>
+            <div id="inspector-user-email" class="text-xs text-slate-400 mono">—</div>
+            <div class="pt-1 flex items-center justify-between text-[11px]">
+              <span class="text-slate-400">Assigned Specialist:</span>
+              <span id="inspector-assigned-agent" class="font-bold text-emerald-400">Unassigned</span>
+            </div>
+          </div>
+
+          <!-- Linked Reservation / PNR Card -->
+          <div class="p-3.5 rounded-xl bg-[#0E1B2C] border border-slate-700/80 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">Linked Booking / PNR</span>
+              <span id="inspector-booking-ref" class="px-2 py-0.5 rounded bg-white text-[#0E1B2C] mono text-xs font-black">NONE</span>
+            </div>
+            <p id="inspector-booking-summary" class="text-xs text-slate-200 font-medium">No reservation attached to this inquiry</p>
+            <div class="pt-2 border-t border-slate-700/70 flex items-center justify-between text-xs">
+              <span class="text-slate-300">Refund Claim:</span>
+              <span id="inspector-refund-amount" class="mono font-extrabold text-amber-300">0 VND</span>
+            </div>
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-slate-300">Refund Status:</span>
+              <span id="inspector-refund-status" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] font-bold mono">NONE</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Specialist Operational Controls -->
+        <div class="space-y-2.5 pt-3 border-t border-slate-800">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Agent Operational Actions</div>
+          <button
+            onclick="handleClaimTicket()"
+            id="btn-claim-ticket"
+            class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold transition-colors"
+          >
+            🙋‍♂️ Claim & Assign Ticket to Me
+          </button>
+
+          <button
+            onclick="handleApproveRefund()"
+            id="btn-approve-refund"
+            class="w-full py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-extrabold transition-colors"
+          >
+            💳 Approve & Dispatch Refund
+          </button>
+
+          <button
+            onclick="handleResolveTicket()"
+            id="btn-resolve-ticket"
+            class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-md shadow-emerald-600/20 transition-colors"
+          >
+            ✓ Mark Ticket as Resolved
+          </button>
+        </div>
+      </section>
+
+    </div>
+
+    <!-- Trust & Safety: Module 7 Community Q&A Moderation Queue -->
+    <section class="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 flex flex-col gap-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div>
+          <h2 class="text-sm font-extrabold text-white tracking-tight">Trust & Safety • Community Q&A Content Moderation Queue</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Live user reports submitted from the Nomadix Mobile Community Q&A Forum (/api/v1/moderation/reports)</p>
+        </div>
+        <span id="mod-pending-badge" class="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-bold mono">0 Pending</span>
+      </div>
+      <div id="moderation-queue-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+
+  </main>
+
+  <script>
+    const API_BASE = window.location.protocol === 'file:'
+      ? 'http://localhost:5001/api/v1'
+      : '/api/v1';
+
+    let agentToken = null;
+    let currentAgentName = 'Alex Danvers';
+    let tickets = [];
+    let activeTicketId = null;
+    let currentFilter = 'ALL';
+    let moderationReports = [];
+
+    function authHeaders() {
+      const headers = { 'Content-Type': 'application/json' };
+      if (agentToken) headers['Authorization'] = `Bearer ${agentToken}`;
+      return headers;
+    }
+
+    async function initAgentSession() {
+      try {
+        const res = await fetch(`${API_BASE}/support/admin/session`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agentName: currentAgentName }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          agentToken = json?.data?.token || null;
+          document.getElementById('gateway-status-text').textContent = 'Live Gateway Synced (Real-Time 2.5s)';
+        }
+      } catch (_) {
+        document.getElementById('gateway-status-text').textContent = 'Offline Mode (Start server on :5001)';
+      }
+      await pollLiveWorkspace();
+    }
+
+    async function handleSwitchAgent(name) {
+      currentAgentName = name;
+      const initials = name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+      document.getElementById('agent-initials').textContent = initials;
+      await initAgentSession();
+    }
+
+    async function pollLiveWorkspace() {
+      await Promise.all([fetchLiveTickets(), fetchLiveStats(), syncModerationQueue()]);
+    }
+
+    async function fetchLiveTickets() {
+      try {
+        const res = await fetch(`${API_BASE}/support/admin/tickets`, {
+          headers: authHeaders(),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (Array.isArray(json?.data)) {
+            tickets = json.data;
+            if (!activeTicketId && tickets.length > 0) {
+              activeTicketId = tickets[0].id;
+            }
+            renderTickets();
+          }
+        }
+      } catch (_) {}
+    }
+
+    async function fetchLiveStats() {
+      try {
+        const res = await fetch(`${API_BASE}/support/admin/stats`, {
+          headers: authHeaders(),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const s = json?.data || {};
+          document.getElementById('kpi-total').textContent = s.totalTickets ?? tickets.length;
+          document.getElementById('kpi-open').textContent = s.openTickets ?? 0;
+          document.getElementById('kpi-refunds').textContent = s.pendingRefunds ?? 0;
+          document.getElementById('kpi-resolved').textContent = s.resolvedTickets ?? 0;
+        }
+      } catch (_) {}
+    }
+
+    function formatTime(iso) {
+      if (!iso) return 'Just now';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return iso;
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function renderTickets() {
+      const container = document.getElementById('tickets-list');
+      const searchQuery = (document.getElementById('search-input').value || '').toLowerCase();
+
+      const filtered = tickets.filter(t => {
+        const matchesSearch =
+          (t.ticketNumber || '').toLowerCase().includes(searchQuery) ||
+          (t.subject || '').toLowerCase().includes(searchQuery) ||
+          (t.userName || '').toLowerCase().includes(searchQuery) ||
+          (t.bookingRef || '').toLowerCase().includes(searchQuery);
+
+        if (!matchesSearch) return false;
+        if (currentFilter === 'ALL') return true;
+        if (currentFilter === 'REFUND') {
+          return t.category === 'REFUND_REQUEST' || t.refundStatus === 'REQUESTED' || t.refundStatus === 'APPROVED';
+        }
+        return t.status === currentFilter;
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="p-6 text-center text-xs text-slate-500">No tickets match this filter.</div>`;
+      } else {
+        container.innerHTML = filtered.map(t => {
+          const isActive = t.id === activeTicketId;
+          const msgs = t.messages || [];
+          const lastMsg = msgs[msgs.length - 1]?.message || 'No messages yet';
+          const priorityColor = t.priority === 'URGENT' ? 'bg-rose-500/15 text-rose-300 border-rose-500/30' :
+                                t.priority === 'HIGH' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' :
+                                'bg-sky-500/15 text-sky-300 border-sky-500/30';
+          const statusColor = t.status === 'RESOLVED' ? 'bg-emerald-500/15 text-emerald-300' :
+                              t.status === 'IN_PROGRESS' ? 'bg-blue-500/15 text-blue-300' :
+                              'bg-amber-500/15 text-amber-300';
+
+          return `
+            <div
+              onclick="selectTicket('${t.id}')"
+              class="p-3 rounded-xl cursor-pointer transition-all ${isActive ? 'bg-slate-800 border border-sky-500/50' : 'hover:bg-slate-800/40 border border-transparent'}"
+            >
+              <div class="flex items-center justify-between text-[11px] mb-1">
+                <span class="mono font-bold text-sky-400">${t.ticketNumber || t.id}</span>
+                ${t.bookingRef ? `<span class="mono text-[10px] px-1.5 py-0.5 rounded bg-slate-950 text-slate-200 border border-slate-700">${t.bookingRef}</span>` : `<span class="text-slate-500">${formatTime(t.updatedAt || t.createdAt)}</span>`}
+              </div>
+              <h4 class="text-xs font-bold text-white truncate">${t.subject}</h4>
+              <p class="text-[11px] text-slate-400 truncate mt-0.5">${t.userName} • ${lastMsg}</p>
+              <div class="flex items-center gap-1.5 mt-2 flex-wrap">
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${priorityColor}">${t.priority}</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${statusColor}">${t.status}</span>
+                ${t.refundStatus === 'APPROVED' ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">REFUNDED</span>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      renderActiveTicket();
+    }
+
+    function selectTicket(id) {
+      activeTicketId = id;
+      renderTickets();
+    }
+
+    function renderActiveTicket() {
+      const active = tickets.find(t => t.id === activeTicketId);
+      if (!active) return;
+
+      document.getElementById('ticket-number-badge').textContent = active.ticketNumber || active.id;
+      document.getElementById('ticket-priority-badge').textContent = active.priority || 'MEDIUM';
+      document.getElementById('ticket-status-pill').textContent =
+        active.refundStatus === 'APPROVED' ? 'REFUND APPROVED' : active.status;
+      document.getElementById('ticket-subject').textContent = active.subject;
+
+      // Column 3 Inspector
+      document.getElementById('inspector-user-name').textContent = active.userName || 'Traveler';
+      document.getElementById('inspector-user-email').textContent = active.userEmail || '—';
+      document.getElementById('inspector-assigned-agent').textContent = active.assignedAgent || 'Unassigned';
+      document.getElementById('inspector-booking-ref').textContent = active.bookingRef || 'GENERAL';
+      document.getElementById('inspector-booking-summary').textContent =
+        active.bookingSummary || 'General customer support inquiry';
+      document.getElementById('inspector-refund-amount').textContent =
+        active.refundAmount ? `${Number(active.refundAmount).toLocaleString('en-US')} VND` : '0 VND';
+      document.getElementById('inspector-refund-status').textContent = active.refundStatus || 'NONE';
+
+      const messagesContainer = document.getElementById('messages-container');
+      const msgs = active.messages || [];
+      messagesContainer.innerHTML = msgs.map(m => {
+        const isAdmin = m.senderRole === 'ADMIN';
+        return `
+          <div class="flex flex-col ${isAdmin ? 'items-end' : 'items-start'}">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="text-[10px] font-bold ${isAdmin ? 'text-sky-400' : 'text-slate-400'}">${m.senderName || m.senderRole}</span>
+              <span class="text-[10px] text-slate-500">${formatTime(m.createdAt || m.time)}</span>
+            </div>
+            <div class="max-w-md px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ${isAdmin ? 'bg-sky-600 text-white rounded-tr-none' : 'bg-slate-800 border border-slate-700 text-slate-100 rounded-tl-none'}">
+              ${m.message}
+            </div>
+          </div>
+        `;
+      }).join('');
+      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    }
+
+    function insertMacro(text) {
+      const input = document.getElementById('reply-input');
+      input.value = text;
+      input.focus();
+    }
+
+    async function handleSendReply(e) {
+      e.preventDefault();
+      const input = document.getElementById('reply-input');
+      const text = input.value.trim();
+      if (!text || !activeTicketId) return;
+
+      input.value = '';
+      try {
+        await fetch(`${API_BASE}/support/tickets/${activeTicketId}/messages`, {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            message: text,
+            senderRole: 'ADMIN',
+            senderName: `${currentAgentName} (Support Desk)`,
+          }),
+        });
+        await pollLiveWorkspace();
+      } catch (_) {}
+    }
+
+    async function handleClaimTicket() {
+      if (!activeTicketId) return;
+      try {
+        await fetch(`${API_BASE}/support/admin/tickets/${activeTicketId}/status`, {
+          method: 'PATCH',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            status: 'IN_PROGRESS',
+            assignedAgent: currentAgentName,
+          }),
+        });
+        await pollLiveWorkspace();
+      } catch (_) {}
+    }
+
+    async function handleApproveRefund() {
+      if (!activeTicketId) return;
+      try {
+        await fetch(`${API_BASE}/support/admin/tickets/${activeTicketId}/refund`, {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            agentName: currentAgentName,
+            refundNote: 'Verified & approved via Nomadix Omnichannel Desk.',
+          }),
+        });
+        await pollLiveWorkspace();
+      } catch (_) {}
+    }
+
+    async function handleResolveTicket() {
+      if (!activeTicketId) return;
+      try {
+        await fetch(`${API_BASE}/support/tickets/${activeTicketId}/messages`, {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            senderRole: 'ADMIN',
+            senderName: `${currentAgentName} (Support Desk)`,
+            message: `✅ Case resolved by ${currentAgentName}. Reply anytime if you need further travel help!`,
+          }),
+        });
+        await fetch(`${API_BASE}/support/admin/tickets/${activeTicketId}/status`, {
+          method: 'PATCH',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            status: 'RESOLVED',
+            assignedAgent: currentAgentName,
+          }),
+        });
+        await pollLiveWorkspace();
+      } catch (_) {}
+    }
+
+    function setFilter(filter) {
+      currentFilter = filter;
+      document.querySelectorAll('[id^="filter-"]').forEach(btn => {
+        btn.className = 'px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-medium';
+      });
+      const activeBtn = document.getElementById(`filter-${filter.toLowerCase().replace('_', '-')}`);
+      if (activeBtn) {
+        activeBtn.className = 'px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30';
+      }
+      renderTickets();
+    }
+
+    document.getElementById('search-input').addEventListener('input', renderTickets);
+
+    async function syncModerationQueue() {
+      try {
+        const res = await fetch(`${API_BASE}/moderation/reports`, {
+          headers: authHeaders(),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (Array.isArray(json?.data?.reports)) {
+            moderationReports = json.data.reports;
+          }
+        }
+      } catch (_) {}
+      renderModerationQueue();
+    }
+
+    async function resolveModerationItem(reportId, action) {
+      try {
+        await fetch(`${API_BASE}/moderation/reports/${reportId}`, {
+          method: 'PATCH',
+          headers: authHeaders(),
+          body: JSON.stringify({ action }),
+        });
+        await syncModerationQueue();
+      } catch (_) {}
+    }
+
+    function renderModerationQueue() {
+      const container = document.getElementById('moderation-queue-list');
+      const badge = document.getElementById('mod-pending-badge');
+      const pendingCount = moderationReports.filter(r => r.status === 'PENDING').length;
+      if (badge) badge.textContent = `${pendingCount} Pending`;
+      if (!container) return;
+
+      if (moderationReports.length === 0) {
+        container.innerHTML = `<div class="col-span-full p-4 rounded-xl bg-slate-950/50 border border-slate-800 text-xs text-slate-400 text-center">No community reports in queue. When a traveler taps "Report" on Community Q&A Forum, it appears here live.</div>`;
+        return;
+      }
+
+      container.innerHTML = moderationReports.map(rep => `
+        <div class="p-4 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex items-center justify-between text-[11px] font-bold">
+              <span class="px-2 py-0.5 rounded bg-slate-800 text-sky-300 mono">${rep.targetType} • ${rep.targetId}</span>
+              <span class="${rep.status === 'PENDING' ? 'text-amber-400' : 'text-emerald-400'}">${rep.status}</span>
+            </div>
+            <p class="text-xs font-bold text-white mt-2">${rep.reason}</p>
+            <p class="text-[11px] text-slate-400 mt-1">${rep.details || ''}</p>
+            <p class="text-[10px] text-slate-500 mt-1.5">Reported by ${rep.reporterName || 'Community Member'}</p>
+          </div>
+          ${rep.status === 'PENDING' ? `
+            <div class="flex items-center gap-2 pt-2 border-t border-slate-800/80">
+              <button onclick="resolveModerationItem('${rep.id}', 'REMOVE_CONTENT')" class="flex-1 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Remove Content</button>
+              <button onclick="resolveModerationItem('${rep.id}', 'DISMISS')" class="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">Dismiss</button>
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+    }
+
+    initAgentSession();
+    setInterval(pollLiveWorkspace, 2500);
+  </script>
+</body>
+</html>

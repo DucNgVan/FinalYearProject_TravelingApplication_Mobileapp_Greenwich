@@ -193,10 +193,14 @@ export default function DirectMessageModal({ visible = true, onClose, embedded =
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return otherUsers;
-    return otherUsers.filter(
-      (u) =>
-        String(u.fullName || '').toLowerCase().includes(q) ||
-        String(u.email || '').toLowerCase().includes(q)
+    if (q.includes('@')) {
+      // Privacy-first email search: require EXACT full email match (zero partial email prefix leakage)
+      return otherUsers.filter(
+        (u) => String(u.email || '').trim().toLowerCase() === q
+      );
+    }
+    return otherUsers.filter((u) =>
+      String(u.fullName || '').toLowerCase().includes(q)
     );
   }, [otherUsers, searchQuery]);
 
@@ -1049,7 +1053,7 @@ export default function DirectMessageModal({ visible = true, onClose, embedded =
                               {u.fullName || u.email}
                             </Text>
                             <Text style={[styles.contactSub, { color: textMuted }]} numberOfLines={1}>
-                              {u.email || 'Add friend to message'}
+                              Nomadix Traveler · Tap to connect
                             </Text>
                           </View>
                         </TouchableOpacity>

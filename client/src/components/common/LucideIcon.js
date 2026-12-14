@@ -52,6 +52,7 @@ import {
   Globe,
   AlertCircle,
   MessageSquare,
+  FileText,
 } from 'lucide-react-native';
 
 const ICON_COMPONENTS = {
@@ -106,6 +107,8 @@ const ICON_COMPONENTS = {
   globe: Globe,
   'alert-circle': AlertCircle,
   'message-square': MessageSquare,
+  'file-text': FileText,
+  share: Share2,
 };
 
 export default function LucideIcon({

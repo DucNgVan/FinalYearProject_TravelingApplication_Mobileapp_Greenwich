@@ -220,9 +220,11 @@ class UserRepository {
     return null;
   }
 
-  async updateProfile(userId, { fullName, phoneNumber, dateOfBirth }) {
+  async updateProfile(userId, { fullName, phoneNumber, dateOfBirth, avatarUrl }) {
     const cleanedPhone =
       phoneNumber !== undefined ? (phoneNumber ? String(phoneNumber).trim() : null) : undefined;
+    const cleanedAvatar =
+      avatarUrl !== undefined ? (avatarUrl ? String(avatarUrl).trim() : null) : undefined;
 
     if (this.hasRealPool()) {
       try {
@@ -242,6 +244,10 @@ class UserRepository {
           updates.push(`date_of_birth = $${idx++}`);
           values.push(dateOfBirth);
         }
+        if (cleanedAvatar !== undefined) {
+          updates.push(`avatar_url = $${idx++}`);
+          values.push(cleanedAvatar);
+        }
 
         if (updates.length > 0) {
           const res = await this.pool.query(
@@ -253,6 +259,7 @@ class UserRepository {
               ...res.rows[0],
               role: 'traveler',
               date_of_birth: dateOfBirth !== undefined ? dateOfBirth : res.rows[0].date_of_birth,
+              avatar_url: cleanedAvatar !== undefined ? cleanedAvatar : res.rows[0].avatar_url,
             };
           }
         }
@@ -266,6 +273,7 @@ class UserRepository {
         if (fullName !== undefined) user.full_name = fullName;
         if (cleanedPhone !== undefined) user.phone_number = cleanedPhone;
         if (dateOfBirth !== undefined) user.date_of_birth = dateOfBirth;
+        if (cleanedAvatar !== undefined) user.avatar_url = cleanedAvatar;
         user.updated_at = new Date();
         memoryUsers.set(key, user);
         return user;
@@ -370,6 +378,52 @@ class UserRepository {
 
     memoryRefreshTokens.set(tokenHash, record);
     return record;
+  }
+
+  async findValidRefreshToken(tokenHash) {
+    if (this.hasRealPool()) {
+      try {
+        const res = await this.pool.query(
+          `SELECT * FROM user_refresh_tokens
+           WHERE token_hash = $1 AND is_revoked = false AND expires_at > NOW()
+           LIMIT 1`,
+          [tokenHash]
+        );
+        if (res.rows[0]) return res.rows[0];
+        return null;
+      } catch (err) {
+        logPgWarn('findValidRefreshToken', err);
+      }
+    }
+
+    const rec = memoryRefreshTokens.get(tokenHash);
+    if (!rec || rec.is_revoked) return null;
+    if (new Date(rec.expires_at).getTime() <= Date.now()) return null;
+    return rec;
+  }
+
+  async revokeRefreshTokenByHash(tokenHash) {
+    if (this.hasRealPool()) {
+      try {
+        await this.pool.query(
+          `UPDATE user_refresh_tokens
+           SET is_revoked = true, revoked_at = NOW()
+           WHERE token_hash = $1 AND is_revoked = false`,
+          [tokenHash]
+        );
+        return true;
+      } catch (err) {
+        logPgWarn('revokeRefreshTokenByHash', err);
+      }
+    }
+
+    const rec = memoryRefreshTokens.get(tokenHash);
+    if (rec) {
+      rec.is_revoked = true;
+      rec.revoked_at = new Date();
+      memoryRefreshTokens.set(tokenHash, rec);
+    }
+    return true;
   }
 
   async revokeAllRefreshTokens(userId) {

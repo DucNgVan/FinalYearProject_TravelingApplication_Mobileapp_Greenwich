@@ -1,14 +1,30 @@
 import { create } from 'zustand';
 import apiClient from '../api/client';
+import {
+  saveOfflineTripsSnapshot,
+  loadOfflineTripsSnapshot,
+} from '../utils/offlineCache.util';
+
+function getCurrentAuthUserId() {
+  try {
+    const { useAuthStore } = require('./auth.store');
+    return useAuthStore.getState?.()?.user?.id || null;
+  } catch {
+    return null;
+  }
+}
 
 export const useItineraryStore = create((set, get) => ({
   trips: [],
   currentTrip: null,
   isLoading: false,
   error: null,
+  isOfflineSnapshot: false,
+  lastSyncedAt: null,
 
   fetchTrips: async () => {
     set({ isLoading: true, error: null });
+    const userId = getCurrentAuthUserId();
     try {
       const data = await apiClient.get('/itineraries');
       const rawList = Array.isArray(data) ? data : (data?.itineraries || []);
@@ -16,6 +32,10 @@ export const useItineraryStore = create((set, get) => ({
         ...t,
         id: t.id || (t._id ? String(t._id) : undefined),
       }));
+      const syncedAt = new Date().toISOString();
+      if (userId) {
+        await saveOfflineTripsSnapshot(userId, tripsList);
+      }
       set((state) => {
         // Keep only unsaved local-only fallback trips so server deletions/declines sync cleanly
         const existingLocalTrips = (state.trips || []).filter((localT) => {
@@ -31,10 +51,32 @@ export const useItineraryStore = create((set, get) => ({
           trips: combined,
           currentTrip: refreshedCurrent,
           isLoading: false,
+          isOfflineSnapshot: false,
+          lastSyncedAt: syncedAt,
         };
       });
       return tripsList;
     } catch (err) {
+      if (userId) {
+        const cached = await loadOfflineTripsSnapshot(userId);
+        if (cached && Array.isArray(cached.trips) && cached.trips.length > 0) {
+          set((state) => {
+            const activeId = state.currentTrip ? String(state.currentTrip.id || state.currentTrip._id) : null;
+            const cachedCurrent = activeId
+              ? cached.trips.find((t) => String(t.id || t._id) === activeId) || state.currentTrip
+              : state.currentTrip;
+            return {
+              trips: cached.trips,
+              currentTrip: cachedCurrent,
+              isLoading: false,
+              error: err.message || 'Offline mode: showing cached itineraries',
+              isOfflineSnapshot: true,
+              lastSyncedAt: cached.savedAt || state.lastSyncedAt,
+            };
+          });
+          return cached.trips;
+        }
+      }
       set({ error: err.message || 'Failed to load trips', isLoading: false });
       return get().trips || [];
     }
@@ -250,7 +292,7 @@ export const useItineraryStore = create((set, get) => ({
     }
   },
 
-  respondToInvite: async (tripId, userId, status) => {
+  respondToInvite: async (tripId, userId, status, { isOwnerAction = false } = {}) => {
     set({ isLoading: true, error: null });
     try {
       const res = await apiClient.patch(
@@ -261,7 +303,7 @@ export const useItineraryStore = create((set, get) => ({
       const returnedTrip = res?.itinerary || res?.data?.itinerary || null;
 
       set((state) => {
-        if (status === 'DECLINED') {
+        if (status === 'DECLINED' && !isOwnerAction) {
           return {
             trips: (state.trips || []).filter((t) => String(t.id || t._id) !== String(tripId)),
             currentTrip:
@@ -315,11 +357,16 @@ export const useItineraryStore = create((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const res = await apiClient.post('/itineraries/join', { inviteCode: String(inviteCode || '').trim() });
+      const pendingApproval = Boolean(res?.pendingApproval ?? res?.data?.pendingApproval);
       const rawTrip = res?.itinerary || res?.data?.itinerary || res;
       const joinedTrip = rawTrip
-        ? { ...rawTrip, id: rawTrip.id || (rawTrip._id ? String(rawTrip._id) : undefined) }
+        ? {
+            ...rawTrip,
+            id: rawTrip.id || (rawTrip._id ? String(rawTrip._id) : undefined),
+            pendingApproval,
+          }
         : null;
-      if (joinedTrip && joinedTrip.id) {
+      if (joinedTrip && joinedTrip.id && !pendingApproval) {
         set((state) => ({
           trips: [
             joinedTrip,
@@ -488,6 +535,8 @@ export const useItineraryStore = create((set, get) => ({
       currentTrip: null,
       isLoading: false,
       error: null,
+      isOfflineSnapshot: false,
+      lastSyncedAt: null,
     });
   },
 
@@ -516,11 +565,15 @@ export const useItineraryStore = create((set, get) => ({
 
   addPackingItem: async (tripId, itemData) => {
     const tempId = itemData.id || `pck-${Date.now()}`;
+    const assigneesList = Array.isArray(itemData.assignees) && itemData.assignees.length > 0
+      ? itemData.assignees
+      : [itemData.assignee || 'All Squad'];
     const newItem = {
       id: tempId,
       title: String(itemData.title || '').trim(),
       category: itemData.category || 'General',
-      assignee: itemData.assignee || 'All Squad',
+      assignee: assigneesList.join(', '),
+      assignees: assigneesList,
       checked: !!itemData.checked,
     };
     if (!newItem.title) return null;

@@ -57,7 +57,7 @@ describe('Component Test: FlightCard', () => {
       ...mockFlight,
       airlineLogo: 'https://images.kiwi.com/airlines/64x64/VN.png',
       aircraft: 'Boeing 787-9 Dreamliner',
-      baggageSummary: '1 x 20kg ký gửi • 1 x 7kg xách tay',
+      baggageSummary: '1 x 20kg checked • 1 x 7kg carry-on',
     };
     const { getByTestId, getByText } = render(<FlightCard flight={flightWithLogo} />);
 
@@ -65,7 +65,7 @@ describe('Component Test: FlightCard', () => {
     expect(logoImg).toBeTruthy();
     expect(logoImg.props.source).toEqual({ uri: 'https://images.kiwi.com/airlines/64x64/VN.png' });
     expect(getByText(/Boeing 787-9/i)).toBeTruthy();
-    expect(getByText(/20kg ký gửi/i)).toBeTruthy();
+    expect(getByText(/20kg checked/i)).toBeTruthy();
   });
 
   test('handles airline logo image error by falling back to text badge', () => {
@@ -144,7 +144,7 @@ describe('Component Test: FlightCard', () => {
       baggageTransfer: 'Chuyển hành lý tự động',
     };
     const { getByText } = render(<FlightCard flight={transitFlight} />);
-    expect(getByText(/Chuyển hành lý tự động/i)).toBeTruthy();
+    expect(getByText(/Automatic baggage transfer/i)).toBeTruthy();
   });
 });
 

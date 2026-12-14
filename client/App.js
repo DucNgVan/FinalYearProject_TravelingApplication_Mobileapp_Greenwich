@@ -7,6 +7,8 @@ import {
   StatusBar,
   ActivityIndicator,
   AppState,
+  Platform,
+  Linking,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import OnboardingScreen from './src/screens/onboarding/OnboardingScreen';
@@ -34,15 +36,18 @@ import { useItineraryStore } from './src/stores/itinerary.store';
 import { useGamificationStore } from './src/stores/gamification.store';
 import { useMemoryStore } from './src/stores/memory.store';
 import { useNotificationStore } from './src/stores/notification.store';
+import { useBookingStore } from './src/stores/booking.store';
 import ServerStatusBanner from './src/components/common/ServerStatusBanner';
 import NotificationToastBanner from './src/components/common/NotificationToastBanner';
 import NotificationModal from './src/components/common/NotificationModal';
+import NomadixLoadingScreen from './src/components/common/NomadixLoadingScreen';
 import {
   connectSocket,
   disconnectSocket,
   subscribeSocketEvent,
   handleTripRealtimeEvent,
 } from './src/realtime/chatSocket';
+import { requestExpoPushTokenSafe } from './src/utils/pushNotifications.util';
 
 export default function App({ initialHasCompletedOnboarding = false, initialTab = null }) {
   const { isAuthenticated, isGuest, accessToken } = useAuthStore();
@@ -73,20 +78,77 @@ export default function App({ initialHasCompletedOnboarding = false, initialTab 
       ];
       if (!(typeof process !== 'undefined' && process.env?.JEST_WORKER_ID)) {
         Promise.resolve(useNotificationStore.getState?.()?.fetchNotifications?.()).catch(() => {});
+        Promise.resolve(requestExpoPushTokenSafe())
+          .then((pushToken) => {
+            if (pushToken) {
+              return useNotificationStore
+                .getState?.()
+                ?.registerPushToken?.(pushToken, Platform?.OS || 'unknown');
+            }
+            return null;
+          })
+          .catch(() => {});
+
+        // Trigger upcoming Flight / Hotel heads-up alert if user has a booking starting within 48 hours
+        try {
+          const bookingState = useBookingStore.getState?.();
+          const nowMs = Date.now();
+          const windowMs = 48 * 60 * 60 * 1000;
+          const upcomingFlight = (bookingState?.bookedTickets || []).find((t) => {
+            const dep = t?.departureTime ? new Date(t.departureTime).getTime() : NaN;
+            return Number.isFinite(dep) && dep > nowMs && dep - nowMs <= windowMs;
+          });
+          if (upcomingFlight) {
+            useNotificationStore.getState?.()?.addNotification?.({
+              id: `upcoming-flight-${upcomingFlight.id || upcomingFlight.pnr || 'next'}`,
+              type: 'FLIGHT',
+              title: `Upcoming Flight · ${upcomingFlight.origin || ''} → ${upcomingFlight.destination || ''}`,
+              message: `${upcomingFlight.airlineName || 'Flight'} departs soon. Tap to view boarding pass.`,
+              metadata: { pnr: upcomingFlight.pnr || upcomingFlight.id },
+            });
+          } else {
+            const upcomingStay = (bookingState?.bookedHotels || []).find((h) => {
+              const checkIn = h?.checkIn ? new Date(h.checkIn).getTime() : NaN;
+              return Number.isFinite(checkIn) && checkIn > nowMs && checkIn - nowMs <= windowMs;
+            });
+            if (upcomingStay) {
+              useNotificationStore.getState?.()?.addNotification?.({
+                id: `upcoming-hotel-${upcomingStay.id || 'next'}`,
+                type: 'HOTEL',
+                title: `Upcoming Check-In · ${upcomingStay.hotelName || upcomingStay.name || 'Hotel'}`,
+                message: `Your stay starts soon. Tap to review booking details.`,
+                metadata: { bookingId: upcomingStay.id },
+              });
+            }
+          }
+        } catch {
+          // Non-fatal
+        }
       }
+      const isJestEnv = typeof process !== 'undefined' && Boolean(process.env?.JEST_WORKER_ID);
+      let minTimerId = null;
+      const minDisplay = isJestEnv
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+            minTimerId = setTimeout(resolve, 1400);
+            if (minTimerId && typeof minTimerId.unref === 'function') minTimerId.unref();
+          });
+
       const safetyTimer = new Promise((resolve) => {
-        timeoutId = setTimeout(resolve, 8000);
+        timeoutId = setTimeout(resolve, 5000);
         if (timeoutId && typeof timeoutId.unref === 'function') timeoutId.unref();
       });
 
-      Promise.race([Promise.allSettled(preloadPromises), safetyTimer]).finally(() => {
+      Promise.race([Promise.all([Promise.allSettled(preloadPromises), minDisplay]), safetyTimer]).finally(() => {
         if (timeoutId) clearTimeout(timeoutId);
+        if (minTimerId) clearTimeout(minTimerId);
         if (active) setIsPreloadingHome(false);
       });
 
       return () => {
         active = false;
         if (timeoutId) clearTimeout(timeoutId);
+        if (minTimerId) clearTimeout(minTimerId);
       };
     }
 
@@ -128,10 +190,31 @@ export default function App({ initialHasCompletedOnboarding = false, initialTab 
       }
     });
 
+    const handleJoinDeepLink = async (rawUrl) => {
+      const m = String(rawUrl || '').match(/\/join\/([a-zA-Z0-9_-]+)/i);
+      if (!m || !m[1]) return;
+      const code = m[1];
+      try {
+        await useItineraryStore.getState?.()?.joinTripByCode?.(code);
+        useNotificationStore.getState?.()?.addNotification?.({
+          id: `join-req-${code}-${Date.now()}`,
+          type: 'TRIP',
+          title: 'Join Request Sent',
+          message: `Waiting for trip owner approval for code ${code}.`,
+          metadata: { inviteCode: code },
+        });
+        setActiveTab('plan');
+      } catch (_) {}
+    };
+
+    Linking?.getInitialURL?.().then(handleJoinDeepLink).catch(() => {});
+    const linkSub = Linking?.addEventListener?.('url', (evt) => handleJoinDeepLink(evt?.url));
+
     return () => {
       unsubTrip?.();
       unsubNotif?.();
       appStateSub?.remove?.();
+      linkSub?.remove?.();
     };
   }, [isAuthenticated, accessToken]);
 
@@ -201,64 +284,76 @@ export default function App({ initialHasCompletedOnboarding = false, initialTab 
     );
   }
 
-  // Post-Login Preloader: hold cleanly until Explore feed & trips are confirmed loaded
+  // Post-Login Preloader: Midnight Minimal Editorial screen while Home data resolves
   if (showPostLoginLoader) {
     return (
       <SafeAreaProvider>
-        <SafeAreaView
+        <NomadixLoadingScreen
           testID="app-post-login-loader"
-          style={[
-            styles.container,
-            {
-              backgroundColor: isDark ? '#0B0D12' : '#0E1B2C',
-              alignItems: 'center',
-              justifyContent: 'center',
-              paddingHorizontal: 28,
-            },
-          ]}
-          edges={['top', 'bottom']}
-        >
-          <StatusBar barStyle="light-content" backgroundColor={isDark ? '#0B0D12' : '#0E1B2C'} />
-          <View
-            style={{
-              width: 60,
-              height: 60,
-              borderRadius: 18,
-              backgroundColor: '#FFFFFF',
-              alignItems: 'center',
-              justifyContent: 'center',
-              marginBottom: 16,
-            }}
-          >
-            <Text style={{ fontSize: 28, fontWeight: '900', color: '#0E1B2C' }}>N</Text>
-          </View>
-          <Text
-            style={{
-              fontSize: 18,
-              fontWeight: '900',
-              color: '#FFFFFF',
-              letterSpacing: 1.6,
-              marginBottom: 18,
-            }}
-          >
-            NOMADIX
-          </Text>
-          <ActivityIndicator size="large" color="#34D399" />
-          <Text
-            style={{
-              fontSize: 13.5,
-              fontWeight: '600',
-              color: '#CBD5E1',
-              marginTop: 14,
-              textAlign: 'center',
-            }}
-          >
-            Loading your Explore feed &amp; trips...
-          </Text>
-        </SafeAreaView>
+          message="Preparing your journeys..."
+        />
       </SafeAreaProvider>
     );
   }
+
+  const handleSelectNotification = (notif) => {
+    if (!notif) return;
+    const type = String(notif.type || 'INFO').toUpperCase();
+    const meta = notif.metadata || {};
+    const setTarget = useNotificationStore.getState?.()?.setPendingNavigationTarget;
+
+    if (type === 'CHAT') {
+      if (meta.tripId) {
+        setTarget?.({ screen: 'plan', tripId: meta.tripId, subTab: 'chat' });
+        setActiveTab('plan');
+        return;
+      }
+      setActiveTab('plan');
+      return;
+    }
+
+    if (type === 'TRIP') {
+      setTarget?.({ screen: 'plan', tripId: meta.tripId || null, subTab: 'itinerary' });
+      setActiveTab('plan');
+      return;
+    }
+
+    if (type === 'EXPENSE' || type === 'SETTLEMENT') {
+      setTarget?.({ screen: 'plan', tripId: meta.tripId || null, subTab: 'expense' });
+      setActiveTab('plan');
+      return;
+    }
+
+    if (type === 'FLIGHT') {
+      const tickets = useBookingStore.getState?.()?.bookedTickets || [];
+      if (tickets.length > 0 || meta.pnr || meta.bookingId) {
+        setTarget?.({ screen: 'profile', modal: 'tickets', pnr: meta.pnr || null });
+        setActiveTab('profile');
+      } else {
+        setActiveTab('flights');
+      }
+      return;
+    }
+
+    if (type === 'HOTEL') {
+      const hotels = useBookingStore.getState?.()?.bookedHotels || [];
+      if (hotels.length > 0 || meta.bookingId) {
+        setTarget?.({ screen: 'profile', modal: 'bookings', bookingId: meta.bookingId || null });
+        setActiveTab('profile');
+      } else {
+        setActiveTab('hotels');
+      }
+      return;
+    }
+
+    if (type === 'SUPPORT' || type === 'REPORT') {
+      setTarget?.({ screen: 'profile', modal: 'support', ticketId: meta.ticketId || null });
+      setActiveTab('profile');
+      return;
+    }
+
+    setGlobalNotifVisible(true);
+  };
 
   // Main Privacy-First Travel Utility Flow: 5 Symmetrical Tabs (Flights, Hotels, Explore, Plan, Profile)
   const renderActiveScreen = () => {
@@ -277,6 +372,7 @@ export default function App({ initialHasCompletedOnboarding = false, initialTab 
           <HomeScreen
             onNavigateTab={(tab) => setActiveTab(tab)}
             onOpenProfile={() => setActiveTab('profile')}
+            onSelectNotification={handleSelectNotification}
           />
         );
       case 'group':
@@ -296,6 +392,7 @@ export default function App({ initialHasCompletedOnboarding = false, initialTab 
           <HomeScreen
             onNavigateTab={(tab) => setActiveTab(tab)}
             onOpenProfile={() => setActiveTab('profile')}
+            onSelectNotification={handleSelectNotification}
           />
         );
     }
@@ -503,11 +600,15 @@ export default function App({ initialHasCompletedOnboarding = false, initialTab 
           </TouchableOpacity>
         </View>
 
-        <NotificationToastBanner onOpenNotifications={() => setGlobalNotifVisible(true)} />
+        <NotificationToastBanner
+          onOpenNotifications={() => setGlobalNotifVisible(true)}
+          onSelectNotification={handleSelectNotification}
+        />
         {globalNotifVisible && (
           <NotificationModal
             visible={true}
             onClose={() => setGlobalNotifVisible(false)}
+            onSelectNotification={handleSelectNotification}
           />
         )}
       </SafeAreaView>

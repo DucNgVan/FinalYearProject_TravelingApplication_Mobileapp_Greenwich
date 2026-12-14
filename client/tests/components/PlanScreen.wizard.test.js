@@ -135,7 +135,7 @@ describe('Component Test: PlanScreen Multi-City Wizard Integration', () => {
     });
   });
 
-  test('RED-FE-PLAN-WIZ-04: allows launching wizard from Map sub-tab when viewing an existing trip', () => {
+  test('RED-FE-PLAN-WIZ-04: switches cleanly into pure Map mode from existing trip without legacy Smart Wizard clutter (TD-138)', () => {
     const existingTrip = {
       id: 'trip-202',
       title: 'Current Trip',
@@ -143,7 +143,7 @@ describe('Component Test: PlanScreen Multi-City Wizard Integration', () => {
       startDate: '2026-11-01',
       endDate: '2026-11-03',
       collaborators: [],
-      days: [],
+      days: [{ dayNumber: 1, items: [] }],
     };
 
     useItineraryStore.mockReturnValue({
@@ -157,18 +157,14 @@ describe('Component Test: PlanScreen Multi-City Wizard Integration', () => {
       applyAiPlan: mockApplyAiPlan,
     });
 
-    const { getByText } = render(<PlanScreen />);
+    const { getByText, getByTestId, queryByTestId } = render(<PlanScreen />);
 
     // Switch to Map sub-tab
     fireEvent.press(getByText(/Map & Places|Map & Discovery/i));
 
-    // Should see shortcut to launch multi-city wizard
-    const launchWizardBtn = getByText(/✨ Smart Wizard|Journey Wizard/i);
-    expect(launchWizardBtn).toBeTruthy();
-
-    fireEvent.press(launchWizardBtn);
-
-    // Wizard should now be open
-    expect(getByText(/1\. Select your destinations/i)).toBeTruthy();
+    // Renders pure full-screen map with Day 1 pill and no legacy bottom sheet clutter
+    expect(getByTestId('itinerary-route-mapbox-canvas')).toBeTruthy();
+    expect(getByTestId('route-day-pill-1')).toBeTruthy();
+    expect(queryByTestId('route-day-pill-all')).toBeNull();
   });
 });

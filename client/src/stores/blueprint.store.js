@@ -20,12 +20,13 @@ export const useBlueprintStore = create((set, get) => ({
       error: null,
     }),
 
-  fetchBlueprints: async ({ city = '', pace = '' } = {}) => {
+  fetchBlueprints: async ({ city = '', pace = '', q = '' } = {}) => {
     set({ isLoading: true, error: null });
     try {
       const params = {};
       if (city) params.city = city;
       if (pace) params.pace = pace;
+      if (q && String(q).trim()) params.q = String(q).trim();
       const res = await apiClient.get('/blueprints', { params });
       const list = Array.isArray(res?.data?.data)
         ? res.data.data

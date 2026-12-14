@@ -28,7 +28,7 @@ export async function pickImageFromDevice({
     let result;
     if (source === 'camera') {
       const perm = await ImagePicker.requestCameraPermissionsAsync?.();
-      if (perm && perm.status !== 'granted') {
+      if (perm && !perm.granted && perm.status !== 'granted') {
         return {
           canceled: true,
           uri: null,
@@ -45,7 +45,7 @@ export async function pickImageFromDevice({
       });
     } else {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync?.();
-      if (perm && perm.status !== 'granted') {
+      if (perm && !perm.granted && perm.status !== 'granted' && perm.status !== 'limited') {
         return {
           canceled: true,
           uri: null,

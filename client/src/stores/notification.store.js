@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import apiClient from '../api/client';
+import { isValidExpoPushToken } from '../utils/pushNotifications.util';
 
 const DEFAULT_NOTIFICATIONS = [];
 
@@ -35,6 +36,16 @@ export const useNotificationStore = create((set, get) => ({
   unreadCount: 0,
   activeBanner: null,
   isLoading: false,
+  registeredPushToken: null,
+  pendingNavigationTarget: null,
+
+  setPendingNavigationTarget: (target) => {
+    set({ pendingNavigationTarget: target || null });
+  },
+
+  clearPendingNavigationTarget: () => {
+    set({ pendingNavigationTarget: null });
+  },
 
   dismissBanner: () => {
     set({ activeBanner: null });
@@ -160,12 +171,46 @@ export const useNotificationStore = create((set, get) => ({
     return optimistic;
   },
 
+  registerPushToken: async (token, platform = 'unknown', deviceName = '') => {
+    if (!isValidExpoPushToken(token)) {
+      return { registered: false, reason: 'INVALID_PUSH_TOKEN' };
+    }
+    const cleanToken = token.trim();
+    try {
+      await apiClient.post('/notifications/push-token', {
+        token: cleanToken,
+        platform,
+        deviceName,
+      });
+      set({ registeredPushToken: cleanToken });
+      return { registered: true, token: cleanToken, platform };
+    } catch (err) {
+      return { registered: false, error: err?.message || 'Push registration failed' };
+    }
+  },
+
+  unregisterPushToken: async (explicitToken = null) => {
+    const tokenToRemove = explicitToken || get().registeredPushToken;
+    set({ registeredPushToken: null });
+    if (!tokenToRemove) return { removed: false };
+    try {
+      await apiClient.delete('/notifications/push-token', {
+        data: { token: tokenToRemove },
+      });
+      return { removed: true };
+    } catch {
+      return { removed: false };
+    }
+  },
+
   resetNotifications: () => {
     set({
       notifications: DEFAULT_NOTIFICATIONS,
       unreadCount: 0,
       activeBanner: null,
       isLoading: false,
+      registeredPushToken: null,
+      pendingNavigationTarget: null,
     });
   },
 }));

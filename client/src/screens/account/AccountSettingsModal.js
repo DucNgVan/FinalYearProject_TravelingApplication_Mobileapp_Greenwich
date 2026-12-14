@@ -16,6 +16,8 @@ import { useThemeStore } from '../../stores/theme.store';
 import { ChevronLeftIcon, CheckIcon } from '../../components/common/NomadixIcons';
 import { REDESIGN_THEME } from '../../theme/designTokens';
 import PhoneNumberInput from '../../components/common/PhoneNumberInput';
+import LucideIcon from '../../components/common/LucideIcon';
+import { pickImageFromDevice } from '../../utils/imagePicker.util';
 
 export default function AccountSettingsModal({ visible, onClose }) {
   const { user, updateProfile, changePassword } = useAuthStore();
@@ -30,6 +32,38 @@ export default function AccountSettingsModal({ visible, onClose }) {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [avatarUpdating, setAvatarUpdating] = useState(false);
+
+  const handleChangeAvatar = async () => {
+    if (avatarUpdating) return;
+    setAvatarUpdating(true);
+    try {
+      const picked = await pickImageFromDevice({
+        source: 'gallery',
+        aspect: [1, 1],
+        quality: 0.7,
+      });
+      if (picked?.error) {
+        Alert.alert('Photo Access', picked.error);
+        return;
+      }
+      if (picked?.canceled) return;
+      const dataUri =
+        picked?.dataUri ||
+        (picked?.base64 ? `data:image/jpeg;base64,${picked.base64}` : null);
+      if (!dataUri) {
+        Alert.alert('Photo Error', 'Could not read the selected photo. Please try another image.');
+        return;
+      }
+      if (typeof updateProfile === 'function') {
+        await updateProfile({ avatarFileData: dataUri });
+      }
+    } catch (err) {
+      Alert.alert('Upload Failed', err?.message || 'Unable to update your profile photo right now.');
+    } finally {
+      setAvatarUpdating(false);
+    }
+  };
 
   useEffect(() => {
     if (user) {
@@ -97,15 +131,48 @@ export default function AccountSettingsModal({ visible, onClose }) {
       </View>
 
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          {user?.avatarUrl ? (
-            <View testID="account-settings-avatar-row" style={[styles.avatarHeaderCard, { backgroundColor: cardBg, borderColor }]}>
+          <View testID="account-settings-avatar-row" style={[styles.avatarHeaderCard, { backgroundColor: cardBg, borderColor }]}>
+            {user?.avatarUrl ? (
               <Image testID="account-settings-avatar-img" source={{ uri: user.avatarUrl }} style={styles.avatarImgPreview} resizeMode="cover" />
-              <View style={{ flex: 1, marginLeft: 14 }}>
-                <Text style={[styles.avatarNameText, { color: textColor }]}>{fullName || user.fullName}</Text>
-                <Text style={[styles.avatarBadgeText, { color: '#0B7A75' }]}>✓ Google Account Verified</Text>
+            ) : (
+              <View style={[styles.avatarImgPreview, { backgroundColor: '#0E1B2C', alignItems: 'center', justifyContent: 'center' }]}>
+                <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '900' }}>
+                  {(fullName || user?.fullName || 'N').trim().charAt(0).toUpperCase()}
+                </Text>
               </View>
+            )}
+            <View style={{ flex: 1, marginLeft: 14 }}>
+              <Text style={[styles.avatarNameText, { color: textColor }]}>{fullName || user?.fullName || 'Nomadix Traveler'}</Text>
+              {user?.authProvider === 'google' ? (
+                <Text style={[styles.avatarBadgeText, { color: '#0B7A75' }]}>✓ Google Account Verified</Text>
+              ) : null}
+              <TouchableOpacity
+                testID="account-change-avatar-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Change profile photo"
+                onPress={handleChangeAvatar}
+                disabled={avatarUpdating}
+                style={{
+                  marginTop: 6,
+                  alignSelf: 'flex-start',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 10,
+                  backgroundColor: isDark ? '#121316' : '#F1F5F9',
+                  borderWidth: 1,
+                  borderColor,
+                }}
+              >
+                <LucideIcon name="camera" size={12} color="#0B7A75" />
+                <Text style={{ fontSize: 11.5, fontWeight: '800', color: textColor }}>
+                  {avatarUpdating ? 'Updating...' : 'Change Photo'}
+                </Text>
+              </TouchableOpacity>
             </View>
-          ) : null}
+          </View>
 
           {/* Section: Profile Information */}
           <Text style={[styles.sectionTitle, { color: textMuted }]}>PROFILE INFORMATION</Text>
