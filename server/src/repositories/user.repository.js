@@ -160,7 +160,7 @@ class UserRepository {
     return newUser;
   }
 
-  async updateGoogleProfile(userId, { avatarUrl = null, fullName = null }) {
+  async updateGoogleProfile(userId, { avatarUrl = null, fullName = null, isEmailVerified = undefined }) {
     if (this.hasRealPool()) {
       try {
         const updates = [];
@@ -175,13 +175,21 @@ class UserRepository {
           updates.push(`avatar_url = $${idx++}`);
           values.push(avatarUrl);
         }
+        if (isEmailVerified !== undefined) {
+          updates.push(`is_email_verified = $${idx++}`);
+          values.push(Boolean(isEmailVerified));
+        }
 
         if (updates.length > 0) {
           const res = await this.pool.query(
-            `UPDATE users SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $1 RETURNING *`,
+            `UPDATE users u
+             SET ${updates.join(', ')}, updated_at = NOW()
+             FROM roles r
+             WHERE u.id = $1 AND u.role_id = r.id
+             RETURNING u.*, r.name AS role`,
             values
           );
-          if (res.rows[0]) return { ...res.rows[0], role: 'traveler' };
+          if (res.rows[0]) return res.rows[0];
         }
       } catch (err) {
         logPgWarn('updateGoogleProfile', err);
@@ -192,6 +200,7 @@ class UserRepository {
       if (user.id === userId) {
         if (fullName) user.full_name = fullName;
         if (avatarUrl) user.avatar_url = avatarUrl;
+        if (isEmailVerified !== undefined) user.is_email_verified = Boolean(isEmailVerified);
         user.updated_at = new Date();
         memoryUsers.set(key, user);
         return user;
@@ -251,13 +260,17 @@ class UserRepository {
 
         if (updates.length > 0) {
           const res = await this.pool.query(
-            `UPDATE users SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $1 RETURNING *`,
+            `UPDATE users u
+             SET ${updates.join(', ')}, updated_at = NOW()
+             FROM roles r
+             WHERE u.id = $1 AND u.role_id = r.id
+             RETURNING u.*, r.name AS role`,
             values
           );
           if (res.rows[0]) {
             return {
               ...res.rows[0],
-              role: 'traveler',
+              role: res.rows[0].role || 'traveler',
               date_of_birth: dateOfBirth !== undefined ? dateOfBirth : res.rows[0].date_of_birth,
               avatar_url: cleanedAvatar !== undefined ? cleanedAvatar : res.rows[0].avatar_url,
             };

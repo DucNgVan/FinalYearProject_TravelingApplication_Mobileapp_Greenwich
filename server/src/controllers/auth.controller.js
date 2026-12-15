@@ -73,6 +73,18 @@ class AuthController {
     }
   }
 
+  async getMe(req, res, next) {
+    try {
+      const result = await authService.getCurrentUser(req.user.userId);
+      return res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async updateProfile(req, res, next) {
     try {
       const host = req.get?.('host');

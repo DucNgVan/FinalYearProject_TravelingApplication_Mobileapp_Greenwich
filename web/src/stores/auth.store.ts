@@ -184,6 +184,7 @@ interface AuthState {
   updateProfile: (
     patch: Partial<AuthUser> & { avatarFileData?: string }
   ) => Promise<AuthUser | null>;
+  fetchCurrentUser: () => Promise<AuthUser | null>;
   syncUserStats: (patch: Partial<AuthUser>) => void;
   continueAsGuest: () => void;
   logout: () => void;
@@ -401,9 +402,42 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
+  fetchCurrentUser: async () => {
+    const { accessToken, isGuest } = get();
+    if (isGuest || !accessToken) return get().user;
+    try {
+      const res = (await apiClient.get('/auth/me')) as {
+        user?: AuthUser & { phone_number?: string; date_of_birth?: string; avatar_url?: string };
+      };
+      const rawUser = res?.user;
+      if (!rawUser) return get().user;
+      const phoneVal = rawUser.phoneNumber || rawUser.phone || rawUser.phone_number;
+      const merged: AuthUser = {
+        ...(get().user || ({} as AuthUser)),
+        ...rawUser,
+        phoneNumber: phoneVal,
+        phone: phoneVal,
+        dateOfBirth: rawUser.dateOfBirth || rawUser.date_of_birth,
+        avatarUrl: rawUser.avatarUrl ?? rawUser.avatar_url ?? null,
+      };
+      set({ user: merged });
+      persistSession({
+        user: merged,
+        accessToken: get().accessToken,
+        refreshToken: get().refreshToken,
+        isAuthenticated: get().isAuthenticated,
+        isGuest: get().isGuest,
+      });
+      return merged;
+    } catch {
+      return get().user;
+    }
+  },
+
   updateProfile: async (patch) => {
     const current = get().user;
     if (!current) return null;
+    const prevUser = current;
     const { avatarFileData, ...displayPatch } = patch;
     const optimistic: AuthUser = {
       ...current,
@@ -420,7 +454,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     });
     if (!get().isGuest) {
       try {
-        const res = (await apiClient.put('/auth/profile', patch)) as { user?: AuthUser };
+        const res = (await apiClient.put(
+          '/auth/profile',
+          patch,
+          avatarFileData ? { timeout: 45000 } : undefined
+        )) as { user?: AuthUser };
         const updated = res?.user ? { ...optimistic, ...res.user } : optimistic;
         set({ user: updated });
         persistSession({
@@ -431,7 +469,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           isGuest: get().isGuest,
         });
         return updated;
-      } catch {
+      } catch (err) {
+        if (avatarFileData) {
+          set({ user: prevUser });
+          persistSession({
+            user: prevUser,
+            accessToken: get().accessToken,
+            refreshToken: get().refreshToken,
+            isAuthenticated: get().isAuthenticated,
+            isGuest: get().isGuest,
+          });
+          throw err;
+        }
         return optimistic;
       }
     }

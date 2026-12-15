@@ -40,7 +40,7 @@ import { getLevelFrameSpec } from '../../utils/levelFrame.util';
 import { pickImageFromDevice } from '../../utils/imagePicker.util';
 
 export default function ProfileScreen({ onLogout } = {}) {
-  const { user, logout, updateProfile, accessToken, isGuest } = useAuthStore();
+  const { user, logout, updateProfile, fetchCurrentUser, accessToken, isGuest } = useAuthStore();
   const [avatarUpdating, setAvatarUpdating] = useState(false);
   const { mode, colors: themeColors, toggleTheme } = useThemeStore();
   const fetchGamificationProfile = useGamificationStore((state) => state.fetchProfile);
@@ -50,6 +50,7 @@ export default function ProfileScreen({ onLogout } = {}) {
 
   useEffect(() => {
     if (accessToken && !isGuest && user?.id) {
+      fetchCurrentUser?.();
       fetchGamificationProfile?.();
     }
   }, [accessToken, isGuest, user?.id]);

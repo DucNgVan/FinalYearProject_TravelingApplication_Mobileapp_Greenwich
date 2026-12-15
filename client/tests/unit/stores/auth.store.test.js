@@ -140,4 +140,38 @@ describe('Unit Test: Auth Store (Zustand State Management)', () => {
     expect(state.accessToken).toBe('jwt-goog-mob-access');
     expect(state.refreshToken).toBe('jwt-goog-mob-refresh');
   });
+
+  test('RED-SYNC-MOB-01: useAuthStore.fetchCurrentUser hydrates latest user profile from GET /auth/me', async () => {
+    useAuthStore.setState({
+      user: {
+        id: 'user-sync-1',
+        email: 'ducnv1792005@gmail.com',
+        fullName: 'Old Stale Name',
+        avatarUrl: 'https://lh3.googleusercontent.com/old.jpg',
+      },
+      accessToken: 'jwt-live-token',
+      isAuthenticated: true,
+      isGuest: false,
+    });
+
+    apiClient.get.mockResolvedValueOnce({
+      user: {
+        id: 'user-sync-1',
+        email: 'ducnv1792005@gmail.com',
+        fullName: 'Duc Synced Latest',
+        phoneNumber: '+84788551709',
+        avatarUrl: 'https://pub-f221d1e71c7047498ed6f79267e39802.r2.dev/avatars/latest.jpg',
+        xp: 770,
+        level: 3,
+      },
+    });
+
+    const synced = await useAuthStore.getState().fetchCurrentUser();
+    expect(apiClient.get).toHaveBeenCalledWith('/auth/me');
+    expect(synced.fullName).toBe('Duc Synced Latest');
+    expect(useAuthStore.getState().user.fullName).toBe('Duc Synced Latest');
+    expect(useAuthStore.getState().user.avatarUrl).toBe(
+      'https://pub-f221d1e71c7047498ed6f79267e39802.r2.dev/avatars/latest.jpg'
+    );
+  });
 });

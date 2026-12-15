@@ -94,6 +94,10 @@ router.get('/google/callback', (req, res) => {
 </html>`);
 });
 
+router.get('/me', authenticate, (req, res, next) => {
+  authController.getMe(req, res, next);
+});
+
 router.put('/profile', authenticate, validate(updateProfileSchema), (req, res, next) => {
   authController.updateProfile(req, res, next);
 });

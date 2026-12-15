@@ -6,6 +6,7 @@ import ProfileScreen from '../../src/screens/account/ProfileScreen';
 import AccountSettingsModal from '../../src/screens/account/AccountSettingsModal';
 import { useAuthStore } from '../../src/stores/auth.store';
 import { useItineraryStore } from '../../src/stores/itinerary.store';
+import { useGamificationStore } from '../../src/stores/gamification.store';
 import { useThemeStore } from '../../src/stores/theme.store';
 
 import { pickImageFromDevice } from '../../src/utils/imagePicker.util';
@@ -57,7 +58,11 @@ describe('TD-143 Mobile RED: Map GPS Control, Profile Avatar Update & Refined De
         email: 'duc@nomadix.vn',
         avatarUrl: 'https://cdn.nomadix.app/avatars/mob-143.jpg',
       }),
+      fetchCurrentUser: jest.fn().mockResolvedValue(null),
       logout: jest.fn(),
+    });
+    useGamificationStore.setState({
+      fetchProfile: jest.fn().mockResolvedValue(null),
     });
     useItineraryStore.setState({
       trips: [sampleTrip],

@@ -299,6 +299,32 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
+  fetchCurrentUser: async () => {
+    const { accessToken, isGuest } = get();
+    if (!accessToken || isGuest) return get().user;
+    try {
+      const res = await apiClient.get('/auth/me');
+      const rawUser = res?.user || null;
+      if (!rawUser) return get().user;
+      const phoneVal = rawUser.phoneNumber || rawUser.phone || rawUser.phone_number || null;
+      const dobVal = rawUser.dateOfBirth || rawUser.date_of_birth || null;
+      const avatarVal = rawUser.avatarUrl ?? rawUser.avatar_url ?? null;
+      const mergedUser = {
+        ...(get().user || {}),
+        ...rawUser,
+        phone: phoneVal,
+        phoneNumber: phoneVal,
+        dateOfBirth: dobVal,
+        avatarUrl: avatarVal,
+      };
+      set({ user: mergedUser });
+      syncGamificationFromUser(mergedUser);
+      return mergedUser;
+    } catch {
+      return get().user;
+    }
+  },
+
   updateProfile: async (updates) => {
     const { avatarFileData, ...rest } = updates || {};
     const prevUser = get().user;

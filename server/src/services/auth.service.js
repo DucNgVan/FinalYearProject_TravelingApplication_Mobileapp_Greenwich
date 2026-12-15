@@ -7,6 +7,32 @@ const { hashPassword, comparePassword } = require('../utils/password.util');
 const { generateAccessToken, generateRefreshToken, hashToken } = require('./token.service');
 const { normalizePhoneE164 } = require('../utils/phone.util');
 
+function isGoogleHostedAvatar(url) {
+  if (!url || typeof url !== 'string') return false;
+  return /^https?:\/\/[^/]*googleusercontent\.com\//i.test(url.trim());
+}
+
+function serializeAuthUser(user, { sanction = null, authProvider = undefined } = {}) {
+  const phoneVal = user.phone_number || user.phoneNumber || user.phone || null;
+  const dobVal = user.date_of_birth || user.dateOfBirth || null;
+  const avatarVal = user.avatar_url || user.avatarUrl || null;
+  return {
+    id: user.id,
+    email: user.email,
+    fullName: user.full_name || user.fullName || '',
+    phoneNumber: phoneVal,
+    phone: phoneVal,
+    dateOfBirth: dobVal,
+    avatarUrl: avatarVal,
+    role: user.role || 'traveler',
+    xp: Number(user.xp || 0),
+    level: Number(user.level || 1),
+    isEmailVerified: Boolean(user.is_email_verified ?? user.isEmailVerified ?? false),
+    socialStatus: sanction?.socialBanned ? 'SOCIAL_BANNED' : 'ACTIVE',
+    ...(authProvider ? { authProvider } : {}),
+  };
+}
+
 class AuthService {
   async sendOtp({ identifier, type = 'email' }) {
     const result = await otpService.generateAndStoreOtp(identifier, type);
@@ -76,18 +102,13 @@ class AuthService {
     });
 
     return {
-      user: {
-        id: createdUser.id,
-        email: createdUser.email,
-        fullName: createdUser.full_name,
-        phoneNumber: createdUser.phone_number || phoneNumber || null,
-        phone: createdUser.phone_number || phoneNumber || null,
-        dateOfBirth: createdUser.date_of_birth || dateOfBirth || null,
-        role: createdUser.role,
-        xp: createdUser.xp,
-        level: createdUser.level,
-        isEmailVerified: Boolean(createdUser.is_email_verified),
-      },
+      user: serializeAuthUser(
+        {
+          ...createdUser,
+          phone_number: createdUser.phone_number || phoneNumber || null,
+          date_of_birth: createdUser.date_of_birth || dateOfBirth || null,
+        }
+      ),
       accessToken,
       refreshToken: rawToken,
     };
@@ -134,21 +155,24 @@ class AuthService {
     });
 
     return {
-      user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.full_name,
-        phoneNumber: user.phone_number || null,
-        phone: user.phone_number || null,
-        dateOfBirth: user.date_of_birth || null,
-        avatarUrl: user.avatar_url || null,
-        role: user.role,
-        xp: user.xp,
-        level: user.level,
-        socialStatus: sanction?.socialBanned ? 'SOCIAL_BANNED' : 'ACTIVE',
-      },
+      user: serializeAuthUser(user, { sanction }),
       accessToken,
       refreshToken: rawToken,
+    };
+  }
+
+  async getCurrentUser(userId) {
+    const user = await userRepository.findById(userId);
+    if (!user || user.is_active === false) {
+      const err = new Error('User not found');
+      err.code = 'USER_NOT_FOUND';
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const sanction = await socialRepository.getUserSanction(user.id);
+    return {
+      user: serializeAuthUser(user, { sanction }),
     };
   }
 
@@ -205,19 +229,7 @@ class AuthService {
     });
 
     return {
-      user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.full_name,
-        phoneNumber: user.phone_number || null,
-        phone: user.phone_number || null,
-        dateOfBirth: user.date_of_birth || null,
-        avatarUrl: user.avatar_url || null,
-        role: user.role || 'traveler',
-        xp: user.xp || 0,
-        level: user.level || 1,
-        socialStatus: sanction?.socialBanned ? 'SOCIAL_BANNED' : 'ACTIVE',
-      },
+      user: serializeAuthUser(user, { sanction }),
       accessToken,
       refreshToken: nextRefreshToken,
     };
@@ -401,6 +413,7 @@ class AuthService {
 
     // 1. Check if user already exists
     let user = await userRepository.findByEmail(email);
+    let sanction = null;
 
     if (!user) {
       // 2. Create user if not exists
@@ -415,7 +428,7 @@ class AuthService {
         avatarUrl,
       });
     } else {
-      const sanction = await socialRepository.getUserSanction(user.id);
+      sanction = await socialRepository.getUserSanction(user.id);
       if (sanction?.accountSuspended || user.is_active === false) {
         const err = new Error(
           'Your account has been suspended due to a severe safety violation. Contact support for existing booking records.'
@@ -425,12 +438,22 @@ class AuthService {
         throw err;
       }
 
-      // If user exists, update their profile with latest Google info
-      const needsUpdate = (fullName && fullName !== user.full_name) || (avatarUrl && avatarUrl !== user.avatar_url);
-      if (needsUpdate) {
+      // Single Source of Truth (TD-151): NEVER overwrite existing Nomadix fullName or custom uploaded avatarUrl!
+      // Only backfill missing name/avatar (or refresh uncustomized Google-hosted avatar) & mark email verified.
+      const existingName = String(user.full_name || '').trim();
+      const existingAvatar = String(user.avatar_url || '').trim();
+      const nextFullName = !existingName && fullName ? fullName : null;
+      const shouldSyncAvatar =
+        Boolean(avatarUrl) &&
+        (!existingAvatar || (isGoogleHostedAvatar(existingAvatar) && avatarUrl !== existingAvatar));
+      const nextAvatarUrl = shouldSyncAvatar ? avatarUrl : null;
+      const shouldVerifyEmail = !user.is_email_verified;
+
+      if (nextFullName || nextAvatarUrl || shouldVerifyEmail) {
         const updated = await userRepository.updateGoogleProfile(user.id, {
-          fullName: fullName || user.full_name,
-          avatarUrl: avatarUrl || user.avatar_url,
+          fullName: nextFullName,
+          avatarUrl: nextAvatarUrl,
+          isEmailVerified: shouldVerifyEmail ? true : undefined,
         });
         if (updated) {
           user = { ...user, ...updated };
@@ -455,20 +478,7 @@ class AuthService {
     });
 
     return {
-      user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.full_name || user.fullName,
-        phoneNumber: user.phone_number || null,
-        phone: user.phone_number || null,
-        dateOfBirth: user.date_of_birth || null,
-        avatarUrl: user.avatar_url || user.avatarUrl || avatarUrl || null,
-        role: user.role,
-        xp: user.xp || 0,
-        level: user.level || 1,
-        isEmailVerified: Boolean(user.is_email_verified ?? true),
-        authProvider: 'google',
-      },
+      user: serializeAuthUser(user, { sanction, authProvider: 'google' }),
       tokens: {
         accessToken,
         refreshToken: rawToken,
@@ -517,19 +527,9 @@ class AuthService {
       throw err;
     }
 
+    const sanction = await socialRepository.getUserSanction(updated.id);
     return {
-      user: {
-        id: updated.id,
-        email: updated.email,
-        fullName: updated.full_name,
-        phoneNumber: updated.phone_number || null,
-        phone: updated.phone_number || null,
-        dateOfBirth: updated.date_of_birth || null,
-        avatarUrl: updated.avatar_url || null,
-        role: updated.role || 'traveler',
-        xp: updated.xp || 0,
-        level: updated.level || 1,
-      },
+      user: serializeAuthUser(updated, { sanction }),
     };
   }
 

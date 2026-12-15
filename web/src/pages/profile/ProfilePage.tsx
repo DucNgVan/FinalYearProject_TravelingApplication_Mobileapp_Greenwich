@@ -30,7 +30,7 @@ type ProfilePanel = null | 'account' | 'cards' | 'tickets' | 'bookings' | 'curre
 
 export default function ProfilePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user, sessionExpired, updateProfile, logout } = useAuthStore();
+  const { user, sessionExpired, updateProfile, fetchCurrentUser, logout } = useAuthStore();
   const {
     level,
     xp,
@@ -72,9 +72,18 @@ export default function ProfilePage() {
   const [toCurr, setToCurr] = useState('VND');
 
   useEffect(() => {
+    if (typeof fetchCurrentUser === 'function') {
+      fetchCurrentUser();
+    }
     fetchProfile();
     fetchRates();
-  }, [user?.id, fetchProfile, fetchRates]);
+  }, [user?.id, fetchCurrentUser, fetchProfile, fetchRates]);
+
+  useEffect(() => {
+    setFullName(user?.fullName || '');
+    setPhoneNumber(user?.phoneNumber || user?.phone || '');
+    setCardHolder(user?.fullName || '');
+  }, [user?.fullName, user?.phoneNumber, user?.phone]);
 
   useEffect(() => {
     const m = searchParams.get('modal');
@@ -111,12 +120,20 @@ export default function ProfilePage() {
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = String(reader.result || '');
-      if (dataUrl.startsWith('data:image/')) {
-        await updateProfile({ avatarFileData: dataUrl });
-        setSavedNotice('Profile photo updated!');
-        setTimeout(() => setSavedNotice(null), 2500);
+      try {
+        if (dataUrl.startsWith('data:image/')) {
+          await updateProfile({ avatarFileData: dataUrl });
+          setSavedNotice('Profile photo updated!');
+          setTimeout(() => setSavedNotice(null), 2500);
+        }
+      } catch (err: unknown) {
+        setSavedNotice(
+          (err as Error)?.message || 'Failed to upload profile photo. Please try again.'
+        );
+        setTimeout(() => setSavedNotice(null), 3500);
+      } finally {
+        setAvatarUploading(false);
       }
-      setAvatarUploading(false);
     };
     reader.onerror = () => setAvatarUploading(false);
     reader.readAsDataURL(file);

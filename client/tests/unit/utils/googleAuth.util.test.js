@@ -74,9 +74,9 @@ describe('TDD RED (TD-150): Mobile Production Google OAuth 2.0 Code Flow + Web R
     );
   });
 
-  test('RED-GOOG-MOB-03: useGoogleOAuth fetches live clientId and redirectUri from GET /auth/google/config when redirect env is unset', async () => {
-    delete process.env.EXPO_PUBLIC_GOOGLE_REDIRECT_URI;
-    delete process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID;
+  test('RED-GOOG-MOB-03: useGoogleOAuth fetches live clientId and redirectUri from GET /auth/google/config when env is unset', async () => {
+    process.env.EXPO_PUBLIC_GOOGLE_REDIRECT_URI = '';
+    process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID = '';
     process.env.EXPO_PUBLIC_API_URL = 'https://nomadix-api-yz9y.onrender.com/api/v1';
 
     apiClient.get.mockResolvedValueOnce({

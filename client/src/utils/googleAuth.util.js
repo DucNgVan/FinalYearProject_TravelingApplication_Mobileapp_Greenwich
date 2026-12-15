@@ -125,8 +125,11 @@ async function resolveGoogleOAuthConfig() {
   const envClientId = getEnvGoogleClientId();
   const envRedirectUri = getEnvGoogleRedirectUri();
 
-  if (envClientId && envRedirectUri) {
-    return { clientId: envClientId, redirectUri: envRedirectUri };
+  if (envClientId) {
+    return {
+      clientId: envClientId,
+      redirectUri: envRedirectUri || cachedRemoteConfig?.redirectUri || getGoogleCallbackUrl(),
+    };
   }
 
   try {

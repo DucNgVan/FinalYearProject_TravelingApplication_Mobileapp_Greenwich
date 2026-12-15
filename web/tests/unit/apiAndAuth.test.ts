@@ -76,4 +76,71 @@ describe('Phase W1 RED: Web API Client, Connectivity Probe & Privacy Logout Hygi
     expect(useAuthStore.getState().user).toBeNull();
     expect(loadOfflineTripsSnapshot('u-web-1')).toBeNull();
   });
+
+  it('RED-SYNC-WEB-01: authStore.fetchCurrentUser hydrates canonical profile from GET /auth/me into state and localStorage', async () => {
+    useAuthStore.setState({
+      user: {
+        id: 'u-web-sync',
+        fullName: 'Stale Web Cache',
+        email: 'ducnv1792005@gmail.com',
+        avatarUrl: 'https://lh3.googleusercontent.com/stale.jpg',
+      },
+      accessToken: 'web-jwt-live',
+      refreshToken: 'web-refresh-live',
+      isAuthenticated: true,
+      isGuest: false,
+    });
+
+    const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      user: {
+        id: 'u-web-sync',
+        fullName: 'Duc Latest From DB',
+        email: 'ducnv1792005@gmail.com',
+        phoneNumber: '+84788551709',
+        avatarUrl: 'https://pub-f221d1e71c7047498ed6f79267e39802.r2.dev/avatars/fresh.jpg',
+        xp: 770,
+        level: 3,
+      },
+    });
+
+    const updated = await useAuthStore.getState().fetchCurrentUser();
+    expect(getSpy).toHaveBeenCalledWith('/auth/me');
+    expect(updated?.fullName).toBe('Duc Latest From DB');
+    expect(useAuthStore.getState().user?.avatarUrl).toBe(
+      'https://pub-f221d1e71c7047498ed6f79267e39802.r2.dev/avatars/fresh.jpg'
+    );
+    const persisted = JSON.parse(localStorage.getItem('nomadix_web_auth_v1') || '{}');
+    expect(persisted.user?.fullName).toBe('Duc Latest From DB');
+    expect(persisted.user?.avatarUrl).toBe(
+      'https://pub-f221d1e71c7047498ed6f79267e39802.r2.dev/avatars/fresh.jpg'
+    );
+  });
+
+  it('RED-SYNC-WEB-02: authStore.updateProfile rolls back avatarUrl in store and localStorage and throws when upload fails', async () => {
+    const prevAvatar = 'https://pub-f221d1e71c7047498ed6f79267e39802.r2.dev/avatars/prev.jpg';
+    useAuthStore.setState({
+      user: {
+        id: 'u-web-sync',
+        fullName: 'Duc Nguyen',
+        email: 'ducnv1792005@gmail.com',
+        avatarUrl: prevAvatar,
+      },
+      accessToken: 'web-jwt-live',
+      refreshToken: 'web-refresh-live',
+      isAuthenticated: true,
+      isGuest: false,
+    });
+
+    vi.spyOn(apiClient, 'put').mockRejectedValueOnce(new Error('R2 upload failed'));
+
+    await expect(
+      useAuthStore.getState().updateProfile({
+        avatarFileData: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      })
+    ).rejects.toThrow('R2 upload failed');
+
+    expect(useAuthStore.getState().user?.avatarUrl).toBe(prevAvatar);
+    const persisted = JSON.parse(localStorage.getItem('nomadix_web_auth_v1') || '{}');
+    expect(persisted.user?.avatarUrl).toBe(prevAvatar);
+  });
 });
