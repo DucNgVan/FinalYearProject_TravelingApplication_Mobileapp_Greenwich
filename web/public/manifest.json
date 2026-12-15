@@ -5,5 +5,13 @@
   "display": "standalone",
   "background_color": "#0E1B2C",
   "theme_color": "#0E1B2C",
-  "description": "Cross-platform Flights, Hotels, 5-Agent AI Planner, Squad Chat & Group Expense Splitting."
+  "description": "Cross-platform Flights, Hotels, 5-Agent AI Planner, Squad Chat & Group Expense Splitting.",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
 }

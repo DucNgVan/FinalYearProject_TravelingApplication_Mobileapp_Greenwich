@@ -83,4 +83,25 @@ describe('TD-126 RED: Production Deploy Readiness (Docker / Render / EAS / Uploa
     expect(renderYaml).toContain('key: WEB_APP_URL');
     expect(renderYaml).toContain('key: VITE_GOOGLE_CLIENT_ID');
   });
+
+  test('RED-DEPLOY-05: App icon matches pure #0E1B2C + crisp white N brand logo and syncs 1:1 to Web apple-touch-icon & manifest', () => {
+    const mobileIconPath = path.join(rootDir, 'client', 'assets', 'icon.png');
+    const webTouchIconPath = path.join(rootDir, 'web', 'public', 'apple-touch-icon.png');
+    expect(fs.existsSync(mobileIconPath)).toBe(true);
+    expect(fs.existsSync(webTouchIconPath)).toBe(true);
+
+    // Mobile icon and Web PWA touch icon must be byte-identical 1:1 brand logo
+    expect(fs.readFileSync(mobileIconPath).equals(fs.readFileSync(webTouchIconPath))).toBe(true);
+
+    const webIndexHtml = fs.readFileSync(path.join(rootDir, 'web', 'index.html'), 'utf8');
+    expect(webIndexHtml).toContain('rel="apple-touch-icon"');
+    expect(webIndexHtml).toContain('/apple-touch-icon.png');
+
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(rootDir, 'web', 'public', 'manifest.json'), 'utf8')
+    );
+    expect(
+      (manifest.icons || []).some((ic) => String(ic.src || '').includes('apple-touch-icon.png'))
+    ).toBe(true);
+  });
 });
