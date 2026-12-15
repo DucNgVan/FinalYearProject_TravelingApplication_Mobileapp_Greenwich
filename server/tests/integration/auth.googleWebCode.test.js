@@ -160,4 +160,18 @@ describe('TDD RED (TD-139): Web Google OAuth 2.0 Authorization Code Exchange & M
     expect(res.body.data.clientSecret).toBeUndefined();
     expect(JSON.stringify(res.body)).not.toContain('test-web-client-secret-only');
   });
+
+  test('RED-GOOG-MOB-BE-01: GET /api/v1/auth/google/config returns redirectUri derived from WEB_APP_URL for mobile relay', async () => {
+    const prevWebUrl = process.env.WEB_APP_URL;
+    process.env.WEB_APP_URL = 'https://nomadix-web.onrender.com/';
+    try {
+      const res = await request(app).get('/api/v1/auth/google/config');
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.redirectUri).toBe('https://nomadix-web.onrender.com/auth/google/callback');
+    } finally {
+      if (prevWebUrl === undefined) delete process.env.WEB_APP_URL;
+      else process.env.WEB_APP_URL = prevWebUrl;
+    }
+  });
 });

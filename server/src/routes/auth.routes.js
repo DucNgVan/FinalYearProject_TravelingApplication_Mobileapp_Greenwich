@@ -38,10 +38,15 @@ router.post('/refresh', validate(refreshTokenSchema), (req, res, next) => {
 
 router.get('/google/config', (req, res) => {
   const clientId = String(process.env.GOOGLE_WEB_CLIENT_ID || '').trim();
+  const webOrigin = String(process.env.WEB_APP_URL || 'http://localhost:5173')
+    .trim()
+    .replace(/\/+$/, '');
+  const redirectUri = `${webOrigin}/auth/google/callback`;
   return res.status(200).json({
     success: true,
     data: {
       clientId,
+      redirectUri,
       configured: Boolean(clientId),
     },
   });

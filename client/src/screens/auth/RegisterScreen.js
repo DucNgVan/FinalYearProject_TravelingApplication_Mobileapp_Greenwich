@@ -206,6 +206,8 @@ export default function RegisterScreen({ navigation }) {
       }
       if (typeof loginWithGoogle === 'function') {
         await loginWithGoogle({
+          code: oauthResult.code,
+          redirectUri: oauthResult.redirectUri,
           idToken: oauthResult.idToken,
           accessToken: oauthResult.accessToken,
           verifyReal: true,

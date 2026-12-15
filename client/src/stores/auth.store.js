@@ -117,10 +117,19 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
-  loginWithGoogle: async ({ idToken, accessToken, profile = null, verifyReal } = {}) => {
+  loginWithGoogle: async ({
+    code,
+    redirectUri,
+    idToken,
+    accessToken,
+    profile = null,
+    verifyReal,
+  } = {}) => {
     set({ isLoading: true, error: null });
     try {
       const payload = {};
+      if (code) payload.code = code;
+      if (redirectUri) payload.redirectUri = redirectUri;
       if (idToken) payload.idToken = idToken;
       if (accessToken) payload.accessToken = accessToken;
       if (profile) payload.profile = profile;
@@ -134,18 +143,33 @@ export const useAuthStore = create((set, get) => ({
         setAuthToken(jwtAccessToken);
       }
 
+      const rawUser = data.user || null;
+      const phoneVal = rawUser ? rawUser.phoneNumber || rawUser.phone : null;
+      const dobVal = rawUser ? rawUser.dateOfBirth || rawUser.date_of_birth : null;
+      const mergedUser = rawUser
+        ? {
+            ...rawUser,
+            ...(phoneVal ? { phone: phoneVal, phoneNumber: phoneVal } : {}),
+            ...(dobVal ? { dateOfBirth: dobVal } : {}),
+          }
+        : null;
+
       set({
-        user: data.user,
+        user: mergedUser,
         accessToken: jwtAccessToken,
         refreshToken,
         isAuthenticated: true,
         isGuest: false,
         isLoading: false,
       });
-      syncGamificationFromUser(data.user);
+      syncGamificationFromUser(mergedUser);
+      notifyConnectivity(true);
 
       return data;
     } catch (err) {
+      if (err?.code === 'SERVER_UNREACHABLE') {
+        notifyConnectivity(false, err.message);
+      }
       set({ error: err.message || 'Google login failed', isLoading: false });
       throw err;
     }

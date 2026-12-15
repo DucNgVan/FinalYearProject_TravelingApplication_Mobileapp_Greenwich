@@ -11,7 +11,9 @@
     "preview": {
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://nomadix-api-yz9y.onrender.com/api/v1"
+        "EXPO_PUBLIC_API_URL": "https://nomadix-api-yz9y.onrender.com/api/v1",
+        "EXPO_PUBLIC_GOOGLE_CLIENT_ID": "376382264791-efoi11lasqu9c3cmv43fdpeoehlebaai.apps.googleusercontent.com",
+        "EXPO_PUBLIC_GOOGLE_REDIRECT_URI": "https://nomadix-web.onrender.com/auth/google/callback"
       },
       "android": {
         "buildType": "apk"
@@ -23,7 +25,9 @@
     "production": {
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://nomadix-api-yz9y.onrender.com/api/v1"
+        "EXPO_PUBLIC_API_URL": "https://nomadix-api-yz9y.onrender.com/api/v1",
+        "EXPO_PUBLIC_GOOGLE_CLIENT_ID": "376382264791-efoi11lasqu9c3cmv43fdpeoehlebaai.apps.googleusercontent.com",
+        "EXPO_PUBLIC_GOOGLE_REDIRECT_URI": "https://nomadix-web.onrender.com/auth/google/callback"
       },
       "android": {
         "buildType": "app-bundle"

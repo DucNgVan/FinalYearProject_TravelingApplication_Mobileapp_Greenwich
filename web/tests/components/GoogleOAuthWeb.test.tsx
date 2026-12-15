@@ -236,4 +236,60 @@ describe('TDD RED (TD-139): Web Google OAuth 2.0 Code Flow & Mobile 1:1 Register
     expect(caught).toBeTruthy();
     expect(caught).not.toMatch(/VITE_GOOGLE_CLIENT_ID|web\/\.env/i);
   });
+
+  it('RED-GOOG-MOB-WEB-01: GoogleCallbackPage relays mobile::nomadix:// state with code back to mobile app without calling web POST /auth/google', async () => {
+    const postSpy = vi.spyOn(apiClient, 'post');
+    const onMobileRedirect = vi.fn();
+
+    render(
+      <MemoryRouter
+        initialEntries={[
+          '/auth/google/callback?code=4%2F0A_mobile_code_123&state=mobile%3A%3Anomadix%3A%2F%2Foauthredirect',
+        ]}
+      >
+        <Routes>
+          <Route
+            path="/auth/google/callback"
+            element={<GoogleCallbackPage onMobileRedirect={onMobileRedirect} />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(onMobileRedirect).toHaveBeenCalledTimes(1);
+    });
+
+    const targetUrl = String(onMobileRedirect.mock.calls[0][0] || '');
+    expect(targetUrl).toMatch(/^nomadix:\/\/oauthredirect\?/);
+    expect(targetUrl).toContain('code=4%2F0A_mobile_code_123');
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId('mobile-google-relay-link')).toHaveAttribute('href', targetUrl);
+  });
+
+  it('RED-GOOG-MOB-WEB-02: GoogleCallbackPage blocks non-whitelisted mobile:: redirect schemes to prevent open redirect', async () => {
+    const onMobileRedirect = vi.fn();
+    const postSpy = vi.spyOn(apiClient, 'post');
+
+    render(
+      <MemoryRouter
+        initialEntries={[
+          '/auth/google/callback?code=4%2F0A_stolen&state=mobile%3A%3Ahttps%3A%2F%2Fevil.com%2Fsteal',
+        ]}
+      >
+        <Routes>
+          <Route
+            path="/auth/google/callback"
+            element={<GoogleCallbackPage onMobileRedirect={onMobileRedirect} />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('web-google-callback-error')).toBeInTheDocument();
+    });
+    expect(onMobileRedirect).not.toHaveBeenCalled();
+    expect(postSpy).not.toHaveBeenCalled();
+  });
 });

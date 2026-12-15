@@ -108,4 +108,36 @@ describe('Unit Test: Auth Store (Zustand State Management)', () => {
     expect(state.error).toBe('Email already taken');
     expect(state.isLoading).toBe(false);
   });
+
+  test('RED-GOOG-MOB-02: useAuthStore.loginWithGoogle forwards authorization code + redirectUri to POST /auth/google and sets authenticated state', async () => {
+    const mockGoogleUser = {
+      user: {
+        id: 'user-goog-mob-1',
+        email: 'iphone.user@gmail.com',
+        fullName: 'Duc iPhone',
+        avatarUrl: 'https://lh3.googleusercontent.com/a.jpg',
+      },
+      accessToken: 'jwt-goog-mob-access',
+      refreshToken: 'jwt-goog-mob-refresh',
+    };
+
+    apiClient.post.mockResolvedValueOnce(mockGoogleUser);
+
+    await useAuthStore.getState().loginWithGoogle({
+      code: '4/0A_iphone_code_777',
+      redirectUri: 'https://nomadix-web.onrender.com/auth/google/callback',
+      verifyReal: true,
+    });
+
+    expect(apiClient.post).toHaveBeenCalledWith('/auth/google', {
+      code: '4/0A_iphone_code_777',
+      redirectUri: 'https://nomadix-web.onrender.com/auth/google/callback',
+      verifyReal: true,
+    });
+    const state = useAuthStore.getState();
+    expect(state.isAuthenticated).toBe(true);
+    expect(state.user.email).toBe('iphone.user@gmail.com');
+    expect(state.accessToken).toBe('jwt-goog-mob-access');
+    expect(state.refreshToken).toBe('jwt-goog-mob-refresh');
+  });
 });
