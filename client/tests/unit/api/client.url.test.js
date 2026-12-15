@@ -1,5 +1,9 @@
 import { Platform } from 'react-native';
-import { resolveApiBaseUrl } from '../../../src/api/client';
+import apiClient, {
+  resolveApiBaseUrl,
+  getCandidateApiBaseUrls,
+  registerRefreshHandler,
+} from '../../../src/api/client';
 
 describe('Unit Test: Dynamic API Base URL Resolution', () => {
   const originalPlatform = Platform.OS;
@@ -57,6 +61,24 @@ describe('Unit Test: Dynamic API Base URL Resolution', () => {
 
     const httpTunnel = 'http://nomadix-dev.ngrok-free.app/api/v1';
     expect(resolveApiBaseUrl(httpTunnel, null)).toBe('http://nomadix-dev.ngrok-free.app/api/v1');
+  });
+
+  test('RED-TD148-API-01: apiClient timeout >= 30s for Render cold-starts, HTTPS env URL ranks #1 in candidates, and registerRefreshHandler is exported for 401 JWT refresh', () => {
+    expect(apiClient.defaults.timeout).toBeGreaterThanOrEqual(30000);
+    expect(typeof registerRefreshHandler).toBe('function');
+
+    const prevEnv = process.env.EXPO_PUBLIC_API_URL;
+    process.env.EXPO_PUBLIC_API_URL = 'https://nomadix-api-yz9y.onrender.com/api/v1';
+    try {
+      const candidates = getCandidateApiBaseUrls();
+      expect(candidates[0]).toBe('https://nomadix-api-yz9y.onrender.com/api/v1');
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env.EXPO_PUBLIC_API_URL;
+      } else {
+        process.env.EXPO_PUBLIC_API_URL = prevEnv;
+      }
+    }
   });
 });
 

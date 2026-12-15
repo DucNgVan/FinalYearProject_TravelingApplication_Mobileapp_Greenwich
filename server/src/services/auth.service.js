@@ -486,7 +486,7 @@ class AuthService {
     let resolvedAvatarUrl = avatarUrl;
 
     if (typeof avatarFileData === 'string' && avatarFileData.trim().length > 0) {
-      if (!/^data:image\/(png|jpe?g|webp|gif|heic);base64,/i.test(avatarFileData.trim())) {
+      if (!/^data:image\/(png|jpe?g|webp|gif|heic|heif);base64,/i.test(avatarFileData.trim())) {
         const err = new Error('Avatar must be a valid PNG, JPEG, WebP, or GIF image');
         err.code = 'INVALID_AVATAR_IMAGE';
         err.statusCode = 400;

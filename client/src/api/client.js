@@ -134,7 +134,19 @@ export const getCandidateApiBaseUrls = () => {
     }
   };
 
-  // 1. Freshly detected runtime Metro/Expo host (highest priority — beats stale Metro .env cache!)
+  const envUrl = String(process.env.EXPO_PUBLIC_API_URL || '').trim();
+  const isRemoteEnvUrl =
+    envUrl.startsWith('https://') ||
+    envUrl.includes('.loca.lt') ||
+    envUrl.includes('ngrok') ||
+    envUrl.includes('trycloudflare.com');
+
+  // 0. Explicit remote HTTPS/tunnel backend ALWAYS has highest priority (e.g. Render Cloud)
+  if (isRemoteEnvUrl) {
+    pushUnique(envUrl);
+  }
+
+  // 1. Freshly detected runtime Metro/Expo host (beats stale local LAN IP .env cache)
   const runtimeUri = detectRuntimeScriptUri();
   const runtimeHost = extractHostFromUri(runtimeUri);
   if (runtimeHost) {
@@ -150,16 +162,20 @@ export const getCandidateApiBaseUrls = () => {
   // 2. Active apiClient baseURL
   pushUnique(apiClient?.defaults?.baseURL);
 
-  // 3. Configured EXPO_PUBLIC_API_URL
-  pushUnique(process.env.EXPO_PUBLIC_API_URL);
+  // 3. Configured EXPO_PUBLIC_API_URL (when local HTTP)
+  if (!isRemoteEnvUrl) {
+    pushUnique(envUrl);
+  }
 
-  // 4. Local Simulator / Emulator fallbacks
-  if (Platform.OS === 'android') {
-    pushUnique('http://10.0.2.2:5001/api/v1');
-    pushUnique('http://localhost:5001/api/v1');
-  } else {
-    pushUnique('http://localhost:5001/api/v1');
-    pushUnique('http://127.0.0.1:5001/api/v1');
+  // 4. Local Simulator / Emulator fallbacks (only when no remote HTTPS URL is configured)
+  if (!isRemoteEnvUrl) {
+    if (Platform.OS === 'android') {
+      pushUnique('http://10.0.2.2:5001/api/v1');
+      pushUnique('http://localhost:5001/api/v1');
+    } else {
+      pushUnique('http://localhost:5001/api/v1');
+      pushUnique('http://127.0.0.1:5001/api/v1');
+    }
   }
 
   return candidates;
@@ -205,7 +221,7 @@ const fetchWithTimeout = async (url, timeoutMs, fetchImpl) => {
  */
 export const probeAndResolveServer = async ({
   candidates = null,
-  timeoutMs = 2500,
+  timeoutMs = null,
   fetchImpl = null,
 } = {}) => {
   const list = Array.isArray(candidates) && candidates.length > 0
@@ -219,9 +235,15 @@ export const probeAndResolveServer = async ({
     const healthUrl = toHealthUrl(baseUrl);
     tried.push(baseUrl);
     const startedAt = Date.now();
+    const effectiveTimeout =
+      typeof timeoutMs === 'number' && timeoutMs > 0
+        ? timeoutMs
+        : baseUrl.startsWith('https://')
+        ? 15000
+        : 2500;
 
     try {
-      const response = await fetchWithTimeout(healthUrl, timeoutMs, fetchImpl);
+      const response = await fetchWithTimeout(healthUrl, effectiveTimeout, fetchImpl);
       if (response && response.ok) {
         let payload = null;
         try {
@@ -303,12 +325,20 @@ export const formatApiError = (error) => {
 
 const DEFAULT_BASE_URL = resolveApiBaseUrl();
 
+let refreshHandler = null;
+let inflightRefresh = null;
+
+export const registerRefreshHandler = (fn) => {
+  refreshHandler = typeof fn === 'function' ? fn : null;
+  inflightRefresh = null;
+};
+
 const apiClient = axios.create({
   baseURL: DEFAULT_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 10000,
+  timeout: 35000,
 });
 
 // Request Interceptor: Injects Bearer token when available
@@ -325,6 +355,7 @@ apiClient.interceptors.request.use(
 );
 
 // Response Interceptor: Unwraps standard backend { success: true, data } envelope
+// and silently refreshes expired 15-minute access tokens once on 401
 apiClient.interceptors.response.use(
   (response) => {
     if (response.data && response.data.success && response.data.data !== undefined) {
@@ -332,7 +363,38 @@ apiClient.interceptors.response.use(
     }
     return response.data;
   },
-  (error) => Promise.reject(formatApiError(error))
+  async (error) => {
+    const status = error?.response?.status;
+    const originalConfig = error?.config;
+    const url = String(originalConfig?.url || '');
+    const isAuthRoute =
+      url.includes('/auth/login') ||
+      url.includes('/auth/register') ||
+      url.includes('/auth/refresh') ||
+      url.includes('/auth/google') ||
+      url.includes('/auth/forgot-password');
+
+    if (status === 401 && !isAuthRoute && originalConfig && !originalConfig._retried && refreshHandler) {
+      originalConfig._retried = true;
+      try {
+        if (!inflightRefresh) {
+          inflightRefresh = Promise.resolve(refreshHandler()).finally(() => {
+            inflightRefresh = null;
+          });
+        }
+        const nextToken = await inflightRefresh;
+        if (nextToken) {
+          originalConfig.headers = originalConfig.headers || {};
+          originalConfig.headers.Authorization = `Bearer ${nextToken}`;
+          return apiClient.request(originalConfig);
+        }
+      } catch {
+        // Fall through to formatted 401 error
+      }
+    }
+
+    return Promise.reject(formatApiError(error));
+  }
 );
 
 export default apiClient;

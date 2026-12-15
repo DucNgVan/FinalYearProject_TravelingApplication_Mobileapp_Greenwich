@@ -38,6 +38,8 @@ tmp/
 temp/
 .expo/
 client/.expo/
+client/ios/
+client/android/
 server/uploads/
 
 # AI Meta-data & Agent System (Local Only)

@@ -71,8 +71,26 @@ export async function pickImageFromDevice({
     }
 
     const asset = result.assets[0];
-    const mime = asset.mimeType || 'image/jpeg';
-    const dataUri = asset.base64 ? `data:${mime};base64,${asset.base64}` : null;
+    const cleanBase64 = typeof asset.base64 === 'string' ? asset.base64.replace(/\s+/g, '') : '';
+    let mime = asset.mimeType || 'image/jpeg';
+    if (cleanBase64) {
+      // Detect true encoded image MIME from magic bytes (iOS expo-image-picker always outputs
+      // JPEG base64 even when asset.mimeType reports image/heif or image/heic)
+      if (cleanBase64.startsWith('iVBORw0KGgo')) {
+        mime = 'image/png';
+      } else if (cleanBase64.startsWith('UklGR')) {
+        mime = 'image/webp';
+      } else if (cleanBase64.startsWith('R0lGOD')) {
+        mime = 'image/gif';
+      } else if (
+        Platform.OS === 'ios' ||
+        /heic|heif/i.test(mime) ||
+        !/^image\/(png|jpe?g|webp|gif)$/i.test(mime)
+      ) {
+        mime = 'image/jpeg';
+      }
+    }
+    const dataUri = cleanBase64 ? `data:${mime};base64,${cleanBase64}` : null;
     return {
       canceled: false,
       uri: asset.uri,

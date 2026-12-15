@@ -41,7 +41,7 @@ export default function AccountSettingsModal({ visible, onClose }) {
       const picked = await pickImageFromDevice({
         source: 'gallery',
         aspect: [1, 1],
-        quality: 0.7,
+        quality: 0.45,
       });
       if (picked?.error) {
         Alert.alert('Photo Access', picked.error);
@@ -83,7 +83,7 @@ export default function AccountSettingsModal({ visible, onClose }) {
     }
 
     if (updateProfile) {
-      updateProfile({
+      await updateProfile({
         fullName,
         dateOfBirth,
         phone,

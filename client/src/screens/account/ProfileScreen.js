@@ -160,7 +160,7 @@ export default function ProfileScreen({ onLogout } = {}) {
       const picked = await pickImageFromDevice({
         source: 'gallery',
         aspect: [1, 1],
-        quality: 0.7,
+        quality: 0.45,
       });
       if (picked?.error) {
         Alert.alert('Photo Access', picked.error);

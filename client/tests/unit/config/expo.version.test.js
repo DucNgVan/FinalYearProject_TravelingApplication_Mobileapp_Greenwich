@@ -24,4 +24,20 @@ describe('Unit Test: Expo SDK Version Specification', () => {
     const babelPresetExpo = packageJson.devDependencies['babel-preset-expo'];
     expect(/^[~^]?58\./.test(babelPresetExpo)).toBe(true);
   });
+
+  test('RED-EXPO-SDK58-IOS-DYLD-01: react-native must be >= 0.88.2 (matching ExpoModulesCore 58.1.x RCTStatusBarAppearance) and .gitignore must ignore client/ios & client/android', () => {
+    const packageJsonPath = path.resolve(__dirname, '../../../package.json');
+    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    const rnVersion = String(packageJson.dependencies['react-native'] || '').replace(/^[~^]/, '');
+    const [major, minor, patch] = rnVersion.split('.').map(Number);
+
+    expect(major).toBe(0);
+    expect(minor).toBe(88);
+    expect(patch).toBeGreaterThanOrEqual(2);
+
+    const gitignorePath = path.resolve(__dirname, '../../../../.gitignore');
+    const gitignore = fs.readFileSync(gitignorePath, 'utf8');
+    expect(gitignore).toMatch(/client\/ios\//);
+    expect(gitignore).toMatch(/client\/android\//);
+  });
 });

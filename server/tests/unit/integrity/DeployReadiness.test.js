@@ -62,7 +62,9 @@ describe('TD-126 RED: Production Deploy Readiness (Docker / Render / EAS / Uploa
     expect(appJson.expo?.extra?.eas?.projectId).not.toBe('nomadix-fyp-greenwich-2026');
     expect(appJson.expo?.ios?.infoPlist?.NSPhotoLibraryUsageDescription).toBeTruthy();
     expect(appJson.expo?.ios?.infoPlist?.ITSAppUsesNonExemptEncryption).toBe(false);
-    expect(appJson.expo?.android?.permissions).toContain('READ_MEDIA_IMAGES');
+    expect(
+      (appJson.expo?.android?.permissions || []).some((p) => String(p).endsWith('READ_MEDIA_IMAGES'))
+    ).toBe(true);
     expect(appJson.expo?.icon).toBe('./assets/icon.png');
     expect(appJson.expo?.splash?.image).toBe('./assets/splash-icon.png');
     expect(appJson.expo?.android?.adaptiveIcon?.foregroundImage).toBe('./assets/adaptive-icon.png');

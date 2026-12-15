@@ -1,5 +1,9 @@
 import { create } from 'zustand';
-import apiClient, { setAuthToken, clearAuthToken } from '../api/client';
+import apiClient, {
+  setAuthToken,
+  clearAuthToken,
+  registerRefreshHandler,
+} from '../api/client';
 
 function syncGamificationFromUser(user) {
   if (!user || typeof user.xp !== 'number') return;
@@ -250,8 +254,30 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
+  refreshSession: async () => {
+    const { refreshToken, isGuest } = get();
+    if (!refreshToken || isGuest) return null;
+    try {
+      const data = await apiClient.post('/auth/refresh', { refreshToken });
+      const nextAccess = data?.accessToken || data?.tokens?.accessToken || null;
+      const nextRefresh = data?.refreshToken || data?.tokens?.refreshToken || refreshToken;
+      if (!nextAccess) return null;
+
+      setAuthToken(nextAccess);
+      set((state) => ({
+        accessToken: nextAccess,
+        refreshToken: nextRefresh,
+        user: data?.user ? { ...state.user, ...data.user } : state.user,
+      }));
+      return nextAccess;
+    } catch {
+      return null;
+    }
+  },
+
   updateProfile: async (updates) => {
     const { avatarFileData, ...rest } = updates || {};
+    const prevUser = get().user;
     const normalized = {
       ...rest,
       ...(rest?.phone && !rest?.phoneNumber ? { phoneNumber: rest.phone } : {}),
@@ -274,15 +300,24 @@ export const useAuthStore = create((set, get) => ({
           ...(rest.avatarUrl !== undefined ? { avatarUrl: rest.avatarUrl } : {}),
           ...(avatarFileData ? { avatarFileData } : {}),
         };
-        const res = await apiClient.put('/auth/profile', payload);
+        const res = await apiClient.put(
+          '/auth/profile',
+          payload,
+          avatarFileData ? { timeout: 45000 } : undefined
+        );
         if (res?.user) {
           set((state) => ({
             user: { ...state.user, ...res.user },
           }));
           return res.user;
         }
-      } catch {
-        // Keep optimistic local update when offline
+      } catch (err) {
+        if (avatarFileData) {
+          // Never silently pretend an avatar upload succeeded when backend rejected/timed out
+          set({ user: prevUser });
+          throw err;
+        }
+        // Keep optimistic local update for offline text edits
       }
     }
     return get().user;
@@ -320,3 +355,7 @@ export const useAuthStore = create((set, get) => ({
     });
   },
 }));
+
+if (typeof registerRefreshHandler === 'function') {
+  registerRefreshHandler(() => useAuthStore.getState().refreshSession());
+}

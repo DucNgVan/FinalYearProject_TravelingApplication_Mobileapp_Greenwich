@@ -21,6 +21,7 @@ jest.mock('../../src/utils/imagePicker.util', () => ({
 }));
 
 describe('TD-143 Mobile RED: Map GPS Control, Profile Avatar Update & Refined Deep Crimson Logout Button', () => {
+  const realUpdateProfile = useAuthStore.getState().updateProfile;
   const sampleTrip = {
     id: 'trip-mob-143',
     title: 'Da Nang Trip',
@@ -134,5 +135,70 @@ describe('TD-143 Mobile RED: Map GPS Control, Profile Avatar Update & Refined De
         })
       );
     });
+  });
+
+  test('RED-TD148-MOB-02: imagePicker normalizes iOS image/heif base64 to data:image/jpeg and auth.store.updateProfile rejects & rolls back on avatar API failure', async () => {
+    const ImagePicker = require('expo-image-picker');
+    const prevReq = ImagePicker.requestMediaLibraryPermissionsAsync;
+    const prevLaunch = ImagePicker.launchImageLibraryAsync;
+    ImagePicker.requestMediaLibraryPermissionsAsync = jest
+      .fn()
+      .mockResolvedValue({ granted: true, status: 'granted' });
+    ImagePicker.launchImageLibraryAsync = jest.fn().mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          uri: 'file:///IMG_0001.HEIC',
+          mimeType: 'image/heif',
+          base64: 'FAKEJPEGBYTES',
+        },
+      ],
+    });
+
+    try {
+      const actualPicker = jest.requireActual('../../src/utils/imagePicker.util');
+      const picked = await actualPicker.pickImageFromDevice({
+        source: 'gallery',
+        aspect: [1, 1],
+        quality: 0.45,
+      });
+      expect(picked.canceled).toBe(false);
+      expect(picked.dataUri).toBe('data:image/jpeg;base64,FAKEJPEGBYTES');
+      expect(picked.mimeType).toBe('image/jpeg');
+    } finally {
+      ImagePicker.requestMediaLibraryPermissionsAsync = prevReq;
+      ImagePicker.launchImageLibraryAsync = prevLaunch;
+    }
+
+    // Verify real auth.store.updateProfile rolls back avatarUrl & throws when PUT /auth/profile fails
+    const apiClient = require('../../src/api/client').default;
+    const putSpy = jest
+      .spyOn(apiClient, 'put')
+      .mockRejectedValueOnce({ status: 503, message: 'Server unavailable' });
+
+    const actualAuthStore = useAuthStore;
+    actualAuthStore.setState({
+      user: {
+        id: 'u-real-148',
+        fullName: 'Duc',
+        email: 'duc@nomadix.vn',
+        avatarUrl: 'https://cdn.nomadix.app/old-avatar.jpg',
+      },
+      accessToken: 'tok-real-148',
+      isGuest: false,
+      isAuthenticated: true,
+      updateProfile: realUpdateProfile,
+    });
+
+    await expect(
+      actualAuthStore.getState().updateProfile({
+        avatarFileData: 'data:image/jpeg;base64,FAKEJPEGBYTES',
+      })
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(actualAuthStore.getState().user.avatarUrl).toBe(
+      'https://cdn.nomadix.app/old-avatar.jpg'
+    );
+    putSpy.mockRestore();
   });
 });
