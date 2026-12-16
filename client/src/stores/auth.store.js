@@ -199,6 +199,21 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
+  verifyFirebaseEmail: async (email) => {
+    set({ isLoading: true, error: null });
+    try {
+      const data = await apiClient.post('/auth/email-verification/verify', { email });
+      set({ isLoading: false });
+      return data;
+    } catch (err) {
+      set({
+        error: err.message || 'Email has not been verified yet',
+        isLoading: false,
+      });
+      throw err;
+    }
+  },
+
   requestPasswordReset: async (phoneNumber) => {
     set({ isLoading: true, error: null });
     try {
@@ -238,13 +253,22 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
-  register: async ({ fullName, dateOfBirth, phoneNumber, email, password, otp }) => {
+  register: async ({
+    fullName,
+    dateOfBirth,
+    phoneNumber,
+    email,
+    password,
+    otp,
+    emailVerificationToken,
+  }) => {
     set({ isLoading: true, error: null });
     try {
       const payload = { fullName, email, password };
       if (dateOfBirth) payload.dateOfBirth = dateOfBirth;
       if (phoneNumber) payload.phoneNumber = phoneNumber;
       if (otp) payload.otp = otp;
+      if (emailVerificationToken) payload.emailVerificationToken = emailVerificationToken;
       const data = await apiClient.post('/auth/register', payload);
       const accessToken = data.accessToken || data.tokens?.accessToken || null;
       const refreshToken = data.refreshToken || data.tokens?.refreshToken || null;

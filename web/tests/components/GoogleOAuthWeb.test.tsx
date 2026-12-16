@@ -292,4 +292,75 @@ describe('TDD RED (TD-139): Web Google OAuth 2.0 Code Flow & Mobile 1:1 Register
     expect(onMobileRedirect).not.toHaveBeenCalled();
     expect(postSpy).not.toHaveBeenCalled();
   });
+
+  it('RED-FB-WEB-01: RegisterPage switches to Firebase Email Link verification step when sendOtp returns FIREBASE_EMAIL_LINK and registers with emailVerificationToken', async () => {
+    const postSpy = vi
+      .spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        identifier: 'firebase.web@gmail.com',
+        type: 'email',
+        mode: 'FIREBASE_EMAIL_LINK',
+        providerMode: 'FIREBASE_LIVE',
+        alreadyVerified: false,
+      })
+      .mockResolvedValueOnce({
+        verified: true,
+        email: 'firebase.web@gmail.com',
+        verificationToken: 'signed-fb-web-token-999',
+      })
+      .mockResolvedValueOnce({
+        user: {
+          id: 'u-fb-web-1',
+          fullName: 'Duc Web Firebase',
+          email: 'firebase.web@gmail.com',
+          isEmailVerified: true,
+        },
+        accessToken: 'jwt-fb-web-access',
+        refreshToken: 'jwt-fb-web-refresh',
+      });
+
+    render(
+      <MemoryRouter initialEntries={['/register']}>
+        <Routes>
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/explore" element={<div data-testid="explore-after-fb">Explore Ready</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    fireEvent.change(screen.getByTestId('web-register-name-input'), {
+      target: { value: 'Duc Web Firebase' },
+    });
+    fireEvent.change(screen.getByTestId('web-register-email-input'), {
+      target: { value: 'firebase.web@gmail.com' },
+    });
+    fireEvent.change(screen.getByTestId('web-register-password-input'), {
+      target: { value: 'Nomadix@2026!' },
+    });
+    fireEvent.change(screen.getByTestId('web-register-confirm-password-input'), {
+      target: { value: 'Nomadix@2026!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Sign Up$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('web-firebase-check-verified-btn')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('web-firebase-check-verified-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('explore-after-fb')).toBeInTheDocument();
+    });
+
+    expect(postSpy).toHaveBeenCalledWith('/auth/email-verification/verify', {
+      email: 'firebase.web@gmail.com',
+    });
+    expect(postSpy).toHaveBeenCalledWith(
+      '/auth/register',
+      expect.objectContaining({
+        email: 'firebase.web@gmail.com',
+        emailVerificationToken: 'signed-fb-web-token-999',
+      })
+    );
+  });
 });

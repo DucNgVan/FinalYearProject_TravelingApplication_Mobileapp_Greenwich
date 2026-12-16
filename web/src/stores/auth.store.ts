@@ -172,9 +172,15 @@ interface AuthState {
     phoneNumber?: string;
     dateOfBirth?: string;
     otp?: string;
+    emailVerificationToken?: string;
   }) => Promise<unknown>;
   sendOtp: (identifier: string, type?: 'email' | 'phone') => Promise<unknown>;
   verifyOtp: (identifier: string, otp: string) => Promise<boolean>;
+  verifyFirebaseEmail: (email: string) => Promise<{
+    verified: boolean;
+    email: string;
+    verificationToken: string;
+  }>;
   loginWithGoogle: (payload: {
     code?: string;
     redirectUri?: string;
@@ -355,6 +361,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   verifyOtp: async (identifier, otp) => {
     await apiClient.post('/auth/verify-otp', { identifier, otp });
     return true;
+  },
+
+  verifyFirebaseEmail: async (email) => {
+    return (await apiClient.post('/auth/email-verification/verify', { email })) as {
+      verified: boolean;
+      email: string;
+      verificationToken: string;
+    };
   },
 
   loginWithGoogle: async ({ code, redirectUri, idToken, accessToken }) => {

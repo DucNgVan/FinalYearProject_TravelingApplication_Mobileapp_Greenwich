@@ -11,6 +11,7 @@ const {
   updateProfileSchema,
   sendOtpSchema,
   verifyOtpSchema,
+  emailVerificationSchema,
   forgotPasswordRequestSchema,
   forgotPasswordVerifySchema,
   forgotPasswordResetSchema,
@@ -22,6 +23,14 @@ router.post('/send-otp', validate(sendOtpSchema), (req, res, next) => {
 
 router.post('/verify-otp', validate(verifyOtpSchema), (req, res, next) => {
   authController.verifyOtp(req, res, next);
+});
+
+router.post('/email-verification/send', validate(emailVerificationSchema), (req, res, next) => {
+  authController.sendEmailVerification(req, res, next);
+});
+
+router.post('/email-verification/verify', validate(emailVerificationSchema), (req, res, next) => {
+  authController.verifyEmailVerification(req, res, next);
 });
 
 router.post('/register', validate(registerSchema), (req, res, next) => {

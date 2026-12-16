@@ -58,7 +58,8 @@ const YEARS = Array.from({ length: 80 }, (_, i) => CURRENT_YEAR - 10 - i);
 const SPECIAL_REGEX = /[!@#$%^&*(),.?":{}|<>_~`\-+=\\[\]\\/]/;
 
 export default function RegisterPage() {
-  const { register, sendOtp, verifyOtp, isLoading, error, clearError } = useAuthStore();
+  const { register, sendOtp, verifyOtp, verifyFirebaseEmail, isLoading, error, clearError } =
+    useAuthStore();
   const [fullName, setFullName] = useState('');
   const [dobDay, setDobDay] = useState('');
   const [dobMonth, setDobMonth] = useState('');
@@ -72,8 +73,10 @@ export default function RegisterPage() {
   const [showConfirmPass, setShowConfirmPass] = useState(false);
 
   const [otpStep, setOtpStep] = useState(false);
+  const [verificationMode, setVerificationMode] = useState<'OTP' | 'FIREBASE_EMAIL_LINK'>('OTP');
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState('123456');
+  const [resendNotice, setResendNotice] = useState('');
   const [localError, setLocalError] = useState('');
   const navigate = useNavigate();
 
@@ -130,11 +133,53 @@ export default function RegisterPage() {
     }
 
     try {
-      const res = (await sendOtp(email.trim(), 'email')) as { devOtp?: string } | undefined;
-      if (res?.devOtp) setDevOtpHint(res.devOtp);
+      const res = (await sendOtp(email.trim(), 'email')) as
+        | { devOtp?: string; mode?: string }
+        | undefined;
+      if (res?.mode === 'FIREBASE_EMAIL_LINK') {
+        setVerificationMode('FIREBASE_EMAIL_LINK');
+        setResendNotice('');
+      } else {
+        setVerificationMode('OTP');
+        if (res?.devOtp) setDevOtpHint(res.devOtp);
+      }
       setOtpStep(true);
     } catch (err: unknown) {
-      setLocalError((err as Error)?.message || 'Could not send verification code');
+      setLocalError((err as Error)?.message || 'Could not send verification email');
+    }
+  };
+
+  const handleVerifyFirebaseEmail = async () => {
+    setLocalError('');
+    setResendNotice('');
+    clearError();
+    try {
+      const verifyRes = await verifyFirebaseEmail(email.trim());
+      await register({
+        fullName: fullName.trim(),
+        email: email.trim(),
+        password,
+        phoneNumber: combinedPhone,
+        dateOfBirth: combinedDob,
+        emailVerificationToken: verifyRes.verificationToken,
+      });
+      navigate('/explore');
+    } catch (err: unknown) {
+      setLocalError(
+        (err as Error)?.message ||
+          'Email has not been verified yet. Please click the verification link in your inbox first.'
+      );
+    }
+  };
+
+  const handleResendFirebaseEmail = async () => {
+    setLocalError('');
+    setResendNotice('');
+    try {
+      await sendOtp(email.trim(), 'email');
+      setResendNotice(`Verification link resent to ${email.trim()}.`);
+    } catch (err: unknown) {
+      setLocalError((err as Error)?.message || 'Please wait before resending.');
     }
   };
 
@@ -453,6 +498,56 @@ export default function RegisterPage() {
                     </Link>
                   </p>
                 </>
+              ) : verificationMode === 'FIREBASE_EMAIL_LINK' ? (
+                <div className="space-y-4">
+                  <button
+                    type="button"
+                    onClick={() => setOtpStep(false)}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-[#0F172A] dark:hover:text-white"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Back to Details
+                  </button>
+
+                  <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-4 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-900 dark:text-emerald-200">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>Firebase Verification Link Sent</span>
+                    </div>
+                    <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed">
+                      We sent a real verification email to <strong>{email.trim()}</strong>.
+                      <br />
+                      1. Open your inbox (or Spam folder) and click the Firebase link.
+                      <br />
+                      2. Come back here and click the button below to finish creating your account.
+                    </p>
+                  </div>
+
+                  {resendNotice && (
+                    <div className="rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 px-3 py-2 text-xs font-semibold text-blue-700 dark:text-blue-300">
+                      {resendNotice}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="web-firebase-check-verified-btn"
+                    onClick={handleVerifyFirebaseEmail}
+                    disabled={isLoading}
+                    className="w-full h-12 rounded-[18px] bg-[#0F172A] dark:bg-white text-white dark:text-[#0F172A] font-extrabold text-sm hover:opacity-90 disabled:opacity-60 transition"
+                  >
+                    {isLoading ? 'Verifying...' : "I've Verified My Email"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleResendFirebaseEmail}
+                    disabled={isLoading}
+                    className="w-full h-10 rounded-2xl border border-slate-200 dark:border-[#2A2D35] text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E2028] transition"
+                  >
+                    Resend Verification Link
+                  </button>
+                </div>
               ) : (
                 <form onSubmit={handleCompleteRegister} className="space-y-4">
                   <button

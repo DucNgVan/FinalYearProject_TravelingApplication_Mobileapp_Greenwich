@@ -1,11 +1,41 @@
 const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
 const userRepository = require('../repositories/user.repository');
 const socialRepository = require('../repositories/social.repository');
 const socialService = require('./social.service');
 const otpService = require('./otp.service');
+const firebaseAuthProvider = require('../providers/firebaseAuth.provider');
 const { hashPassword, comparePassword } = require('../utils/password.util');
 const { generateAccessToken, generateRefreshToken, hashToken } = require('./token.service');
 const { normalizePhoneE164 } = require('../utils/phone.util');
+
+function getEmailVerifyJwtSecret() {
+  return process.env.JWT_ACCESS_SECRET || 'nomadix_default_access_secret_key';
+}
+
+function signEmailVerificationToken(email) {
+  return jwt.sign(
+    {
+      purpose: 'email_verification',
+      email: String(email || '').trim().toLowerCase(),
+    },
+    getEmailVerifyJwtSecret(),
+    { expiresIn: '15m' }
+  );
+}
+
+function verifyEmailVerificationToken(token, expectedEmail) {
+  try {
+    const decoded = jwt.verify(String(token || '').trim(), getEmailVerifyJwtSecret());
+    if (decoded?.purpose !== 'email_verification') return false;
+    return (
+      String(decoded.email || '').trim().toLowerCase() ===
+      String(expectedEmail || '').trim().toLowerCase()
+    );
+  } catch {
+    return false;
+  }
+}
 
 function isGoogleHostedAvatar(url) {
   if (!url || typeof url !== 'string') return false;
@@ -35,13 +65,105 @@ function serializeAuthUser(user, { sanction = null, authProvider = undefined } =
 
 class AuthService {
   async sendOtp({ identifier, type = 'email' }) {
+    const normalizedId = String(identifier || '').trim().toLowerCase();
+
+    if (type === 'email' && firebaseAuthProvider.isConfigured()) {
+      return this.sendFirebaseEmailVerification({ email: normalizedId });
+    }
+
     const result = await otpService.generateAndStoreOtp(identifier, type);
     return {
       identifier: result.identifier,
       type: result.type,
+      mode: 'OTP',
+      providerMode: result.providerMode || 'SANDBOX',
       expiresInSeconds: result.expiresInSeconds,
       cooldownSeconds: result.cooldownSeconds,
       devOtp: process.env.NODE_ENV !== 'production' ? result.otp : undefined,
+    };
+  }
+
+  async sendFirebaseEmailVerification({ email }) {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      const err = new Error('Invalid email format');
+      err.code = 'INVALID_EMAIL';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const existing = await userRepository.findByEmail(normalizedEmail);
+    if (existing) {
+      const err = new Error('Email is already registered');
+      err.code = 'EMAIL_ALREADY_EXISTS';
+      err.statusCode = 409;
+      throw err;
+    }
+
+    // Cooldown protection (60s) via Redis/memory OTP store before hitting Firebase
+    const cooldownKey = `fbemail:${normalizedEmail}`;
+    const existingCooldown = await otpService._getEntry(cooldownKey);
+    const now = Date.now();
+    if (existingCooldown && existingCooldown.cooldownUntil && existingCooldown.cooldownUntil > now) {
+      const waitSeconds = Math.ceil((existingCooldown.cooldownUntil - now) / 1000);
+      const err = new Error(
+        `Please wait ${waitSeconds}s before requesting another verification email`
+      );
+      err.code = 'OTP_COOLDOWN_ACTIVE';
+      err.statusCode = 429;
+      throw err;
+    }
+
+    const fbRes = await firebaseAuthProvider.sendVerificationEmail(normalizedEmail);
+    const cooldownSeconds = 60;
+    const expiresInSeconds = 900;
+    await otpService._setEntry(
+      cooldownKey,
+      {
+        type: 'firebase_email',
+        cooldownUntil: now + cooldownSeconds * 1000,
+        expiresAt: now + expiresInSeconds * 1000,
+      },
+      expiresInSeconds
+    );
+
+    return {
+      identifier: normalizedEmail,
+      email: normalizedEmail,
+      type: 'email',
+      mode: 'FIREBASE_EMAIL_LINK',
+      providerMode: fbRes.providerMode || 'FIREBASE_LIVE',
+      alreadyVerified: Boolean(fbRes.alreadyVerified),
+      expiresInSeconds,
+      cooldownSeconds,
+    };
+  }
+
+  async verifyFirebaseEmail({ email }) {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      const err = new Error('Invalid email format');
+      err.code = 'INVALID_EMAIL';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const check = await firebaseAuthProvider.checkEmailVerified(normalizedEmail);
+    if (!check.verified) {
+      const err = new Error(
+        'Email has not been verified yet. Please open your inbox (or Spam folder) and click the Firebase verification link first.'
+      );
+      err.code = 'EMAIL_NOT_VERIFIED';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const verificationToken = signEmailVerificationToken(normalizedEmail);
+    return {
+      verified: true,
+      email: normalizedEmail,
+      verificationToken,
+      expiresInSeconds: 900,
     };
   }
 
@@ -56,7 +178,15 @@ class AuthService {
     return { verified: true };
   }
 
-  async register({ email, password, fullName, phoneNumber = null, dateOfBirth = null, otp = null }) {
+  async register({
+    email,
+    password,
+    fullName,
+    phoneNumber = null,
+    dateOfBirth = null,
+    otp = null,
+    emailVerificationToken = null,
+  }) {
     const existing = await userRepository.findByEmail(email);
     if (existing) {
       const err = new Error('Email is already registered');
@@ -66,7 +196,18 @@ class AuthService {
     }
 
     let isEmailVerified = false;
-    if (otp) {
+    if (emailVerificationToken) {
+      const validToken = verifyEmailVerificationToken(emailVerificationToken, email);
+      if (!validToken) {
+        const err = new Error(
+          'Email verification token is invalid or expired. Please verify your email again.'
+        );
+        err.code = 'INVALID_EMAIL_VERIFICATION';
+        err.statusCode = 400;
+        throw err;
+      }
+      isEmailVerified = true;
+    } else if (otp) {
       const isOtpValid = await otpService.verifyOtp(email, otp);
       if (!isOtpValid) {
         const err = new Error('Mã OTP xác thực không đúng hoặc đã hết hạn (Invalid or expired OTP)');

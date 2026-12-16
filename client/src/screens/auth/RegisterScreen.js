@@ -43,9 +43,17 @@ export default function RegisterScreen({ navigation }) {
   const [devOtp, setDevOtp] = useState('');
   const [otpError, setOtpError] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
+  const [verificationMode, setVerificationMode] = useState('OTP'); // 'OTP' | 'FIREBASE_EMAIL_LINK'
   const [googleError, setGoogleError] = useState('');
 
-  const { register, loginWithGoogle, sendOtp, isLoading, error: authError } = useAuthStore();
+  const {
+    register,
+    loginWithGoogle,
+    sendOtp,
+    verifyFirebaseEmail,
+    isLoading,
+    error: authError,
+  } = useAuthStore();
   const serverStatus = useConnectivityStore((s) => s.status);
   const setOfflineFromError = useConnectivityStore((s) => s.setOfflineFromError);
   const { promptGoogleSignIn } = useGoogleOAuth();
@@ -130,6 +138,14 @@ export default function RegisterScreen({ navigation }) {
     if (sendOtp) {
       try {
         const res = await sendOtp(targetIdentifier, verificationChannel);
+        if (res?.mode === 'FIREBASE_EMAIL_LINK') {
+          setVerificationMode('FIREBASE_EMAIL_LINK');
+          setDevOtp('');
+          setOtpError('');
+          setShowOtpModal(true);
+          return;
+        }
+        setVerificationMode('OTP');
         const code = res?.devOtp || '123456';
         setDevOtp(code);
         setOtpError('');
@@ -147,7 +163,7 @@ export default function RegisterScreen({ navigation }) {
           setOfflineFromError(err.message);
         }
         setOtpError(err.message || 'Unable to send verification code');
-        Alert.alert('OTP Delivery Error', err.message || 'Unable to send verification code');
+        Alert.alert('Verification Error', err.message || 'Unable to send verification code');
         return;
       }
     }
@@ -181,11 +197,46 @@ export default function RegisterScreen({ navigation }) {
     }
   };
 
+  const handleVerifyFirebaseEmail = async () => {
+    setIsVerifying(true);
+    setOtpError('');
+    try {
+      const verifyRes = await verifyFirebaseEmail(email.trim());
+      const payload = {
+        fullName: fullName.trim(),
+        email: email.trim(),
+        password,
+        emailVerificationToken: verifyRes?.verificationToken,
+      };
+      if (dateOfBirth && dateOfBirth.trim()) payload.dateOfBirth = dateOfBirth.trim();
+      if (phoneNumber && phoneNumber.trim()) payload.phoneNumber = phoneNumber.trim();
+
+      await register(payload);
+      setShowOtpModal(false);
+    } catch (err) {
+      setOtpError(
+        err?.message ||
+          'Email has not been verified yet. Please click the verification link in your inbox first.'
+      );
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
   const handleResendOtp = async () => {
     const targetIdentifier = verificationChannel === 'phone' ? phoneNumber.trim() : email.trim();
     try {
       if (sendOtp) {
         const res = await sendOtp(targetIdentifier, verificationChannel);
+        if (res?.mode === 'FIREBASE_EMAIL_LINK') {
+          setVerificationMode('FIREBASE_EMAIL_LINK');
+          setOtpError('');
+          Alert.alert(
+            'Verification Link Sent',
+            `A fresh Firebase verification link has been sent to ${email.trim()}.`
+          );
+          return;
+        }
         const code = res?.devOtp || '';
         setDevOtp(code);
         if (code) {
@@ -193,7 +244,7 @@ export default function RegisterScreen({ navigation }) {
         }
       }
     } catch (err) {
-      setOtpError(err.message || 'Failed to resend OTP code');
+      setOtpError(err.message || 'Failed to resend verification');
     }
   };
 
@@ -452,8 +503,10 @@ export default function RegisterScreen({ navigation }) {
         devOtp={devOtp}
         error={otpError}
         isLoading={isVerifying}
+        verificationMode={verificationMode}
         onClose={() => setShowOtpModal(false)}
         onVerify={handleVerifyOtp}
+        onVerifyFirebase={handleVerifyFirebaseEmail}
         onResend={handleResendOtp}
         channel={verificationChannel}
         onChannelChange={setVerificationChannel}

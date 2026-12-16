@@ -41,6 +41,8 @@ services:
         sync: false
       - key: GOOGLE_WEB_CLIENT_SECRET
         sync: false
+      - key: FIREBASE_API_KEY
+        sync: false
       - key: WEB_APP_URL
         sync: false
       - key: R2_ACCOUNT_ID

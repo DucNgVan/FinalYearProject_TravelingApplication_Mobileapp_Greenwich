@@ -25,6 +25,30 @@ class AuthController {
     }
   }
 
+  async sendEmailVerification(req, res, next) {
+    try {
+      const result = await authService.sendFirebaseEmailVerification(req.body);
+      return res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async verifyEmailVerification(req, res, next) {
+    try {
+      const result = await authService.verifyFirebaseEmail(req.body);
+      return res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async register(req, res, next) {
     try {
       const result = await authService.register(req.body);

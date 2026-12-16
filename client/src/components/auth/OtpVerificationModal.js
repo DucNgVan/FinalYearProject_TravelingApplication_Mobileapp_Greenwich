@@ -20,6 +20,7 @@ export default function OtpVerificationModal({
   identifier = '',
   onClose,
   onVerify,
+  onVerifyFirebase,
   onResend,
   isLoading = false,
   error = '',
@@ -27,8 +28,10 @@ export default function OtpVerificationModal({
   initialCooldown = 60,
   channel = 'email',
   onChannelChange,
+  verificationMode = 'OTP',
 }) {
-  const effectiveDevOtp = devOtp || '123456';
+  const isFirebaseEmailMode = verificationMode === 'FIREBASE_EMAIL_LINK';
+  const effectiveDevOtp = isFirebaseEmailMode ? '' : devOtp || '123456';
   const { colors: themeColors } = useThemeStore();
   const styles = React.useMemo(() => getStyles(themeColors), [themeColors]);
 
@@ -90,124 +93,157 @@ export default function OtpVerificationModal({
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.iconCircle}>
-              <LucideIcon name="lock" size={24} color="#0E1B2C" />
+              <LucideIcon
+                name={isFirebaseEmailMode ? 'mail' : 'lock'}
+                size={24}
+                color="#0E1B2C"
+              />
             </View>
-            <Text style={styles.title}>Account Verification</Text>
+            <Text style={styles.title}>
+              {isFirebaseEmailMode ? 'Verify Your Email' : 'Account Verification'}
+            </Text>
             <Text style={styles.subtitle}>
-              A 6-digit verification code has been sent to:
+              {isFirebaseEmailMode
+                ? 'We sent a real verification link via Firebase to:'
+                : 'A 6-digit verification code has been sent to:'}
             </Text>
             <Text style={styles.identifierText}>{identifier}</Text>
 
-            {/* Verification Channel Switcher in Modal */}
-            <View style={styles.modalChannelGroup}>
-              <TouchableOpacity
-                testID="channel-email-btn"
-                style={[
-                  styles.modalChannelBtn,
-                  channel === 'email' && styles.modalChannelBtnActive,
-                ]}
-                onPress={() => onChannelChange && onChannelChange('email')}
-                activeOpacity={0.8}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <LucideIcon
-                    name="mail"
-                    size={14}
-                    color={channel === 'email' ? '#FFFFFF' : '#475569'}
-                  />
-                  <Text
+            {!isFirebaseEmailMode ? (
+              <>
+                {/* Verification Channel Switcher in Modal */}
+                <View style={styles.modalChannelGroup}>
+                  <TouchableOpacity
+                    testID="channel-email-btn"
                     style={[
-                      styles.modalChannelBtnText,
-                      channel === 'email' && styles.modalChannelBtnTextActive,
+                      styles.modalChannelBtn,
+                      channel === 'email' && styles.modalChannelBtnActive,
                     ]}
+                    onPress={() => onChannelChange && onChannelChange('email')}
+                    activeOpacity={0.8}
                   >
-                    Email
-                  </Text>
-                </View>
-              </TouchableOpacity>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <LucideIcon
+                        name="mail"
+                        size={14}
+                        color={channel === 'email' ? '#FFFFFF' : '#475569'}
+                      />
+                      <Text
+                        style={[
+                          styles.modalChannelBtnText,
+                          channel === 'email' && styles.modalChannelBtnTextActive,
+                        ]}
+                      >
+                        Email
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
 
-              <TouchableOpacity
-                testID="channel-phone-btn"
-                style={[
-                  styles.modalChannelBtn,
-                  channel === 'phone' && styles.modalChannelBtnActive,
-                ]}
-                onPress={() => onChannelChange && onChannelChange('phone')}
-                activeOpacity={0.8}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <LucideIcon
-                    name="smartphone"
-                    size={14}
-                    color={channel === 'phone' ? '#FFFFFF' : '#475569'}
-                  />
-                  <Text
+                  <TouchableOpacity
+                    testID="channel-phone-btn"
                     style={[
-                      styles.modalChannelBtnText,
-                      channel === 'phone' && styles.modalChannelBtnTextActive,
+                      styles.modalChannelBtn,
+                      channel === 'phone' && styles.modalChannelBtnActive,
                     ]}
+                    onPress={() => onChannelChange && onChannelChange('phone')}
+                    activeOpacity={0.8}
                   >
-                    SMS
-                  </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <LucideIcon
+                        name="smartphone"
+                        size={14}
+                        color={channel === 'phone' ? '#FFFFFF' : '#475569'}
+                      />
+                      <Text
+                        style={[
+                          styles.modalChannelBtnText,
+                          channel === 'phone' && styles.modalChannelBtnTextActive,
+                        ]}
+                      >
+                        SMS
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
                 </View>
-              </TouchableOpacity>
-            </View>
 
-            {effectiveDevOtp ? (
-              <TouchableOpacity
-                testID="otp-autofill-banner"
-                style={styles.devBanner}
-                onPress={() => setOtp(effectiveDevOtp)}
-                activeOpacity={0.8}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <LucideIcon name="zap" size={14} color="#92400E" />
-                  <Text style={styles.devBannerText}>[DEMO OTP]: {effectiveDevOtp} (Tap to auto-fill)</Text>
-                </View>
-              </TouchableOpacity>
+                {effectiveDevOtp ? (
+                  <TouchableOpacity
+                    testID="otp-autofill-banner"
+                    style={styles.devBanner}
+                    onPress={() => setOtp(effectiveDevOtp)}
+                    activeOpacity={0.8}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <LucideIcon name="zap" size={14} color="#92400E" />
+                      <Text style={styles.devBannerText}>[DEMO OTP]: {effectiveDevOtp} (Tap to auto-fill)</Text>
+                    </View>
+                  </TouchableOpacity>
+                ) : null}
+              </>
             ) : null}
           </View>
 
-          {/* Hidden text input overlayed with 6 visual cells */}
-          <View style={styles.otpContainer}>
-            <TextInput
-              ref={inputRef}
-              testID="otp-input"
-              value={otp}
-              onChangeText={(val) => {
-                const clean = val.replace(/\D/g, '').slice(0, 6);
-                setOtp(clean);
-                if (clean.length === 6) {
-                  // Auto submit on 6th digit
-                }
+          {isFirebaseEmailMode ? (
+            <View
+              style={{
+                backgroundColor: '#F0FDF4',
+                borderWidth: 1,
+                borderColor: '#BBF7D0',
+                borderRadius: 14,
+                padding: 14,
+                marginBottom: 16,
+                gap: 8,
               }}
-              keyboardType="number-pad"
-              maxLength={6}
-              style={styles.hiddenInput}
-              autoFocus
-            />
-
-            <View style={styles.cellRow}>
-              {[0, 1, 2, 3, 4, 5].map((index) => {
-                const digit = otp[index] || '';
-                const isFocused = otp.length === index;
-                return (
-                  <TouchableOpacity
-                    key={index}
-                    activeOpacity={1}
-                    onPress={() => inputRef.current?.focus()}
-                    style={[
-                      styles.cell,
-                      isFocused && styles.cellFocused,
-                      digit && styles.cellFilled,
-                    ]}
-                  >
-                    <Text style={styles.cellText}>{digit}</Text>
-                  </TouchableOpacity>
-                );
-              })}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#166534' }}>
+                1. Open your inbox (or Spam folder) and tap the Firebase verification link.
+              </Text>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: '#15803D' }}>
+                2. Return to Nomadix and tap "I&apos;ve Verified My Email" below.
+              </Text>
             </View>
-          </View>
+          ) : (
+            /* Hidden text input overlayed with 6 visual cells */
+            <View style={styles.otpContainer}>
+              <TextInput
+                ref={inputRef}
+                testID="otp-input"
+                value={otp}
+                onChangeText={(val) => {
+                  const clean = val.replace(/\D/g, '').slice(0, 6);
+                  setOtp(clean);
+                  if (clean.length === 6) {
+                    // Auto submit on 6th digit
+                  }
+                }}
+                keyboardType="number-pad"
+                maxLength={6}
+                style={styles.hiddenInput}
+                autoFocus
+              />
+
+              <View style={styles.cellRow}>
+                {[0, 1, 2, 3, 4, 5].map((index) => {
+                  const digit = otp[index] || '';
+                  const isFocused = otp.length === index;
+                  return (
+                    <TouchableOpacity
+                      key={index}
+                      activeOpacity={1}
+                      onPress={() => inputRef.current?.focus()}
+                      style={[
+                        styles.cell,
+                        isFocused && styles.cellFocused,
+                        digit && styles.cellFilled,
+                      ]}
+                    >
+                      <Text style={styles.cellText}>{digit}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          )}
 
           {/* Error Message */}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -215,7 +251,7 @@ export default function OtpVerificationModal({
           {/* Timer & Cooldown */}
           <View style={styles.timerRow}>
             <Text style={styles.timerText}>
-              ⏱️ Expires in: {formatTime(timeLeft)}
+              {isFirebaseEmailMode ? '🔒 Verified by Firebase Auth' : `⏱️ Expires in: ${formatTime(timeLeft)}`}
             </Text>
             <TouchableOpacity
               testID="otp-resend-btn"
@@ -229,7 +265,11 @@ export default function OtpVerificationModal({
                   cooldown > 0 && styles.resendDisabledText,
                 ]}
               >
-                {cooldown > 0 ? `Resend in (${cooldown}s)` : 'Resend Code'}
+                {cooldown > 0
+                  ? `Resend in (${cooldown}s)`
+                  : isFirebaseEmailMode
+                  ? 'Resend Link'
+                  : 'Resend Code'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -244,21 +284,39 @@ export default function OtpVerificationModal({
               <Text style={styles.cancelBtnText}>Cancel</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              testID="otp-submit-btn"
-              style={[
-                styles.submitBtn,
-                (otp.length !== 6 || isLoading) && styles.submitBtnDisabled,
-              ]}
-              onPress={handleVerify}
-              disabled={otp.length !== 6 || isLoading}
-            >
-              {isLoading ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Text style={styles.submitBtnText}>Confirm</Text>
-              )}
-            </TouchableOpacity>
+            {isFirebaseEmailMode ? (
+              <TouchableOpacity
+                testID="firebase-check-verified-btn"
+                style={[
+                  styles.submitBtn,
+                  isLoading && styles.submitBtnDisabled,
+                ]}
+                onPress={() => onVerifyFirebase && onVerifyFirebase()}
+                disabled={isLoading}
+              >
+                {isLoading ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.submitBtnText}>I&apos;ve Verified My Email</Text>
+                )}
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                testID="otp-submit-btn"
+                style={[
+                  styles.submitBtn,
+                  (otp.length !== 6 || isLoading) && styles.submitBtnDisabled,
+                ]}
+                onPress={handleVerify}
+                disabled={otp.length !== 6 || isLoading}
+              >
+                {isLoading ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.submitBtnText}>Confirm</Text>
+                )}
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       </KeyboardAvoidingView>

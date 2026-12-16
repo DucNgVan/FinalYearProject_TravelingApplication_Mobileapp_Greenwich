@@ -16,6 +16,14 @@ const registerSchema = Joi.object({
   dateOfBirth: Joi.string().allow('', null).optional(),
   phoneNumber: Joi.string().allow('', null).optional(),
   otp: Joi.string().allow('', null).optional(),
+  emailVerificationToken: Joi.string().allow('', null).optional(),
+});
+
+const emailVerificationSchema = Joi.object({
+  email: Joi.string().email({ tlds: { allow: false } }).required().messages({
+    'string.email': 'Invalid email format',
+    'any.required': 'Email is required',
+  }),
 });
 
 const sendOtpSchema = Joi.object({
@@ -347,6 +355,7 @@ module.exports = {
   updateProfileSchema,
   sendOtpSchema,
   verifyOtpSchema,
+  emailVerificationSchema,
   forgotPasswordRequestSchema,
   forgotPasswordVerifySchema,
   forgotPasswordResetSchema,
