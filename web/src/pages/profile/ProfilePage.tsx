@@ -39,7 +39,7 @@ export default function ProfilePage() {
     earnedBadges,
     fetchProfile,
   } = useGamificationStore();
-  const { bookedTickets, bookedHotels } = useBookingStore();
+  const { bookedTickets, bookedHotels, fetchBookings } = useBookingStore();
   const {
     cards,
     fetchCards,
@@ -91,9 +91,12 @@ export default function ProfilePage() {
     if (typeof fetchCards === 'function') {
       fetchCards();
     }
+    if (typeof fetchBookings === 'function') {
+      fetchBookings();
+    }
     fetchProfile();
     fetchRates();
-  }, [user?.id, fetchCurrentUser, fetchCards, fetchProfile, fetchRates]);
+  }, [user?.id, fetchCurrentUser, fetchCards, fetchBookings, fetchProfile, fetchRates]);
 
   useEffect(() => {
     setFullName(user?.fullName || '');

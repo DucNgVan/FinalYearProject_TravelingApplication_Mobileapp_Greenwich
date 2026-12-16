@@ -9,6 +9,7 @@ const userRepository = require('../repositories/user.repository');
 const expenseRepository = require('../repositories/expense.repository');
 const gamificationRepository = require('../repositories/gamification.repository');
 const paymentRepository = require('../repositories/payment.repository');
+const bookingRepository = require('../repositories/booking.repository');
 const itineraryRepository = require('../repositories/itinerary.repository');
 const ItineraryModel = require('../models/itinerary.model');
 const socialRepository = require('../repositories/social.repository');
@@ -79,6 +80,7 @@ class DatabaseConnectionManager {
         expenseRepository.setPool(this.pgPool);
         gamificationRepository.setPool(this.pgPool);
         paymentRepository.setPool(this.pgPool);
+        bookingRepository.setPool(this.pgPool);
         return this.pgPool;
       } catch (_) {
         try {
@@ -93,6 +95,7 @@ class DatabaseConnectionManager {
     expenseRepository.setPool(null);
     gamificationRepository.setPool(null);
     paymentRepository.setPool(null);
+    bookingRepository.setPool(null);
     return this.pgPool;
   }
 
@@ -239,6 +242,7 @@ class DatabaseConnectionManager {
     expenseRepository.setPool(null);
     gamificationRepository.setPool(null);
     paymentRepository.setPool(null);
+    bookingRepository.setPool(null);
     itineraryRepository.setModel(null);
     socialRepository.setModels(null);
     forumRepository.setModels(null, null);

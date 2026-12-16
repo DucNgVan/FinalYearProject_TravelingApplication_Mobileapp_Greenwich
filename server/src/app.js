@@ -18,6 +18,7 @@ const gamificationRoutes = require('./routes/gamification.routes');
 const supportRoutes = require('./routes/support.routes');
 const { forumRouter, moderationRouter } = require('./routes/forum.routes');
 const paymentRoutes = require('./routes/payment.routes');
+const userBookingRoutes = require('./routes/userBooking.routes');
 const { feedRouter, memoryRouter } = require('./routes/feed.routes');
 const socialRoutes = require('./routes/social.routes');
 const blueprintRoutes = require('./routes/blueprint.routes');
@@ -145,6 +146,7 @@ app.use('/api/v1/support', supportRoutes);
 app.use('/api/v1/forum', forumRouter);
 app.use('/api/v1/moderation', moderationRouter);
 app.use('/api/v1/payments', paymentRoutes);
+app.use('/api/v1/bookings', userBookingRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
 
 // Test-only crash route for 500 error handler verification

@@ -45,6 +45,7 @@ export default function ProfileScreen({ onLogout } = {}) {
   const { mode, colors: themeColors, toggleTheme } = useThemeStore();
   const fetchGamificationProfile = useGamificationStore((state) => state.fetchProfile);
   const fetchPaymentCards = usePaymentStore((state) => state.fetchCards);
+  const fetchBookings = useBookingStore((state) => state.fetchBookings);
   const gamificationLevelFrame = useGamificationStore((state) => state.levelFrame);
   const earnedBadges = useGamificationStore((state) => state.earnedBadges) || [];
   const storeBadgesCount = useGamificationStore((state) => state.unlockedBadgesCount);
@@ -54,6 +55,7 @@ export default function ProfileScreen({ onLogout } = {}) {
       fetchCurrentUser?.();
       fetchGamificationProfile?.();
       fetchPaymentCards?.();
+      fetchBookings?.();
     }
   }, [accessToken, isGuest, user?.id]);
   const isDark = mode === 'dark';

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -16,6 +16,7 @@ export default function MyBookingsModal({ visible, onClose }) {
   const { mode } = useThemeStore();
   const isDark = mode === 'dark';
   const storeHotels = useBookingStore((state) => state.bookedHotels);
+  const fetchBookings = useBookingStore((state) => state.fetchBookings);
   const hotelList = Array.isArray(storeHotels)
     ? storeHotels
     : Array.isArray(storeHotels?.bookedHotels)
@@ -23,6 +24,12 @@ export default function MyBookingsModal({ visible, onClose }) {
     : [];
 
   const [activeTab, setActiveTab] = useState('upcoming');
+
+  useEffect(() => {
+    if (visible && typeof fetchBookings === 'function') {
+      fetchBookings();
+    }
+  }, [visible]);
 
   if (!visible) return null;
 

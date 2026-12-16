@@ -75,6 +75,7 @@ export default function App({ initialHasCompletedOnboarding = false, initialTab 
         Promise.resolve(useBlueprintStore.getState?.()?.fetchBlueprints?.()),
         Promise.resolve(useItineraryStore.getState?.()?.fetchTrips?.()),
         Promise.resolve(useGamificationStore.getState?.()?.fetchProfile?.()),
+        Promise.resolve(useBookingStore.getState?.()?.fetchBookings?.()),
       ];
       if (!(typeof process !== 'undefined' && process.env?.JEST_WORKER_ID)) {
         Promise.resolve(useNotificationStore.getState?.()?.fetchNotifications?.()).catch(() => {});

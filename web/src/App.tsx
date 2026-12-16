@@ -6,6 +6,7 @@ import { useNotificationStore, NotificationItem } from './stores/notification.st
 import { useBlueprintStore } from './stores/blueprint.store';
 import { useItineraryStore } from './stores/itinerary.store';
 import { useGamificationStore } from './stores/gamification.store';
+import { useBookingStore } from './stores/booking.store';
 import { connectSocket, disconnectSocket, subscribeSocketEvent } from './realtime/socket';
 import AppShell from './components/layout/AppShell';
 import NomadixLoadingScreen from './components/common/NomadixLoadingScreen';
@@ -61,6 +62,7 @@ function AuthenticatedApp() {
         Promise.resolve(useBlueprintStore.getState().fetchBlueprints?.()),
         Promise.resolve(useItineraryStore.getState().fetchTrips?.()),
         Promise.resolve(useGamificationStore.getState().fetchProfile?.()),
+        Promise.resolve(useBookingStore.getState().fetchBookings?.()),
       ];
       const minDisplay = new Promise((r) => window.setTimeout(r, 1400));
       const maxWait = new Promise((r) => window.setTimeout(r, 5000));

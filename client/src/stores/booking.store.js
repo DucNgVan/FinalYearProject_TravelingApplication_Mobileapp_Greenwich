@@ -1,6 +1,78 @@
 import { create } from 'zustand';
-import apiClient from '../api/client';
+import apiClient, { getAuthToken } from '../api/client';
 import { useNotificationStore } from './notification.store';
+
+function normalizeMobileTicket(raw = {}) {
+  const flt = raw.flight || raw;
+  const paxList = Array.isArray(raw.passengers) ? raw.passengers : [];
+  const primaryPax = raw.passenger || paxList[0] || { fullName: 'Traveler' };
+  const seatObj =
+    raw.seat && typeof raw.seat === 'object'
+      ? raw.seat
+      : { code: typeof raw.seat === 'string' ? raw.seat : primaryPax.seat || '12A', type: 'Standard' };
+
+  return {
+    id: raw.id || `tkt-${Date.now()}`,
+    pnr: raw.pnr || raw.bookingReference || 'NX0000',
+    ticketNumber: raw.ticketNumber || `738-${String(Date.now()).slice(-10)}`,
+    flightId: raw.flightId || flt.id || raw.id,
+    airlineCode: raw.airlineCode || flt.airlineCode || 'VN',
+    airlineName: raw.airlineName || flt.airlineName || 'Vietnam Airlines',
+    airlineLogo: raw.airlineLogo || flt.airlineLogo || null,
+    flightNumber: raw.flightNumber || flt.flightNumber || 'VN-0240',
+    origin: raw.origin || flt.origin || 'SGN',
+    originCity: raw.originCity || flt.originCity || raw.origin || flt.origin || 'SGN',
+    destination: raw.destination || flt.destination || 'DAD',
+    destinationCity: raw.destinationCity || flt.destinationCity || raw.destination || flt.destination || 'DAD',
+    departureTime: raw.departureTime || flt.departureTime || '',
+    arrivalTime: raw.arrivalTime || flt.arrivalTime || '',
+    durationMinutes: Number(raw.durationMinutes || flt.durationMinutes || 90),
+    stops: Number(raw.stops ?? flt.stops ?? 0),
+    aircraft: raw.aircraft || flt.aircraft || 'Airbus A321',
+    cabinClass: raw.cabinClass || flt.cabinClass || 'ECONOMY',
+    fareTier: raw.fareTier || 'Classic',
+    baggageSummary: raw.baggageSummary || flt.baggageSummary || '1 checked bag (20kg) • 1 carry-on (7kg)',
+    totalPrice: Number(raw.totalPrice ?? raw.totalAmount ?? flt.price?.amount ?? 0),
+    currency: raw.currency || flt.price?.currency || 'VND',
+    seat: seatObj,
+    ancillaries: Array.isArray(raw.ancillaries) ? raw.ancillaries : [],
+    passenger: primaryPax,
+    passengers: paxList.length > 0 ? paxList : [primaryPax],
+    paymentReceipt: raw.paymentReceipt || (raw.paymentRef ? { transactionReference: raw.paymentRef, status: 'SUCCESS' } : null),
+    status: raw.status || 'CONFIRMED',
+    bookedAt: raw.bookedAt || new Date().toISOString(),
+  };
+}
+
+function normalizeMobileHotel(raw = {}) {
+  const htl = raw.hotel || raw;
+  const checkIn = raw.checkIn || '2026-12-30';
+  const checkOut = raw.checkOut || '2027-01-01';
+  const nights = Math.max(1, Number(raw.nights || 1));
+  return {
+    id: raw.id || `stay-${Date.now()}`,
+    voucherNumber: raw.voucherNumber || raw.voucherCode || raw.bookingReference || 'HTL-0000',
+    hotelId: raw.hotelId || htl.id || raw.id,
+    hotelName: raw.hotelName || htl.name || 'Nomadix Partner Hotel',
+    city: raw.city || htl.city || 'Da Nang',
+    address: raw.address || htl.address || raw.city || 'Da Nang',
+    starRating: Number(raw.starRating || htl.starRating || 4),
+    reviewScore: Number(raw.reviewScore || htl.reviewScore || 9.0),
+    checkIn,
+    checkOut,
+    nights,
+    rooms: Number(raw.rooms || 1),
+    guests: Number(raw.guests || 2),
+    totalPrice: Number(raw.totalPrice ?? raw.totalAmount ?? 0),
+    currency: raw.currency || htl.currency || 'VND',
+    thumbnailUrl: raw.thumbnailUrl || htl.thumbnailUrl || htl.heroPhoto || null,
+    provider: raw.provider || 'NUITEE',
+    guest: raw.guest || { fullName: raw.guestName || 'Guest Traveler', email: '', phone: '' },
+    paymentReceipt: raw.paymentReceipt || (raw.paymentRef ? { transactionReference: raw.paymentRef, status: 'SUCCESS' } : null),
+    status: raw.status || 'CONFIRMED',
+    bookedAt: raw.bookedAt || new Date().toISOString(),
+  };
+}
 
 export const useBookingStore = create((set, get) => ({
   flights: [],
@@ -8,6 +80,7 @@ export const useBookingStore = create((set, get) => ({
   trendingDeals: [],
   popularDirectRoutes: [],
   isLoadingDiscovery: false,
+  isLoadingBookings: false,
   selectedFlight: null,
   selectedHotel: null,
   isLoadingFlights: false,
@@ -16,6 +89,27 @@ export const useBookingStore = create((set, get) => ({
   hotelError: null,
   bookedTickets: [],
   bookedHotels: [],
+
+  fetchBookings: async () => {
+    if (!getAuthToken()) {
+      return { bookedTickets: get().bookedTickets, bookedHotels: get().bookedHotels };
+    }
+    set({ isLoadingBookings: true });
+    try {
+      const res = await apiClient.get('/bookings');
+      const tickets = Array.isArray(res?.bookedTickets)
+        ? res.bookedTickets.map(normalizeMobileTicket)
+        : [];
+      const hotels = Array.isArray(res?.bookedHotels)
+        ? res.bookedHotels.map(normalizeMobileHotel)
+        : [];
+      set({ bookedTickets: tickets, bookedHotels: hotels, isLoadingBookings: false });
+      return { bookedTickets: tickets, bookedHotels: hotels };
+    } catch {
+      set({ isLoadingBookings: false });
+      return { bookedTickets: get().bookedTickets, bookedHotels: get().bookedHotels };
+    }
+  },
   flightFilters: {
     directOnly: false,
     maxPrice: null,
@@ -94,6 +188,44 @@ export const useBookingStore = create((set, get) => ({
       });
     } catch (_) {}
 
+    if (getAuthToken()) {
+      apiClient
+        .post('/bookings/flights', {
+          pnr,
+          ticketNumber,
+          paymentRef: paymentReceipt?.transactionReference || null,
+          cardLast4: paymentReceipt?.cardLast4 || null,
+          totalAmount: calculatedTotal,
+          currency: newTicket.currency,
+          fareTier: newTicket.fareTier,
+          contactEmail: newTicket.passenger.email,
+          contactPhone: newTicket.passenger.phone,
+          seat: newTicket.seat,
+          ancillaries: newTicket.ancillaries,
+          flight,
+          passengers:
+            Array.isArray(passengerDetails.allPassengers) && passengerDetails.allPassengers.length > 0
+              ? passengerDetails.allPassengers.map((p) => ({
+                  ...p,
+                  seat: newTicket.seat?.code || '12A',
+                }))
+              : [{ ...newTicket.passenger, seat: newTicket.seat?.code || '12A' }],
+          bookedAt: newTicket.bookedAt,
+        })
+        .then((res) => {
+          const saved = res?.ticket;
+          if (saved?.id) {
+            const normalized = normalizeMobileTicket(saved);
+            set((state) => ({
+              bookedTickets: (state.bookedTickets || []).map((t) =>
+                t.id === newTicket.id || t.pnr === pnr ? normalized : t
+              ),
+            }));
+          }
+        })
+        .catch(() => {});
+    }
+
     return {
       success: true,
       pnr,
@@ -150,6 +282,39 @@ export const useBookingStore = create((set, get) => ({
       });
     } catch (_) {}
 
+    if (getAuthToken()) {
+      apiClient
+        .post('/bookings/hotels', {
+          voucherCode: voucherNumber,
+          paymentRef: paymentReceipt?.transactionReference || null,
+          cardLast4: paymentReceipt?.cardLast4 || null,
+          checkIn,
+          checkOut,
+          nights,
+          rooms,
+          guests: Number(guestDetails.guests || 2),
+          guestName: newStay.guest.fullName,
+          contactEmail: newStay.guest.email,
+          contactPhone: newStay.guest.phone,
+          totalAmount: totalPrice,
+          currency: newStay.currency,
+          hotel,
+          bookedAt: newStay.bookedAt,
+        })
+        .then((res) => {
+          const saved = res?.stay;
+          if (saved?.id) {
+            const normalized = normalizeMobileHotel(saved);
+            set((state) => ({
+              bookedHotels: (state.bookedHotels || []).map((h) =>
+                h.id === newStay.id || h.voucherNumber === voucherNumber ? normalized : h
+              ),
+            }));
+          }
+        })
+        .catch(() => {});
+    }
+
     return {
       success: true,
       voucherNumber,
@@ -158,6 +323,7 @@ export const useBookingStore = create((set, get) => ({
   },
 
   refundTicket: (idOrPnr, refundAmount = 0, reason = 'Traveler requested cancellation via Duffel API') => {
+    const matched = (get().bookedTickets || []).find((t) => t.id === idOrPnr || t.pnr === idOrPnr);
     set((state) => ({
       bookedTickets: (state.bookedTickets || []).map((t) => {
         if (t.id === idOrPnr || t.pnr === idOrPnr) {
@@ -172,6 +338,11 @@ export const useBookingStore = create((set, get) => ({
         return t;
       }),
     }));
+    if (getAuthToken() && matched?.id && !String(matched.id).startsWith('tkt-')) {
+      apiClient
+        .patch(`/bookings/${encodeURIComponent(matched.id)}/status`, { status: 'REFUNDED' })
+        .catch(() => {});
+    }
     try {
       useNotificationStore.getState()?.createNotification?.({
         type: 'FLIGHT',

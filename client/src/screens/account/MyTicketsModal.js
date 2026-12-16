@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -72,6 +72,7 @@ export default function MyTicketsModal({ visible, onClose }) {
   const { mode } = useThemeStore();
   const isDark = mode === 'dark';
   const storeTickets = useBookingStore((state) => state.bookedTickets);
+  const fetchBookings = useBookingStore((state) => state.fetchBookings);
   const bookedTickets = Array.isArray(storeTickets)
     ? storeTickets
     : Array.isArray(storeTickets?.bookedTickets)
@@ -83,6 +84,12 @@ export default function MyTicketsModal({ visible, onClose }) {
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [isBoardingPassOpen, setIsBoardingPassOpen] = useState(false);
   const [isSupportOpen, setIsSupportOpen] = useState(false);
+
+  useEffect(() => {
+    if (visible && typeof fetchBookings === 'function') {
+      fetchBookings();
+    }
+  }, [visible]);
 
   if (!visible) return null;
 
