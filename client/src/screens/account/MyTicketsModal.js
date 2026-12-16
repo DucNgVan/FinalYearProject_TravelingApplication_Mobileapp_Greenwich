@@ -268,11 +268,18 @@ export default function MyTicketsModal({ visible, onClose }) {
                   <View style={styles.bpHeaderNotchDivider} />
 
                   <View style={styles.bpHeaderRight}>
-                    <Text style={styles.bpDateHeaderText}>{dateHeader}</Text>
+                    <Text
+                      style={styles.bpDateHeaderText}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.78}
+                    >
+                      {dateHeader}
+                    </Text>
                   </View>
                 </View>
 
-                {/* 2. Perforated Ticket Body (Main ~70% + Perforation Line + Stub ~30%) */}
+                {/* 2. Perforated Ticket Body (Main ~72% + Perforation Line + Stub ~28%) */}
                 <View style={[styles.bpBodyRow, { backgroundColor: cardBg }]}>
                   {/* Main Left Section */}
                   <View testID="flight-ticket-main" style={styles.bpMainBody}>
@@ -280,7 +287,14 @@ export default function MyTicketsModal({ visible, onClose }) {
                     <View style={styles.routeRow}>
                       <View style={styles.stationCol}>
                         <Text style={[styles.fieldLabel, { color: textMuted }]}>FROM</Text>
-                        <Text style={[styles.airportCode, { color: textColor }]}>{originCode}</Text>
+                        <Text
+                          style={[styles.airportCode, { color: textColor }]}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.78}
+                        >
+                          {originCode}
+                        </Text>
                         <Text style={[styles.cityName, { color: textMuted }]} numberOfLines={1}>
                           {originCity}
                         </Text>
@@ -288,7 +302,9 @@ export default function MyTicketsModal({ visible, onClose }) {
                       </View>
 
                       <View style={styles.trajectoryCol}>
-                        <Text style={[styles.durationText, { color: textMuted }]}>{durationText}</Text>
+                        <Text style={[styles.durationText, { color: textMuted }]} numberOfLines={1}>
+                          {durationText}
+                        </Text>
                         <View style={styles.arcLineContainer}>
                           <View style={[styles.arcDashedLine, { borderColor: isDark ? '#475569' : '#CBD5E1' }]} />
                           <View style={[styles.planeIconWrapper, { backgroundColor: cardBg }]}>
@@ -299,7 +315,14 @@ export default function MyTicketsModal({ visible, onClose }) {
 
                       <View style={[styles.stationCol, { alignItems: 'flex-end' }]}>
                         <Text style={[styles.fieldLabel, { color: textMuted }]}>TO</Text>
-                        <Text style={[styles.airportCode, { color: textColor }]}>{destCode}</Text>
+                        <Text
+                          style={[styles.airportCode, { color: textColor }]}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.78}
+                        >
+                          {destCode}
+                        </Text>
                         <Text style={[styles.cityName, { color: textMuted, textAlign: 'right' }]} numberOfLines={1}>
                           {destCity}
                         </Text>
@@ -608,7 +631,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.12)',
   },
   bpHeaderRight: {
-    width: 108,
+    width: '28%',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 6,
@@ -626,7 +649,8 @@ const styles = StyleSheet.create({
   },
   bpMainBody: {
     flex: 1,
-    paddingHorizontal: 14,
+    minWidth: 0,
+    paddingHorizontal: 12,
     paddingTop: 14,
     paddingBottom: 12,
   },
@@ -635,9 +659,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 12,
+    gap: 4,
   },
   stationCol: {
-    minWidth: 66,
+    flex: 1,
+    minWidth: 0,
   },
   fieldLabel: {
     fontSize: 9,
@@ -655,7 +681,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     marginTop: 1,
-    maxWidth: 88,
+    width: '100%',
   },
   timeText: {
     fontSize: 12,
@@ -663,7 +689,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   trajectoryCol: {
-    flex: 1,
+    flex: 0.85,
+    minWidth: 48,
     alignItems: 'center',
     paddingHorizontal: 4,
   },
@@ -721,7 +748,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     bottom: 0,
-    right: 100,
+    right: '28%',
+    marginRight: -8,
     width: 16,
     alignItems: 'center',
     justifyContent: 'center',
@@ -753,7 +781,7 @@ const styles = StyleSheet.create({
     zIndex: 6,
   },
   stubBody: {
-    width: 108,
+    width: '28%',
     paddingHorizontal: 6,
     paddingTop: 14,
     paddingBottom: 12,

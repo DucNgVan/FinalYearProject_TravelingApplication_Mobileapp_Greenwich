@@ -46,11 +46,13 @@ export default function HotelCard({ hotel, onSelect, testID }) {
     >
       {/* Top Header Strip matching User Image 1 */}
       <View testID="hotel-top-header-strip" style={styles.topHeaderStrip}>
-        <Text style={styles.topHeaderType}>
+        <Text style={styles.topHeaderType} numberOfLines={1}>
           {hotelType} • {starCount} Stars ★
         </Text>
         <View style={styles.topHeaderScoreBadge}>
-          <Text style={styles.topHeaderScoreText}>{Number(ratingScore).toFixed(1)} Excellent</Text>
+          <Text style={styles.topHeaderScoreText} numberOfLines={1}>
+            {Number(ratingScore).toFixed(1)} Excellent
+          </Text>
         </View>
       </View>
 
@@ -99,11 +101,16 @@ export default function HotelCard({ hotel, onSelect, testID }) {
         </View>
 
         <View style={styles.footerRow}>
-          <View>
-            <Text style={[styles.pricePerNightText, { color: themeColors.textMuted }]}>
+          <View style={styles.footerPriceCol}>
+            <Text style={[styles.pricePerNightText, { color: themeColors.textMuted }]} numberOfLines={1}>
               {formatCurrency(priceNight)} / night
             </Text>
-            <Text style={styles.totalPriceText}>
+            <Text
+              style={styles.totalPriceText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.78}
+            >
               {formatCurrency(totalPrice)} <Text style={{ fontSize: 13, fontWeight: '500', color: themeColors.textMuted }}>total</Text>
             </Text>
           </View>
@@ -150,6 +157,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   topHeaderType: {
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     color: '#FACC15',
     fontWeight: '800',
     fontSize: 12,
@@ -333,8 +343,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
     marginTop: 4,
     paddingTop: 4,
+  },
+  footerPriceCol: {
+    flex: 1,
+    minWidth: 0,
   },
   pricePerNightText: {
     ...typography.body,
@@ -354,11 +369,12 @@ const styles = StyleSheet.create({
   },
   bookBtn: {
     borderRadius: 14,
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: 120,
+    minWidth: 108,
+    flexShrink: 0,
   },
   bookBtnText: {
     color: '#FFFFFF',

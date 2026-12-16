@@ -142,7 +142,7 @@ export default function FlightCard({ flight, onSelect, testID }) {
               <Text style={styles.carrierBadgeText}>{carrierCode}</Text>
             </View>
           )}
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.airlineName} numberOfLines={1}>
               {flight.airlineName || flight.airline || 'Garuda Indonesia'}
             </Text>
@@ -162,7 +162,14 @@ export default function FlightCard({ flight, onSelect, testID }) {
         <View style={styles.headerNotchDivider} />
 
         <View testID="ticket-header-date" style={styles.headerRight}>
-          <Text style={styles.dateHeaderText}>{formattedDate}</Text>
+          <Text
+            style={styles.dateHeaderText}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.78}
+          >
+            {formattedDate}
+          </Text>
         </View>
       </View>
 
@@ -175,14 +182,21 @@ export default function FlightCard({ flight, onSelect, testID }) {
             {/* Origin */}
             <View style={styles.stationCol}>
               <Text style={styles.fieldLabel}>FROM</Text>
-              <Text style={styles.airportCode}>{flight.origin}</Text>
+              <Text
+                style={styles.airportCode}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
+                {flight.origin}
+              </Text>
               <Text style={styles.cityName} numberOfLines={1}>{originCity}</Text>
               <Text style={styles.timeText}>{depTime}</Text>
             </View>
 
             {/* Trajectory Flight Arc */}
             <View testID="ticket-flight-arc" style={styles.trajectoryCol}>
-              <Text style={styles.durationText}>{durationText}</Text>
+              <Text style={styles.durationText} numberOfLines={1}>{durationText}</Text>
               <View style={styles.arcLineContainer}>
                 <View style={styles.arcSvgCurve} />
                 <View style={styles.planeIconWrapper}>
@@ -202,7 +216,14 @@ export default function FlightCard({ flight, onSelect, testID }) {
             {/* Destination */}
             <View style={styles.stationCol}>
               <Text style={styles.fieldLabel}>TO</Text>
-              <Text style={styles.airportCode}>{flight.destination}</Text>
+              <Text
+                style={styles.airportCode}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
+                {flight.destination}
+              </Text>
               <Text style={styles.cityName} numberOfLines={1}>{destCity}</Text>
               <Text style={styles.timeText}>{arrTime}</Text>
             </View>
@@ -212,15 +233,34 @@ export default function FlightCard({ flight, onSelect, testID }) {
           <View style={styles.infoGridRow}>
             <View style={styles.infoGridCol}>
               <Text style={styles.fieldLabel}>FLIGHT</Text>
-              <Text style={styles.infoGridVal}>{flight.flightNumber || 'GA 159'}</Text>
+              <Text
+                style={styles.infoGridVal}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+              >
+                {flight.flightNumber || 'GA 159'}
+              </Text>
             </View>
             <View style={styles.infoGridCol}>
               <Text style={styles.fieldLabel}>CLASS</Text>
-              <Text style={styles.infoGridVal}>{flight.cabinClass || 'Economy'}</Text>
+              <Text
+                style={styles.infoGridVal}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+              >
+                {flight.cabinClass || 'Economy'}
+              </Text>
             </View>
             <View style={styles.infoGridCol}>
               <Text style={styles.fieldLabel}>SEATS</Text>
-              <Text style={styles.infoGridVal}>
+              <Text
+                style={styles.infoGridVal}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+              >
                 {flight.availableSeats ? `${flight.availableSeats} left` : '30 left'}
               </Text>
             </View>
@@ -250,6 +290,7 @@ export default function FlightCard({ flight, onSelect, testID }) {
               style={[styles.stubPriceText, isVnd && styles.stubPriceTextVnd]}
               numberOfLines={1}
               adjustsFontSizeToFit
+              minimumFontScale={0.72}
             >
               {displayPrice}
             </Text>
@@ -291,7 +332,7 @@ function getStyles(themeColors, isDark) {
       borderColor: borderCol,
       marginHorizontal: 0,
       marginVertical: 8,
-      maxHeight: 240,
+      minHeight: 196,
       overflow: 'hidden',
       shadowColor: '#000',
       shadowOffset: { width: 0, height: 4 },
@@ -307,11 +348,12 @@ function getStyles(themeColors, isDark) {
     },
     headerLeft: {
       flex: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 14,
+      paddingHorizontal: 12,
       paddingVertical: 10,
-      gap: 10,
+      gap: 8,
     },
     carrierLogoImage: {
       width: 26,
@@ -372,7 +414,7 @@ function getStyles(themeColors, isDark) {
       backgroundColor: 'rgba(255, 255, 255, 0.12)',
     },
     headerRight: {
-      width: 108,
+      width: '28%',
       justifyContent: 'center',
       alignItems: 'center',
       paddingHorizontal: 6,
@@ -382,7 +424,7 @@ function getStyles(themeColors, isDark) {
       color: '#F1F5F9',
       fontSize: 11,
       fontWeight: '800',
-      letterSpacing: 0.8,
+      letterSpacing: 0.6,
     },
 
     // Body Row
@@ -393,9 +435,10 @@ function getStyles(themeColors, isDark) {
     },
     mainBody: {
       flex: 1,
-      paddingHorizontal: 14,
-      paddingTop: 14,
-      paddingBottom: 10,
+      minWidth: 0,
+      paddingHorizontal: 12,
+      paddingTop: 12,
+      paddingBottom: 12,
     },
 
     // Route Row
@@ -403,11 +446,13 @@ function getStyles(themeColors, isDark) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 12,
+      marginBottom: 10,
+      gap: 4,
     },
     stationCol: {
+      flex: 1,
+      minWidth: 0,
       alignItems: 'flex-start',
-      minWidth: 64,
     },
     fieldLabel: {
       fontSize: 9,
@@ -428,7 +473,7 @@ function getStyles(themeColors, isDark) {
       fontWeight: '600',
       color: mutedColor,
       marginTop: 1,
-      maxWidth: 80,
+      width: '100%',
     },
     timeText: {
       fontSize: 12,
@@ -439,9 +484,10 @@ function getStyles(themeColors, isDark) {
 
     // Trajectory Arc
     trajectoryCol: {
-      flex: 1,
+      flex: 0.85,
+      minWidth: 52,
       alignItems: 'center',
-      paddingHorizontal: 6,
+      paddingHorizontal: 4,
     },
     durationText: {
       fontSize: 11,
@@ -504,6 +550,8 @@ function getStyles(themeColors, isDark) {
     },
     infoGridCol: {
       flex: 1,
+      minWidth: 0,
+      paddingRight: 4,
     },
     infoGridVal: {
       fontSize: 12,
@@ -520,22 +568,27 @@ function getStyles(themeColors, isDark) {
     },
     baggageText: {
       fontSize: 10,
+      lineHeight: 14,
       color: mutedColor,
       fontWeight: '500',
+      flexShrink: 1,
     },
     baggageTransferText: {
       fontSize: 10,
+      lineHeight: 14,
       color: '#D97706',
       fontWeight: '600',
       marginTop: 2,
+      flexShrink: 1,
     },
 
-    // Perforation Line with Notches
+    // Perforation Line with Notches (aligned dynamically to the 72% / 28% boundary)
     perforationWrapper: {
       position: 'absolute',
       top: 0,
       bottom: 0,
-      right: 100,
+      right: '28%',
+      marginRight: -8,
       width: 16,
       alignItems: 'center',
       justifyContent: 'center',
@@ -570,12 +623,12 @@ function getStyles(themeColors, isDark) {
       zIndex: 6,
     },
 
-    // Right Stub Body
+    // Right Stub Body (28% flexible proportion across all screen widths)
     stubBody: {
-      width: 108,
+      width: '28%',
       paddingHorizontal: 6,
-      paddingTop: 14,
-      paddingBottom: 10,
+      paddingTop: 12,
+      paddingBottom: 12,
       alignItems: 'center',
       justifyContent: 'space-between',
       backgroundColor: isDark ? '#18191E' : '#FAFAFA',
