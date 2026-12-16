@@ -77,6 +77,8 @@ services:
         sync: false
       - key: VNPAY_HASH_SECRET
         sync: false
+      - key: VNPAY_URL
+        value: https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html
       - key: MOMO_PARTNER_CODE
         sync: false
       - key: MOMO_ACCESS_KEY

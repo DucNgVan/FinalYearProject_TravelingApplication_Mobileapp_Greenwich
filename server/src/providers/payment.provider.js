@@ -2,16 +2,70 @@ const crypto = require('crypto');
 
 const ZERO_DECIMAL_CURRENCIES = new Set(['VND', 'JPY', 'KRW']);
 
-function formatVnpDate(date = new Date()) {
+/**
+ * Formats timestamp strictly in Vietnam Time (UTC+7) required by VNPay v2.1.0,
+ * even when backend runs in UTC on Render / Docker.
+ */
+function formatVnpDate(date = new Date(), addMinutes = 0) {
+  const vnTime = new Date(date.getTime() + 7 * 60 * 60 * 1000 + addMinutes * 60 * 1000);
   const pad = (n) => String(n).padStart(2, '0');
   return (
-    date.getFullYear() +
-    pad(date.getMonth() + 1) +
-    pad(date.getDate()) +
-    pad(date.getHours()) +
-    pad(date.getMinutes()) +
-    pad(date.getSeconds())
+    vnTime.getUTCFullYear() +
+    pad(vnTime.getUTCMonth() + 1) +
+    pad(vnTime.getUTCDate()) +
+    pad(vnTime.getUTCHours()) +
+    pad(vnTime.getUTCMinutes()) +
+    pad(vnTime.getUTCSeconds())
   );
+}
+
+function sanitizeVnpOrderInfo(description = 'Nomadix Travel Booking') {
+  const ascii = String(description || 'Nomadix Travel Booking')
+    .replace(/→|->/g, ' to ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9\s\-_.:/()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (ascii || 'Nomadix Travel Booking').slice(0, 200);
+}
+
+function sanitizeVnpIp(rawIp = '') {
+  const candidate = String(rawIp || '').split(',')[0].trim().replace(/^::ffff:/i, '');
+  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(candidate)) {
+    return candidate;
+  }
+  return '127.0.0.1';
+}
+
+function buildVnpaySignData(params = {}) {
+  const sortedKeys = Object.keys(params)
+    .filter(
+      (k) =>
+        k.startsWith('vnp_') &&
+        k !== 'vnp_SecureHash' &&
+        k !== 'vnp_SecureHashType' &&
+        params[k] !== undefined &&
+        params[k] !== null &&
+        String(params[k]) !== ''
+    )
+    .sort();
+  return sortedKeys
+    .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(String(params[k])).replace(/%20/g, '+')}`)
+    .join('&');
+}
+
+function signVnpayParams(params, hashSecret) {
+  const signData = buildVnpaySignData(params);
+  return {
+    signData,
+    secureHash: crypto
+      .createHmac('sha512', String(hashSecret || '').trim())
+      .update(Buffer.from(signData, 'utf-8'))
+      .digest('hex'),
+  };
 }
 
 class PaymentProvider {
@@ -60,11 +114,19 @@ class PaymentProvider {
     currency = 'VND',
     transactionReference,
     description = 'Nomadix Travel Booking',
-    returnUrl = process.env.PAYMENT_RETURN_URL || 'https://nomadix.app/payment/return',
+    returnUrl = null,
     ipAddress = '127.0.0.1',
+    locale = 'vn',
+    bankCode = null,
   }) {
     const method = String(paymentMethod || 'STRIPE').toUpperCase();
     const curr = String(currency || 'VND').toUpperCase();
+    const defaultWebOrigin = String(process.env.WEB_APP_URL || 'https://nomadix-web.onrender.com')
+      .trim()
+      .replace(/\/+$/, '');
+    const resolvedReturnUrl = String(
+      returnUrl || process.env.PAYMENT_RETURN_URL || `${defaultWebOrigin}/payment/return`
+    ).trim();
 
     if ((method === 'STRIPE' || method === 'CREDIT_CARD') && this.isStripeLive()) {
       const stripeAmount = ZERO_DECIMAL_CURRENCIES.has(curr)
@@ -102,31 +164,29 @@ class PaymentProvider {
 
     if (method === 'VNPAY' && this.isVnpayLive()) {
       const baseUrl =
-        process.env.VNPAY_URL || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html';
+        process.env.VNPAY_URL || 'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html';
+      const now = new Date();
+      const vnpLocale = String(locale || '').toLowerCase() === 'en' ? 'en' : 'vn';
       const vnpParams = {
         vnp_Version: '2.1.0',
         vnp_Command: 'pay',
-        vnp_TmnCode: process.env.VNPAY_TMN_CODE,
+        vnp_TmnCode: String(process.env.VNPAY_TMN_CODE).trim(),
         vnp_Amount: String(Math.round(Number(amount) * 100)),
         vnp_CurrCode: 'VND',
         vnp_TxnRef: transactionReference,
-        vnp_OrderInfo: description,
-        vnp_OrderType: 'travel',
-        vnp_Locale: 'vn',
-        vnp_ReturnUrl: returnUrl,
-        vnp_IpAddr: ipAddress,
-        vnp_CreateDate: formatVnpDate(),
+        vnp_OrderInfo: sanitizeVnpOrderInfo(description),
+        vnp_OrderType: 'other',
+        vnp_Locale: vnpLocale,
+        vnp_ReturnUrl: resolvedReturnUrl,
+        vnp_IpAddr: sanitizeVnpIp(ipAddress),
+        vnp_CreateDate: formatVnpDate(now, 0),
+        vnp_ExpireDate: formatVnpDate(now, 15),
       };
+      if (bankCode && String(bankCode).trim()) {
+        vnpParams.vnp_BankCode = String(bankCode).trim().toUpperCase();
+      }
 
-      const sortedKeys = Object.keys(vnpParams).sort();
-      const signData = sortedKeys
-        .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(vnpParams[k]).replace(/%20/g, '+')}`)
-        .join('&');
-
-      const secureHash = crypto
-        .createHmac('sha512', process.env.VNPAY_HASH_SECRET)
-        .update(Buffer.from(signData, 'utf-8'))
-        .digest('hex');
+      const { signData, secureHash } = signVnpayParams(vnpParams, process.env.VNPAY_HASH_SECRET);
 
       return {
         providerMode: 'LIVE',
@@ -155,7 +215,7 @@ class PaymentProvider {
         `orderId=${transactionReference}`,
         `orderInfo=${description}`,
         `partnerCode=${partnerCode}`,
-        `redirectUrl=${returnUrl}`,
+        `redirectUrl=${resolvedReturnUrl}`,
         `requestId=${transactionReference}`,
         `requestType=${requestType}`,
       ].join('&');
@@ -175,7 +235,7 @@ class PaymentProvider {
           amount: momoAmount,
           orderId: transactionReference,
           orderInfo: description,
-          redirectUrl: returnUrl,
+          redirectUrl: resolvedReturnUrl,
           ipnUrl,
           extraData,
           requestType,
@@ -208,6 +268,18 @@ class PaymentProvider {
           ? `https://pay.nomadix.app/gateway/${method.toLowerCase()}/${transactionReference}`
           : null,
     };
+  }
+
+  verifyVnpayParams(queryParams = {}) {
+    const secret = String(process.env.VNPAY_HASH_SECRET || '').trim();
+    const receivedHash = String(queryParams.vnp_SecureHash || '').trim().toLowerCase();
+    if (!secret || !receivedHash) return false;
+
+    const { secureHash } = signVnpayParams(queryParams, secret);
+    const sigBuf = Buffer.from(receivedHash, 'utf8');
+    const expBuf = Buffer.from(secureHash.toLowerCase(), 'utf8');
+    if (sigBuf.length !== expBuf.length) return false;
+    return crypto.timingSafeEqual(sigBuf, expBuf);
   }
 
   verifyWebhookSignature({ provider = 'STRIPE', payload, signature }) {

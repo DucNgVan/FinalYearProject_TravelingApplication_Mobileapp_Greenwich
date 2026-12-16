@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -15,7 +15,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { UnifiedHotel, useBookingStore } from '../../stores/booking.store';
-import { usePaymentStore } from '../../stores/payment.store';
+import { usePaymentStore, PENDING_VNPAY_BOOKING_KEY } from '../../stores/payment.store';
 import { useAuthStore } from '../../stores/auth.store';
 import { formatVND } from '../../utils/format';
 
@@ -115,7 +115,11 @@ export default function HotelsPage() {
     fetchHotelReviews,
     recordBookedHotel,
   } = useBookingStore();
-  const { cards, processCheckoutPayment, isProcessing } = usePaymentStore();
+  const { cards, fetchCards, processCheckoutPayment, isProcessing } = usePaymentStore();
+
+  useEffect(() => {
+    fetchCards?.().catch(() => {});
+  }, [fetchCards]);
 
   const [cityQuery, setCityQuery] = useState('Da Nang');
   const [checkIn, setCheckIn] = useState(() => {
@@ -140,6 +144,8 @@ export default function HotelsPage() {
   const [reviews, setReviews] = useState<{ author?: string; score?: number; comment?: string }[]>([]);
   const [roomTier, setRoomTier] = useState('DELUXE');
   const [guestName, setGuestName] = useState(authUser?.fullName || '');
+  const [paymentMethod, setPaymentMethod] = useState<'STRIPE' | 'VNPAY'>('STRIPE');
+  const [hotelPayError, setHotelPayError] = useState<string | null>(null);
   const [confirmedVoucher, setConfirmedVoucher] = useState<string | null>(null);
 
   const nights = Math.max(
@@ -200,32 +206,52 @@ export default function HotelsPage() {
 
   const handleConfirmHotelPay = async () => {
     if (!selectedHotel) return;
+    setHotelPayError(null);
     const defaultCard = cards.find((c) => c.isDefault) || cards[0];
-    const payRes = await processCheckoutPayment({
-      bookingType: 'HOTEL',
-      amount: computedStayTotal,
-      currency: selectedHotel.currency || 'VND',
-      paymentMethod: 'STRIPE',
-      cardLast4: defaultCard?.last4,
-      description: `${selectedHotel.name} (${nights} nights)`,
-    });
+    try {
+      const payRes = await processCheckoutPayment({
+        bookingType: 'HOTEL',
+        amount: computedStayTotal,
+        currency: selectedHotel.currency || 'VND',
+        paymentMethod,
+        cardLast4: paymentMethod === 'VNPAY' ? undefined : defaultCard?.last4,
+        description: `${selectedHotel.name} (${nights} nights)`,
+      });
 
-    const voucherCode = `NX-HTL-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-    recordBookedHotel({
-      id: `htl-bk-${Date.now()}`,
-      voucherCode,
-      hotel: selectedHotel,
-      checkIn,
-      checkOut,
-      guests,
-      rooms,
-      guestName: guestName || authUser?.fullName || 'Traveler',
-      totalAmount: computedStayTotal,
-      paymentRef: payRes.transactionReference,
-      cardLast4: defaultCard?.last4,
-      bookedAt: new Date().toISOString(),
-    });
-    setConfirmedVoucher(voucherCode);
+      const voucherCode = `NX-HTL-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const hotelDraft = {
+        id: `htl-bk-${Date.now()}`,
+        voucherCode,
+        hotel: selectedHotel,
+        checkIn,
+        checkOut,
+        guests,
+        rooms,
+        guestName: guestName || authUser?.fullName || 'Traveler',
+        totalAmount: computedStayTotal,
+        paymentRef: payRes.transactionReference,
+        cardLast4: paymentMethod === 'VNPAY' ? undefined : defaultCard?.last4,
+        bookedAt: new Date().toISOString(),
+      };
+
+      if (payRes.status === 'REDIRECT_REQUIRED' && payRes.checkoutUrl) {
+        try {
+          sessionStorage.setItem(
+            PENDING_VNPAY_BOOKING_KEY,
+            JSON.stringify({ kind: 'HOTEL', payload: hotelDraft })
+          );
+        } catch {
+          // ignore
+        }
+        window.location.assign(payRes.checkoutUrl);
+        return;
+      }
+
+      recordBookedHotel(hotelDraft);
+      setConfirmedVoucher(voucherCode);
+    } catch (err: unknown) {
+      setHotelPayError((err as Error)?.message || 'Payment failed. Please try again.');
+    }
   };
 
   return (
@@ -775,6 +801,46 @@ export default function HotelsPage() {
                   />
                 </div>
 
+                <div className="space-y-2">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                    Payment Method
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('STRIPE')}
+                      className={`py-2.5 px-3 rounded-xl text-xs font-extrabold border transition ${
+                        paymentMethod === 'STRIPE'
+                          ? 'border-[#0B7A75] bg-emerald-50/50 dark:bg-emerald-950/30 text-[#0B7A75]'
+                          : 'border-[#E3E6E0] dark:border-[#2A2D35]'
+                      }`}
+                    >
+                      Saved Card / Stripe
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('VNPAY')}
+                      className={`py-2.5 px-3 rounded-xl text-xs font-extrabold border transition ${
+                        paymentMethod === 'VNPAY'
+                          ? 'border-[#0B7A75] bg-emerald-50/50 dark:bg-emerald-950/30 text-[#0B7A75]'
+                          : 'border-[#E3E6E0] dark:border-[#2A2D35]'
+                      }`}
+                    >
+                      VNPay (ATM · Visa · QR)
+                    </button>
+                  </div>
+                  {paymentMethod === 'VNPAY' && (
+                    <p className="text-[11px] text-slate-500">
+                      Redirects to VNPay Sandbox (NCB ATM / Visa / Mastercard / QR) and confirms your stay voucher automatically on return.
+                    </p>
+                  )}
+                  {hotelPayError && (
+                    <p className="text-xs font-bold text-red-600 dark:text-red-400">
+                      {hotelPayError}
+                    </p>
+                  )}
+                </div>
+
                 <div className="pt-3 border-t border-[#E3E6E0] dark:border-[#2A2D35] flex items-center justify-between">
                   <div>
                     <div className="text-[11px] text-slate-500">Total Stay ({nights} nights)</div>
@@ -790,7 +856,13 @@ export default function HotelsPage() {
                     className="px-5 h-10 rounded-xl bg-[#0B7A75] hover:bg-[#096460] text-white text-xs font-extrabold inline-flex items-center gap-1.5"
                   >
                     <CreditCard className="w-4 h-4" />
-                    <span>{isProcessing ? 'Processing...' : 'Confirm & Issue Voucher'}</span>
+                    <span>
+                      {isProcessing
+                        ? 'Processing...'
+                        : paymentMethod === 'VNPAY'
+                        ? 'Pay with VNPay'
+                        : 'Confirm & Issue Voucher'}
+                    </span>
                   </button>
                 </div>
               </>

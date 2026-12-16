@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { usePaymentStore } from '../../stores/payment.store';
+import { usePaymentStore, isValidLuhnCard } from '../../stores/payment.store';
 import { useThemeStore } from '../../stores/theme.store';
 import { REDESIGN_THEME } from '../../theme/designTokens';
 import {
@@ -31,17 +31,28 @@ const PaymentCardsModal = ({ visible, onClose }) => {
     formatCardNumber,
     formatExpiry,
     detectCardBrand,
+    fetchCards,
     addCard,
+    syncAddCard,
     setDefaultCard,
+    syncSetDefaultCard,
     removeCard,
+    syncRemoveCard,
   } = usePaymentStore();
 
   const [isAddingCard, setIsAddingCard] = useState(false);
+  const [isSavingCard, setIsSavingCard] = useState(false);
   const [newCardNumber, setNewCardNumber] = useState('');
   const [newCardHolder, setNewCardHolder] = useState('');
   const [newExpiry, setNewExpiry] = useState('');
   const [newCvv, setNewCvv] = useState('');
   const [makeDefault, setMakeDefault] = useState(true);
+
+  useEffect(() => {
+    if (visible && typeof fetchCards === 'function') {
+      fetchCards();
+    }
+  }, [visible]);
 
   if (!visible) return null;
 
@@ -55,10 +66,10 @@ const PaymentCardsModal = ({ visible, onClose }) => {
     setNewExpiry(formatExpiry(text));
   };
 
-  const handleSaveCard = () => {
+  const handleSaveCard = async () => {
     const cleanNum = newCardNumber.replace(/\D/g, '');
-    if (cleanNum.length < 15) {
-      Alert.alert('Invalid Card', 'Please enter a valid 16-digit card number.');
+    if (cleanNum.length < 13 || !isValidLuhnCard(cleanNum)) {
+      Alert.alert('Invalid Card', 'Please enter a valid card number (Luhn check failed).');
       return;
     }
     if (!newCardHolder.trim()) {
@@ -74,29 +85,53 @@ const PaymentCardsModal = ({ visible, onClose }) => {
       return;
     }
 
-    addCard({
-      cardNumber: newCardNumber,
-      cardHolder: newCardHolder,
-      expiryDate: newExpiry,
-      cvv: newCvv,
-      isDefault: makeDefault,
-    });
+    setIsSavingCard(true);
+    try {
+      if (typeof syncAddCard === 'function') {
+        await syncAddCard({
+          cardNumber: newCardNumber,
+          cardHolder: newCardHolder,
+          expiryDate: newExpiry,
+          isDefault: makeDefault,
+        });
+      } else {
+        addCard({
+          cardNumber: newCardNumber,
+          cardHolder: newCardHolder,
+          expiryDate: newExpiry,
+          cvv: newCvv,
+          isDefault: makeDefault,
+        });
+      }
 
-    // Reset & close form
-    setNewCardNumber('');
-    setNewCardHolder('');
-    setNewExpiry('');
-    setNewCvv('');
-    setIsAddingCard(false);
+      // Reset & close form
+      setNewCardNumber('');
+      setNewCardHolder('');
+      setNewExpiry('');
+      setNewCvv('');
+      setIsAddingCard(false);
+    } catch (err) {
+      Alert.alert('Card Error', err?.message || 'Unable to save this payment card.');
+    } finally {
+      setIsSavingCard(false);
+    }
   };
 
-  const handleRemoveActiveCard = () => {
+  const handleRemoveActiveCard = async () => {
     if (!activeCard) return;
     if (cards.length <= 1) {
       Alert.alert('Cannot Remove', 'You must have at least one card on file.');
       return;
     }
-    removeCard(activeCard.id);
+    try {
+      if (typeof syncRemoveCard === 'function') {
+        await syncRemoveCard(activeCard.id);
+      } else {
+        removeCard(activeCard.id);
+      }
+    } catch (err) {
+      Alert.alert('Remove Failed', err?.message || 'Unable to remove this card.');
+    }
   };
 
   const detectedBrand = detectCardBrand(newCardNumber);
@@ -196,7 +231,14 @@ const PaymentCardsModal = ({ visible, onClose }) => {
                     styles.switchTrack,
                     { backgroundColor: activeCard?.isDefault ? (REDESIGN_THEME.teal || '#0B7A75') : '#CBD5E1' },
                   ]}
-                  onPress={() => activeCard && setDefaultCard(activeCard.id)}
+                  onPress={() => {
+                    if (!activeCard) return;
+                    if (typeof syncSetDefaultCard === 'function') {
+                      syncSetDefaultCard(activeCard.id);
+                    } else {
+                      setDefaultCard(activeCard.id);
+                    }
+                  }}
                 >
                   <View
                     style={[
@@ -281,7 +323,7 @@ const PaymentCardsModal = ({ visible, onClose }) => {
                 value={newCardNumber}
                 onChangeText={handleCardNumberChange}
                 keyboardType="numeric"
-                maxLength={19}
+                maxLength={23}
               />
             </View>
 

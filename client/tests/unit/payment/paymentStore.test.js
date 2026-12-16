@@ -104,4 +104,111 @@ describe('TDD RED Phase: Payment Cards Store & Card Validation', () => {
     expect(result.current.cards.length).toBe(1);
     expect(result.current.cards.find(c => c.id === addedId)).toBeUndefined();
   });
+
+  test('RED-CARD-MOB-01: fetchCards syncs from GET /payments/cards and addCard persists via POST /payments/cards without transmitting CVV', async () => {
+    const apiClient = require('../../../src/api/client').default;
+    const { setAuthToken, clearAuthToken } = require('../../../src/api/client');
+    const getSpy = jest.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      cards: [
+        {
+          id: 'db-card-1',
+          paymentToken: 'tok_nx_abc',
+          brand: 'VISA',
+          last4: '4242',
+          holderName: 'NGUYEN VAN DUC',
+          expiryDate: '12/29',
+          isDefault: true,
+        },
+      ],
+    });
+    const postSpy = jest.spyOn(apiClient, 'post').mockResolvedValueOnce({
+      card: {
+        id: 'db-card-2',
+        paymentToken: 'tok_nx_def',
+        brand: 'MASTERCARD',
+        last4: '4444',
+        holderName: 'NGUYEN VAN DUC',
+        expiryDate: '08/30',
+        isDefault: false,
+      },
+    });
+
+    setAuthToken('jwt-mobile-pay-test');
+    try {
+      const fetched = await usePaymentStore.getState().fetchCards();
+      expect(getSpy).toHaveBeenCalledWith('/payments/cards');
+      expect(fetched).toHaveLength(1);
+      expect(usePaymentStore.getState().cards[0].id).toBe('db-card-1');
+
+      await usePaymentStore.getState().syncAddCard({
+        cardNumber: '5555 5555 5555 4444',
+        cardHolder: 'NGUYEN VAN DUC',
+        expiryDate: '08/30',
+        cvv: '777',
+      });
+
+      expect(postSpy).toHaveBeenCalledWith(
+        '/payments/cards',
+        expect.not.objectContaining({ cvv: expect.anything() })
+      );
+      expect(usePaymentStore.getState().cards.some((c) => c.id === 'db-card-2')).toBe(true);
+    } finally {
+      clearAuthToken();
+      getSpy.mockRestore();
+      postSpy.mockRestore();
+    }
+  });
+
+  test('RED-VNPAY-MOB-01: processCheckoutPayment(VNPAY) opens live VNPay Hosted Page in WebBrowser and verifies signed return params', async () => {
+    const apiClient = require('../../../src/api/client').default;
+    const WebBrowser = require('expo-web-browser');
+
+    const postSpy = jest
+      .spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        paymentIntent: {
+          transactionReference: 'NX-PAY-VNP-MOB-1',
+          providerMode: 'LIVE',
+          checkoutUrl: 'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html?vnp_TxnRef=NX-PAY-VNP-MOB-1',
+        },
+      })
+      .mockResolvedValueOnce({
+        receipt: {
+          transactionReference: 'NX-PAY-VNP-MOB-1',
+          status: 'SUCCESS',
+          paymentMethod: 'VNPAY',
+        },
+      });
+
+    WebBrowser.openAuthSessionAsync.mockResolvedValueOnce({
+      type: 'success',
+      url: 'nomadix://payment-return?vnp_TxnRef=NX-PAY-VNP-MOB-1&vnp_ResponseCode=00&vnp_SecureHash=validhash123',
+    });
+
+    try {
+      const receipt = await usePaymentStore.getState().processCheckoutPayment({
+        bookingType: 'FLIGHT',
+        amount: 1500000,
+        currency: 'VND',
+        paymentMethod: 'VNPAY',
+        description: 'Flight SGN DAD',
+      });
+
+      expect(WebBrowser.openAuthSessionAsync).toHaveBeenCalledWith(
+        expect.stringContaining('sandbox.vnpaytest.vn'),
+        'nomadix://payment-return'
+      );
+      expect(postSpy).toHaveBeenCalledWith(
+        '/payments/vnpay/verify-return',
+        expect.objectContaining({
+          vnp_TxnRef: 'NX-PAY-VNP-MOB-1',
+          vnp_ResponseCode: '00',
+          vnp_SecureHash: 'validhash123',
+        })
+      );
+      expect(receipt.status).toBe('SUCCESS');
+    } finally {
+      postSpy.mockRestore();
+    }
+  });
 });

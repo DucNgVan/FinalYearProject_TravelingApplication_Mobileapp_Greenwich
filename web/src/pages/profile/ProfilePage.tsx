@@ -19,7 +19,7 @@ import {
 import { useAuthStore } from '../../stores/auth.store';
 import { useGamificationStore } from '../../stores/gamification.store';
 import { useBookingStore } from '../../stores/booking.store';
-import { usePaymentStore } from '../../stores/payment.store';
+import { usePaymentStore, isValidLuhnCard } from '../../stores/payment.store';
 import { useCurrencyStore } from '../../stores/currency.store';
 import { useThemeStore } from '../../stores/theme.store';
 import { formatVND, getInitials, getLevelFrameSpec } from '../../utils/format';
@@ -41,7 +41,16 @@ export default function ProfilePage() {
     fetchProfile,
   } = useGamificationStore();
   const { bookedTickets, bookedHotels } = useBookingStore();
-  const { cards, addCard, removeCard, setDefaultCard } = usePaymentStore();
+  const {
+    cards,
+    fetchCards,
+    addCard,
+    syncAddCard,
+    removeCard,
+    syncRemoveCard,
+    setDefaultCard,
+    syncSetDefaultCard,
+  } = usePaymentStore();
   const { rates, fetchRates } = useCurrencyStore();
   const { mode: theme, toggleTheme } = useThemeStore();
 
@@ -62,9 +71,13 @@ export default function ProfilePage() {
   const [avatarUploading, setAvatarUploading] = useState(false);
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Add Card state
+  // Add Card state (CVV is validated locally only — never sent to server per PCI-DSS)
   const [cardNum, setCardNum] = useState('');
   const [cardHolder, setCardHolder] = useState(user?.fullName || '');
+  const [cardExpiry, setCardExpiry] = useState('');
+  const [cardCvv, setCardCvv] = useState('');
+  const [cardError, setCardError] = useState<string | null>(null);
+  const [cardSaving, setCardSaving] = useState(false);
 
   // Currency Converter state
   const [convAmount, setConvAmount] = useState('100');
@@ -75,9 +88,12 @@ export default function ProfilePage() {
     if (typeof fetchCurrentUser === 'function') {
       fetchCurrentUser();
     }
+    if (typeof fetchCards === 'function') {
+      fetchCards();
+    }
     fetchProfile();
     fetchRates();
-  }, [user?.id, fetchCurrentUser, fetchProfile, fetchRates]);
+  }, [user?.id, fetchCurrentUser, fetchCards, fetchProfile, fetchRates]);
 
   useEffect(() => {
     setFullName(user?.fullName || '');
@@ -389,14 +405,21 @@ export default function ProfilePage() {
                       <div className="text-xs font-extrabold">
                         {c.brand} •••• {c.last4}
                       </div>
-                      <div className="text-[11px] text-slate-500">{c.holderName}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {c.holderName}
+                        {c.expiry ? ` · Exp ${c.expiry}` : ''}
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     {!c.isDefault && (
                       <button
                         type="button"
-                        onClick={() => setDefaultCard(c.id)}
+                        onClick={() =>
+                          typeof syncSetDefaultCard === 'function'
+                            ? syncSetDefaultCard(c.id)
+                            : setDefaultCard(c.id)
+                        }
                         className="text-[11px] font-bold text-[#0B7A75]"
                       >
                         Set Default
@@ -405,7 +428,11 @@ export default function ProfilePage() {
                     <button
                       type="button"
                       aria-label="Remove card"
-                      onClick={() => removeCard(c.id)}
+                      onClick={() =>
+                        typeof syncRemoveCard === 'function'
+                          ? syncRemoveCard(c.id)
+                          : removeCard(c.id)
+                      }
                       className="p-1.5 text-slate-400 hover:text-red-600"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -413,33 +440,96 @@ export default function ProfilePage() {
                   </div>
                 </div>
               ))}
-              <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[#E3E6E0] dark:border-[#2A2D35]">
+              {cardError && (
+                <div className="text-xs font-bold text-red-600 dark:text-red-400">{cardError}</div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#E3E6E0] dark:border-[#2A2D35]">
                 <input
                   type="text"
                   value={cardNum}
-                  onChange={(e) => setCardNum(e.target.value)}
-                  placeholder="Card number (16 digits)"
-                  className="flex-1 h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs"
+                  onChange={(e) => {
+                    setCardNum(e.target.value);
+                    setCardError(null);
+                  }}
+                  placeholder="Card number (13-19 digits)"
+                  className="h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs"
                 />
                 <input
                   type="text"
                   value={cardHolder}
                   onChange={(e) => setCardHolder(e.target.value)}
                   placeholder="Cardholder Name"
-                  className="flex-1 h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs"
+                  className="h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs"
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!cardNum.trim()) return;
-                    addCard({ number: cardNum, holderName: cardHolder || user?.fullName || 'TRAVELER' });
-                    setCardNum('');
-                  }}
-                  className="h-10 px-4 rounded-xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] text-xs font-extrabold inline-flex items-center gap-1"
-                >
-                  <Plus className="w-4 h-4" /> Add Card
-                </button>
+                <input
+                  type="text"
+                  value={cardExpiry}
+                  onChange={(e) => setCardExpiry(e.target.value)}
+                  placeholder="Expiry (MM/YY)"
+                  maxLength={5}
+                  className="h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs"
+                />
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={cardCvv}
+                    onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="CVV (local check)"
+                    maxLength={4}
+                    className="flex-1 h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={cardSaving}
+                    onClick={async () => {
+                      const cleanNum = cardNum.replace(/\D/g, '');
+                      if (!cleanNum || !isValidLuhnCard(cleanNum)) {
+                        setCardError('Please enter a valid card number (Luhn check failed).');
+                        return;
+                      }
+                      const exp = cardExpiry.trim() || '12/29';
+                      if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(exp)) {
+                        setCardError('Expiry must be in MM/YY format.');
+                        return;
+                      }
+                      if (cardCvv && (cardCvv.length < 3 || cardCvv.length > 4)) {
+                        setCardError('CVV must be 3 or 4 digits.');
+                        return;
+                      }
+                      setCardError(null);
+                      setCardSaving(true);
+                      try {
+                        if (typeof syncAddCard === 'function') {
+                          await syncAddCard({
+                            number: cardNum,
+                            holderName: cardHolder || user?.fullName || 'TRAVELER',
+                            expiry: exp,
+                          });
+                        } else {
+                          addCard({
+                            number: cardNum,
+                            holderName: cardHolder || user?.fullName || 'TRAVELER',
+                            expiry: exp,
+                          });
+                        }
+                        setCardNum('');
+                        setCardExpiry('');
+                        setCardCvv('');
+                      } catch (err: unknown) {
+                        setCardError((err as Error)?.message || 'Unable to save payment card.');
+                      } finally {
+                        setCardSaving(false);
+                      }
+                    }}
+                    className="h-10 px-4 rounded-xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] text-xs font-extrabold inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Plus className="w-4 h-4" /> {cardSaving ? 'Saving...' : 'Add Card'}
+                  </button>
+                </div>
               </div>
+              <p className="text-[11px] text-slate-500">
+                PCI-DSS Tokenized Vault: only card brand, last 4 digits, and token are stored. CVV is never transmitted or saved.
+              </p>
             </div>
           )}
 

@@ -1,13 +1,82 @@
 import { create } from 'zustand';
-import apiClient from '../api/client';
+import * as WebBrowser from 'expo-web-browser';
+import apiClient, { getAuthToken } from '../api/client';
+
+const DEFAULT_WEB_PAYMENT_RETURN_URL = 'https://nomadix-web.onrender.com/payment/return';
+const MOBILE_PAYMENT_RETURN_SCHEME = 'nomadix://payment-return';
+
+function normalizeCardFromServer(card = {}) {
+  const brand = String(card.brand || 'VISA').toUpperCase();
+  const last4 = String(card.last4 || card.rawNumber || '0000').slice(-4);
+  const holder = String(card.holderName || card.cardHolder || 'GUEST TRAVELER').toUpperCase().trim();
+  const expiry = card.expiryDate || card.expiry || '12/29';
+  return {
+    id: card.id,
+    paymentToken: card.paymentToken || null,
+    cardNumber: card.cardNumber || `•••• •••• •••• ${last4}`,
+    last4,
+    rawNumber: last4,
+    cardHolder: holder,
+    holderName: holder,
+    expiryDate: expiry,
+    cardType: `${brand === 'VISA' ? 'Visa' : brand === 'MASTERCARD' ? 'Mastercard' : brand} · Card`,
+    brand,
+    isDefault: Boolean(card.isDefault),
+    usedFor: 'Flights & hotel bookings',
+    gradient:
+      brand === 'VISA' || brand === 'NAPAS'
+        ? ['#0E1B2C', '#14485A', '#0B7A75']
+        : ['#2D1B4E', '#4E1B3D', '#B83280'],
+  };
+}
+
+function parseQueryParamsFromUrl(url = '') {
+  const result = {};
+  const qIdx = url.indexOf('?');
+  if (qIdx === -1) return result;
+  const query = url.slice(qIdx + 1).split('#')[0];
+  for (const part of query.split('&')) {
+    if (!part) continue;
+    const eqIdx = part.indexOf('=');
+    const rawKey = eqIdx === -1 ? part : part.slice(0, eqIdx);
+    const rawVal = eqIdx === -1 ? '' : part.slice(eqIdx + 1);
+    if (rawKey) {
+      try {
+        result[decodeURIComponent(rawKey)] = decodeURIComponent(rawVal.replace(/\+/g, ' '));
+      } catch {
+        result[rawKey] = rawVal;
+      }
+    }
+  }
+  return result;
+}
+
+export function isValidLuhnCard(cardNumber = '') {
+  const digits = String(cardNumber || '').replace(/\D/g, '');
+  if (digits.length < 13 || digits.length > 19 || /^0+$/.test(digits)) return false;
+  let sum = 0;
+  let shouldDouble = false;
+  for (let i = digits.length - 1; i >= 0; i -= 1) {
+    let d = Number(digits[i]);
+    if (shouldDouble) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+    shouldDouble = !shouldDouble;
+  }
+  return sum % 10 === 0;
+}
 
 /**
- * Payment Cards Store for Nomadix
- * Supports card validation, formatting, brand detection, and default selection
+ * Payment Cards & Checkout Store for Nomadix
+ * Supports PCI-DSS tokenized Supabase sync, Luhn validation, and live VNPay Sandbox Hosted Checkout
  */
 export const usePaymentStore = create((set, get) => ({
   cards: [],
+  transactions: [],
   selectedCardId: null,
+  isLoadingCards: false,
 
   getDefaultCard: () => {
     const { cards } = get();
@@ -24,8 +93,10 @@ export const usePaymentStore = create((set, get) => ({
     return 'GENERIC';
   },
 
+  isValidLuhn: (cardNumber = '') => isValidLuhnCard(cardNumber),
+
   formatCardNumber: (value = '') => {
-    const clean = value.replace(/\D/g, '').slice(0, 16);
+    const clean = value.replace(/\D/g, '').slice(0, 19);
     const parts = [];
     for (let i = 0; i < clean.length; i += 4) {
       parts.push(clean.substring(i, i + 4));
@@ -41,7 +112,27 @@ export const usePaymentStore = create((set, get) => ({
     return clean;
   },
 
-  addCard: ({ cardNumber, cardHolder, expiryDate, cvv, isDefault = false }) => {
+  fetchCards: async () => {
+    if (!getAuthToken()) return get().cards;
+    set({ isLoadingCards: true });
+    try {
+      const res = await apiClient.get('/payments/cards');
+      const rawCards = Array.isArray(res?.cards) ? res.cards : [];
+      const normalized = rawCards.map(normalizeCardFromServer);
+      const def = normalized.find((c) => c.isDefault) || normalized[0] || null;
+      set({
+        cards: normalized,
+        selectedCardId: def?.id || null,
+        isLoadingCards: false,
+      });
+      return normalized;
+    } catch {
+      set({ isLoadingCards: false });
+      return get().cards;
+    }
+  },
+
+  addCard: ({ cardNumber, cardHolder, expiryDate, isDefault = false }) => {
     const cleanNumber = cardNumber.replace(/\D/g, '');
     const last4 = cleanNumber.slice(-4) || '0000';
     const brand = get().detectCardBrand(cardNumber);
@@ -61,9 +152,10 @@ export const usePaymentStore = create((set, get) => ({
       brand,
       isDefault: shouldBeDefault,
       usedFor: 'Flights & hotel bookings',
-      gradient: brand === 'VISA' 
-        ? ['#0E1B2C', '#14485A', '#0B7A75']
-        : ['#2D1B4E', '#4E1B3D', '#B83280'],
+      gradient:
+        brand === 'VISA' || brand === 'NAPAS'
+          ? ['#0E1B2C', '#14485A', '#0B7A75']
+          : ['#2D1B4E', '#4E1B3D', '#B83280'],
     };
 
     set((state) => {
@@ -80,6 +172,30 @@ export const usePaymentStore = create((set, get) => ({
     return newCard;
   },
 
+  syncAddCard: async ({ cardNumber, cardHolder, expiryDate, isDefault = false }) => {
+    // PCI-DSS: CVV is validated locally on screen and NEVER transmitted to backend
+    if (!getAuthToken()) {
+      return get().addCard({ cardNumber, cardHolder, expiryDate, isDefault });
+    }
+    const res = await apiClient.post('/payments/cards', {
+      cardNumber,
+      holderName: cardHolder,
+      expiryDate,
+      isDefault,
+    });
+    const saved = normalizeCardFromServer(res?.card || res);
+    set((state) => {
+      const base = saved.isDefault
+        ? state.cards.map((c) => ({ ...c, isDefault: false }))
+        : state.cards;
+      return {
+        cards: [...base, saved],
+        selectedCardId: saved.isDefault ? saved.id : state.selectedCardId,
+      };
+    });
+    return saved;
+  },
+
   setDefaultCard: (id) => {
     set((state) => ({
       cards: state.cards.map((c) => ({
@@ -88,6 +204,16 @@ export const usePaymentStore = create((set, get) => ({
       })),
       selectedCardId: id,
     }));
+  },
+
+  syncSetDefaultCard: async (id) => {
+    get().setDefaultCard(id);
+    if (!getAuthToken()) return;
+    try {
+      await apiClient.patch(`/payments/cards/${encodeURIComponent(id)}/default`);
+    } catch {
+      await get().fetchCards();
+    }
   },
 
   removeCard: (id) => {
@@ -103,23 +229,73 @@ export const usePaymentStore = create((set, get) => ({
     });
   },
 
-  processCheckoutPayment: async ({ bookingType = 'FLIGHT', amount, currency = 'VND', paymentMethod = 'CREDIT_CARD', cardLast4 = null, description }) => {
+  syncRemoveCard: async (id) => {
+    if (!getAuthToken()) {
+      get().removeCard(id);
+      return;
+    }
+    await apiClient.delete(`/payments/cards/${encodeURIComponent(id)}`);
+    get().removeCard(id);
+  },
+
+  processCheckoutPayment: async ({
+    bookingType = 'FLIGHT',
+    amount,
+    currency = 'VND',
+    paymentMethod = 'CREDIT_CARD',
+    cardLast4 = null,
+    description,
+    locale = 'vn',
+  }) => {
+    const normalizedMethod = String(paymentMethod || 'CREDIT_CARD').toUpperCase();
     const defaultCard = get().getDefaultCard();
     const resolvedLast4 = cardLast4 || defaultCard?.last4 || defaultCard?.rawNumber || null;
 
-    if ((paymentMethod === 'CREDIT_CARD' || paymentMethod === 'STRIPE') && !resolvedLast4) {
+    if ((normalizedMethod === 'CREDIT_CARD' || normalizedMethod === 'STRIPE') && !resolvedLast4) {
       throw new Error('Please add a payment card before completing checkout.');
     }
+
+    const mobileReturnUrl =
+      normalizedMethod === 'VNPAY'
+        ? `${DEFAULT_WEB_PAYMENT_RETURN_URL}?mobileReturn=${encodeURIComponent(
+            MOBILE_PAYMENT_RETURN_SCHEME
+          )}`
+        : undefined;
 
     const intentRes = await apiClient.post('/payments/create-intent', {
       bookingType,
       amount,
       currency,
-      paymentMethod,
+      paymentMethod: normalizedMethod,
       cardLast4: resolvedLast4,
       description,
+      locale,
+      ...(mobileReturnUrl ? { returnUrl: mobileReturnUrl } : {}),
     });
     const intent = intentRes?.paymentIntent || intentRes;
+
+    // Live VNPay Hosted Payment Page flow via ASWebAuthenticationSession / Chrome Custom Tabs
+    if (
+      normalizedMethod === 'VNPAY' &&
+      intent?.providerMode === 'LIVE' &&
+      intent?.checkoutUrl
+    ) {
+      const browserRes = await WebBrowser.openAuthSessionAsync(
+        intent.checkoutUrl,
+        MOBILE_PAYMENT_RETURN_SCHEME
+      );
+      if (!browserRes || browserRes.type !== 'success' || !browserRes.url) {
+        const cancelErr = new Error('VNPay payment was cancelled.');
+        cancelErr.code = 'PAYMENT_CANCELLED';
+        cancelErr.statusCode = 400;
+        throw cancelErr;
+      }
+
+      const vnpParams = parseQueryParamsFromUrl(browserRes.url);
+      const verifyRes = await apiClient.post('/payments/vnpay/verify-return', vnpParams);
+      return verifyRes?.receipt || verifyRes;
+    }
+
     if (intent?.transactionReference) {
       const verifyRes = await apiClient.post('/payments/verify', {
         transactionReference: intent.transactionReference,
@@ -129,5 +305,5 @@ export const usePaymentStore = create((set, get) => ({
     return intent;
   },
 
-  resetPayments: () => set({ cards: [], savedCards: [], selectedCardId: null }),
+  resetPayments: () => set({ cards: [], transactions: [], savedCards: [], selectedCardId: null }),
 }));

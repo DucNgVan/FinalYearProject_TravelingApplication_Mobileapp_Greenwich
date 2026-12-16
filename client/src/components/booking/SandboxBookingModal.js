@@ -17,7 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useBookingStore } from '../../stores/booking.store';
 import { useAuthStore } from '../../stores/auth.store';
 import { useThemeStore } from '../../stores/theme.store';
-import { usePaymentStore } from '../../stores/payment.store';
+import { usePaymentStore, isValidLuhnCard } from '../../stores/payment.store';
 import { CardIcon, ChevronLeftIcon } from '../common/NomadixIcons';
 import SeatMapSelector from './SeatMapSelector';
 
@@ -123,8 +123,11 @@ const SandboxBookingModal = ({
   const {
     cards = [],
     selectedCardId,
+    fetchCards,
     addCard,
+    syncAddCard,
     setDefaultCard,
+    syncSetDefaultCard,
     formatCardNumber,
     formatExpiry,
     processCheckoutPayment,
@@ -132,6 +135,7 @@ const SandboxBookingModal = ({
 
   // Stepper state: 'fare' | 'passengers' | 'seats' | 'pay'
   const [activeStep, setActiveStep] = useState(initialStep);
+  const [paymentMethod, setPaymentMethod] = useState('CREDIT_CARD');
   const [isProcessing, setIsProcessing] = useState(false);
   const [successResult, setSuccessResult] = useState(null);
   const [paymentError, setPaymentError] = useState('');
@@ -168,6 +172,9 @@ const SandboxBookingModal = ({
     }
     if (visible) {
       setPaymentError('');
+      if (typeof fetchCards === 'function') {
+        fetchCards();
+      }
     }
   }, [authUser, visible, safeTravellersCount]);
 
@@ -308,10 +315,10 @@ const SandboxBookingModal = ({
     ? `${Math.floor(flight.durationMinutes / 60)}h ${flight.durationMinutes % 60}m`
     : '1h 30m';
 
-  const handleSaveInlineCard = () => {
+  const handleSaveInlineCard = async () => {
     const cleanNum = newCardNumber.replace(/\D/g, '');
-    if (cleanNum.length < 15) {
-      setPaymentError('Please enter a valid 16-digit card number.');
+    if (cleanNum.length < 13 || !isValidLuhnCard(cleanNum)) {
+      setPaymentError('Please enter a valid card number (Luhn check failed).');
       return;
     }
     if (!newCardHolder.trim()) {
@@ -326,19 +333,31 @@ const SandboxBookingModal = ({
       setPaymentError('Please enter a 3 or 4 digit CVV.');
       return;
     }
-    const created = addCard({
-      cardNumber: newCardNumber,
-      cardHolder: newCardHolder,
-      expiryDate: newExpiry,
-      cvv: newCvv,
-      isDefault: true,
-    });
-    setSelectedCheckoutCardId(created.id);
-    setNewCardNumber('');
-    setNewExpiry('');
-    setNewCvv('');
-    setPaymentError('');
-    setIsAddCardOpen(false);
+    try {
+      const created =
+        typeof syncAddCard === 'function'
+          ? await syncAddCard({
+              cardNumber: newCardNumber,
+              cardHolder: newCardHolder,
+              expiryDate: newExpiry,
+              isDefault: true,
+            })
+          : addCard({
+              cardNumber: newCardNumber,
+              cardHolder: newCardHolder,
+              expiryDate: newExpiry,
+              cvv: newCvv,
+              isDefault: true,
+            });
+      setSelectedCheckoutCardId(created.id);
+      setNewCardNumber('');
+      setNewExpiry('');
+      setNewCvv('');
+      setPaymentError('');
+      setIsAddCardOpen(false);
+    } catch (err) {
+      setPaymentError(err?.message || 'Unable to save this payment card.');
+    }
   };
 
   const getDockSubtext = () => {
@@ -363,7 +382,8 @@ const SandboxBookingModal = ({
   };
 
   const handleConfirm = async () => {
-    if (!activeCard) {
+    const isVnpay = paymentMethod === 'VNPAY';
+    if (!isVnpay && !activeCard) {
       setPaymentError('Please add a payment card before completing your booking.');
       return;
     }
@@ -371,7 +391,7 @@ const SandboxBookingModal = ({
     setPaymentError('');
     setIsProcessing(true);
 
-    const cardLast4 = activeCard.last4 || activeCard.rawNumber || '';
+    const cardLast4 = isVnpay ? null : (activeCard?.last4 || activeCard?.rawNumber || '');
 
     const completeBooking = async () => {
       let paymentReceipt = null;
@@ -382,14 +402,21 @@ const SandboxBookingModal = ({
             bookingType: 'FLIGHT',
             amount: totalAmount,
             currency: flight.price?.currency || 'VND',
-            paymentMethod: 'CREDIT_CARD',
+            paymentMethod,
             cardLast4,
-            description: `${flight.origin} -> ${flight.destination} (${flight.flightNumber || 'Flight'})`,
+            description: `${flight.origin} to ${flight.destination} (${flight.flightNumber || 'Flight'})`,
           });
         }
       } catch (err) {
-        if (err?.code === 'PAYMENT_CARD_REQUIRED' || err?.statusCode === 400) {
-          setPaymentError(err.message || 'Payment card validation failed.');
+        if (
+          isVnpay ||
+          err?.code === 'PAYMENT_CARD_REQUIRED' ||
+          err?.code === 'PAYMENT_CANCELLED' ||
+          err?.code === 'VNPAY_PAYMENT_FAILED' ||
+          err?.code === 'VNPAY_INVALID_SIGNATURE' ||
+          err?.statusCode === 400
+        ) {
+          setPaymentError(err?.message || 'Payment could not be completed.');
           setIsProcessing(false);
           return;
         }
@@ -398,7 +425,7 @@ const SandboxBookingModal = ({
           bookingType: 'FLIGHT',
           amount: totalAmount,
           currency: flight.price?.currency || 'VND',
-          paymentMethod: 'CREDIT_CARD',
+          paymentMethod,
           cardLast4,
           status: 'SUCCESS',
           paidAt: new Date().toISOString(),
@@ -1076,9 +1103,63 @@ const SandboxBookingModal = ({
                   </View>
                 </View>
 
-                {/* Payment Method Card (Real Saved Cards Only — Never Fake Visa 4242) */}
+                {/* Payment Method Selector (Saved Card vs Live VNPay Gateway) */}
+                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                  <TouchableOpacity
+                    testID="btn-checkout-method-card"
+                    onPress={() => {
+                      setPaymentMethod('CREDIT_CARD');
+                      setPaymentError('');
+                    }}
+                    style={[
+                      styles.savedCardChip,
+                      { flex: 1, alignItems: 'center', paddingVertical: 10 },
+                      paymentMethod === 'CREDIT_CARD' && styles.savedCardChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.savedCardChipText,
+                        paymentMethod === 'CREDIT_CARD' && styles.savedCardChipTextActive,
+                      ]}
+                    >
+                      Saved Card
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="btn-checkout-method-vnpay"
+                    onPress={() => {
+                      setPaymentMethod('VNPAY');
+                      setIsAddCardOpen(false);
+                      setPaymentError('');
+                    }}
+                    style={[
+                      styles.savedCardChip,
+                      { flex: 1, alignItems: 'center', paddingVertical: 10 },
+                      paymentMethod === 'VNPAY' && styles.savedCardChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.savedCardChipText,
+                        paymentMethod === 'VNPAY' && styles.savedCardChipTextActive,
+                      ]}
+                    >
+                      VNPay (ATM · Visa · QR)
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Payment Method Card (Real Saved Cards or Live VNPay Hosted Checkout) */}
                 <View testID="checkout-payment-method-card" style={styles.paymentMethodCard}>
-                  {activeCard ? (
+                  {paymentMethod === 'VNPAY' ? (
+                    <View testID="checkout-vnpay-info" style={styles.noCardContainer}>
+                      <Text style={styles.noCardTitle}>VNPay Secure Payment Gateway</Text>
+                      <Text style={styles.noCardDesc}>
+                        You will be redirected to the official VNPay Sandbox page (ATM/NAPAS, Visa, Mastercard, JCB &amp; QR) and automatically returned after OTP verification.
+                      </Text>
+                    </View>
+                  ) : activeCard ? (
                     <View>
                       <View style={styles.paymentCardHeader}>
                         <View style={styles.visaLogoBox}>
@@ -1107,7 +1188,11 @@ const SandboxBookingModal = ({
                                 key={c.id}
                                 onPress={() => {
                                   setSelectedCheckoutCardId(c.id);
-                                  setDefaultCard(c.id);
+                                  if (typeof syncSetDefaultCard === 'function') {
+                                    syncSetDefaultCard(c.id);
+                                  } else {
+                                    setDefaultCard(c.id);
+                                  }
                                 }}
                                 style={[
                                   styles.savedCardChip,
@@ -1127,7 +1212,7 @@ const SandboxBookingModal = ({
                     <View testID="checkout-no-card-state" style={styles.noCardContainer}>
                       <Text style={styles.noCardTitle}>No saved payment card</Text>
                       <Text style={styles.noCardDesc}>
-                        You haven't added a payment card yet. Add a real card to complete checkout.
+                        You haven't added a payment card yet. Add a real card or switch to VNPay to complete checkout.
                       </Text>
                       <TouchableOpacity
                         testID="btn-checkout-add-card"
@@ -1142,17 +1227,17 @@ const SandboxBookingModal = ({
                     </View>
                   )}
 
-                  {isAddCardOpen && (
+                  {paymentMethod === 'CREDIT_CARD' && isAddCardOpen && (
                     <View testID="checkout-inline-add-card-form" style={styles.inlineCardForm}>
                       <TextInput
                         testID="checkout-card-number-input"
                         style={styles.editModalInput}
-                        placeholder="Card Number (16 digits)"
+                        placeholder="Card Number (13-19 digits)"
                         placeholderTextColor={themeColors.textMuted}
                         value={newCardNumber}
                         onChangeText={(t) => setNewCardNumber(formatCardNumber(t))}
                         keyboardType="numeric"
-                        maxLength={19}
+                        maxLength={23}
                       />
                       <TextInput
                         testID="checkout-card-holder-input"
@@ -1307,7 +1392,10 @@ const SandboxBookingModal = ({
             {activeStep === 'pay' && (
               <TouchableOpacity
                 testID="btn-confirm-booking"
-                style={[styles.payNowBtn, (isProcessing || !activeCard) && styles.payNowBtnDisabled]}
+                style={[
+                  styles.payNowBtn,
+                  (isProcessing || (paymentMethod !== 'VNPAY' && !activeCard)) && styles.payNowBtnDisabled,
+                ]}
                 onPress={handleConfirm}
                 disabled={isProcessing}
                 activeOpacity={0.85}
@@ -1317,7 +1405,9 @@ const SandboxBookingModal = ({
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
                     <Text style={styles.payNowBtnText}>
-                      {!activeCard
+                      {paymentMethod === 'VNPAY'
+                        ? 'Pay with VNPay'
+                        : !activeCard
                         ? 'Add Payment Card to Pay'
                         : isUsd
                         ? `Pay $${usdDisplayTotal} (Confirm Booking & Save to Account)`

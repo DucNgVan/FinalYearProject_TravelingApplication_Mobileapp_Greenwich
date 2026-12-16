@@ -26,7 +26,11 @@ import {
   UnifiedFlight,
   useBookingStore,
 } from '../../stores/booking.store';
-import { usePaymentStore } from '../../stores/payment.store';
+import {
+  usePaymentStore,
+  isValidLuhnCard,
+  PENDING_VNPAY_BOOKING_KEY,
+} from '../../stores/payment.store';
 import { useAuthStore } from '../../stores/auth.store';
 import { formatVND } from '../../utils/format';
 import apiClient from '../../api/client';
@@ -173,11 +177,19 @@ export default function FlightsPage() {
     fetchFlightDiscovery,
     recordBookedTicket,
   } = useBookingStore();
-  const { cards, addCard, processCheckoutPayment, isProcessing } = usePaymentStore();
+  const {
+    cards,
+    fetchCards,
+    addCard,
+    syncAddCard,
+    processCheckoutPayment,
+    isProcessing,
+  } = usePaymentStore();
 
   useEffect(() => {
     fetchFlightDiscovery?.().catch(() => {});
-  }, [fetchFlightDiscovery]);
+    fetchCards?.().catch(() => {});
+  }, [fetchFlightDiscovery, fetchCards]);
 
   const [tripType, setTripType] = useState<'ONE_WAY' | 'ROUND_TRIP'>('ONE_WAY');
   const [originCode, setOriginCode] = useState('SGN');
@@ -217,6 +229,8 @@ export default function FlightsPage() {
   const [showAddCard, setShowAddCard] = useState(false);
   const [newCardNumber, setNewCardNumber] = useState('');
   const [newCardHolder, setNewCardHolder] = useState(authUser?.fullName || '');
+  const [newCardExpiry, setNewCardExpiry] = useState('12/29');
+  const [checkoutPayError, setCheckoutPayError] = useState<string | null>(null);
   const [confirmedPnr, setConfirmedPnr] = useState<string | null>(null);
 
   const airportSuggestions = useMemo(() => {
@@ -309,34 +323,54 @@ export default function FlightsPage() {
 
   const handleConfirmFlightPayment = async () => {
     if (!selectedFlight) return;
+    setCheckoutPayError(null);
     const chosenCard = cards.find((c) => c.id === selectedCardId) || cards[0];
-    const payRes = await processCheckoutPayment({
-      bookingType: 'FLIGHT',
-      amount: computedTotal,
-      currency: selectedFlight.price?.currency || 'VND',
-      paymentMethod,
-      cardLast4: chosenCard?.last4,
-      description: `${selectedFlight.airlineName} ${selectedFlight.origin}→${selectedFlight.destination}`,
-    });
+    try {
+      const payRes = await processCheckoutPayment({
+        bookingType: 'FLIGHT',
+        amount: computedTotal,
+        currency: selectedFlight.price?.currency || 'VND',
+        paymentMethod,
+        cardLast4: paymentMethod === 'VNPAY' ? undefined : chosenCard?.last4,
+        description: `${selectedFlight.airlineName} ${selectedFlight.origin} to ${selectedFlight.destination}`,
+      });
 
-    const pnr = `NX${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-    recordBookedTicket({
-      id: `tkt-${Date.now()}`,
-      pnr,
-      flight: selectedFlight,
-      passengers: [
-        {
-          fullName: passengerName || authUser?.fullName || 'Traveler',
-          email: passengerEmail || authUser?.email,
-          seat: selectedSeat,
-        },
-      ],
-      totalAmount: computedTotal,
-      paymentRef: payRes.transactionReference,
-      cardLast4: chosenCard?.last4,
-      bookedAt: new Date().toISOString(),
-    });
-    setConfirmedPnr(pnr);
+      const pnr = `NX${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const ticketDraft = {
+        id: `tkt-${Date.now()}`,
+        pnr,
+        flight: selectedFlight,
+        passengers: [
+          {
+            fullName: passengerName || authUser?.fullName || 'Traveler',
+            email: passengerEmail || authUser?.email,
+            seat: selectedSeat,
+          },
+        ],
+        totalAmount: computedTotal,
+        paymentRef: payRes.transactionReference,
+        cardLast4: paymentMethod === 'VNPAY' ? undefined : chosenCard?.last4,
+        bookedAt: new Date().toISOString(),
+      };
+
+      if (payRes.status === 'REDIRECT_REQUIRED' && payRes.checkoutUrl) {
+        try {
+          sessionStorage.setItem(
+            PENDING_VNPAY_BOOKING_KEY,
+            JSON.stringify({ kind: 'FLIGHT', payload: ticketDraft })
+          );
+        } catch {
+          // ignore
+        }
+        window.location.assign(payRes.checkoutUrl);
+        return;
+      }
+
+      recordBookedTicket(ticketDraft);
+      setConfirmedPnr(pnr);
+    } catch (err: unknown) {
+      setCheckoutPayError((err as Error)?.message || 'Payment failed. Please try again.');
+    }
   };
 
   const handleSelectQuickRoute = (route: (typeof QUICK_ROUTES)[number]) => {
@@ -1225,16 +1259,42 @@ export default function FlightsPage() {
                               placeholder="Cardholder Name"
                               className="w-full h-9 px-3 rounded-lg border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#1C1D21] text-xs"
                             />
+                            <input
+                              type="text"
+                              value={newCardExpiry}
+                              onChange={(e) => setNewCardExpiry(e.target.value)}
+                              placeholder="Expiry (MM/YY)"
+                              maxLength={5}
+                              className="w-full h-9 px-3 rounded-lg border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#1C1D21] text-xs"
+                            />
                             <button
                               type="button"
-                              onClick={() => {
-                                const created = addCard({
-                                  number: newCardNumber || '4242424242424242',
-                                  holderName: newCardHolder || 'TRAVELER',
-                                });
-                                setSelectedCardId(created.id);
-                                setShowAddCard(false);
-                                setNewCardNumber('');
+                              onClick={async () => {
+                                const candidate = newCardNumber.trim() || '4242424242424242';
+                                if (!isValidLuhnCard(candidate)) {
+                                  setCheckoutPayError('Invalid card number (Luhn check failed).');
+                                  return;
+                                }
+                                setCheckoutPayError(null);
+                                try {
+                                  const created =
+                                    typeof syncAddCard === 'function'
+                                      ? await syncAddCard({
+                                          number: candidate,
+                                          holderName: newCardHolder || 'TRAVELER',
+                                          expiry: newCardExpiry || '12/29',
+                                        })
+                                      : addCard({
+                                          number: candidate,
+                                          holderName: newCardHolder || 'TRAVELER',
+                                          expiry: newCardExpiry || '12/29',
+                                        });
+                                  setSelectedCardId(created.id);
+                                  setShowAddCard(false);
+                                  setNewCardNumber('');
+                                } catch (err: unknown) {
+                                  setCheckoutPayError((err as Error)?.message || 'Unable to save card.');
+                                }
                               }}
                               className="px-3 py-1.5 rounded-lg bg-[#0E1B2C] text-white text-xs font-bold"
                             >
@@ -1242,6 +1302,23 @@ export default function FlightsPage() {
                             </button>
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {paymentMethod === 'VNPAY' && (
+                      <div className="rounded-xl border border-[#0B7A75]/40 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 text-xs space-y-1">
+                        <div className="font-extrabold text-[#0B7A75]">
+                          VNPay Secure Sandbox Checkout
+                        </div>
+                        <p className="text-slate-600 dark:text-slate-300">
+                          Supports domestic ATM/NAPAS (NCB test card), Visa, Mastercard, JCB, and VNPAY-QR. You will return to Nomadix automatically once verified.
+                        </p>
+                      </div>
+                    )}
+
+                    {checkoutPayError && (
+                      <div className="text-xs font-bold text-red-600 dark:text-red-400">
+                        {checkoutPayError}
                       </div>
                     )}
 
@@ -1289,7 +1366,13 @@ export default function FlightsPage() {
                         className="px-5 h-10 rounded-xl bg-[#0B7A75] text-white text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-[#096460]"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
-                        <span>{isProcessing ? 'Authorizing...' : 'Confirm & Issue Ticket'}</span>
+                        <span>
+                          {isProcessing
+                            ? 'Authorizing...'
+                            : paymentMethod === 'VNPAY'
+                            ? 'Proceed to VNPay'
+                            : 'Confirm & Issue Ticket'}
+                        </span>
                       </button>
                     )}
                   </div>

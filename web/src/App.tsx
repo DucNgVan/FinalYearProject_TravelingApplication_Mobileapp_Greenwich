@@ -16,6 +16,7 @@ import GoogleCallbackPage from './pages/auth/GoogleCallbackPage';
 import ExplorePage from './pages/explore/ExplorePage';
 import FlightsPage from './pages/booking/FlightsPage';
 import HotelsPage from './pages/booking/HotelsPage';
+import PaymentReturnPage from './pages/booking/PaymentReturnPage';
 import PlanHubPage from './pages/plan/PlanHubPage';
 import PlanDetailPage from './pages/plan/PlanDetailPage';
 import JoinTripPage, { PENDING_JOIN_CODE_KEY } from './pages/plan/JoinTripPage';
@@ -175,6 +176,7 @@ function AuthenticatedApp() {
       <Routes>
         <Route path="/loading" element={<NomadixLoadingScreen loopPreview />} />
         <Route path="/auth/google/callback" element={<GoogleCallbackPage />} />
+        <Route path="/payment/return" element={<PaymentReturnPage />} />
         <Route path="/join/:inviteCode" element={<JoinTripPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
@@ -201,6 +203,7 @@ function AuthenticatedApp() {
     <Routes>
       <Route path="/loading" element={<NomadixLoadingScreen loopPreview />} />
       <Route path="/auth/google/callback" element={<GoogleCallbackPage />} />
+      <Route path="/payment/return" element={<PaymentReturnPage />} />
       <Route
         path="*"
         element={

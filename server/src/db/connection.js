@@ -8,6 +8,7 @@ const Redis = require('ioredis');
 const userRepository = require('../repositories/user.repository');
 const expenseRepository = require('../repositories/expense.repository');
 const gamificationRepository = require('../repositories/gamification.repository');
+const paymentRepository = require('../repositories/payment.repository');
 const itineraryRepository = require('../repositories/itinerary.repository');
 const ItineraryModel = require('../models/itinerary.model');
 const socialRepository = require('../repositories/social.repository');
@@ -77,6 +78,7 @@ class DatabaseConnectionManager {
         userRepository.setPool(this.pgPool);
         expenseRepository.setPool(this.pgPool);
         gamificationRepository.setPool(this.pgPool);
+        paymentRepository.setPool(this.pgPool);
         return this.pgPool;
       } catch (_) {
         try {
@@ -90,6 +92,7 @@ class DatabaseConnectionManager {
     userRepository.setPool(null);
     expenseRepository.setPool(null);
     gamificationRepository.setPool(null);
+    paymentRepository.setPool(null);
     return this.pgPool;
   }
 
@@ -235,6 +238,7 @@ class DatabaseConnectionManager {
     userRepository.setPool(null);
     expenseRepository.setPool(null);
     gamificationRepository.setPool(null);
+    paymentRepository.setPool(null);
     itineraryRepository.setModel(null);
     socialRepository.setModels(null);
     forumRepository.setModels(null, null);

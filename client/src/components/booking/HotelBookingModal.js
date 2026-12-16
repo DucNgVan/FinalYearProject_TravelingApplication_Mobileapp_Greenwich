@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { useThemeStore } from '../../stores/theme.store';
 import { useAuthStore } from '../../stores/auth.store';
-import { usePaymentStore } from '../../stores/payment.store';
+import { usePaymentStore, isValidLuhnCard } from '../../stores/payment.store';
 import { useBookingStore } from '../../stores/booking.store';
 import LucideIcon from '../common/LucideIcon';
 
@@ -43,8 +43,11 @@ export default function HotelBookingModal({
   const {
     cards = [],
     selectedCardId,
+    fetchCards,
     addCard,
+    syncAddCard,
     setDefaultCard,
+    syncSetDefaultCard,
     formatCardNumber,
     formatExpiry,
     processCheckoutPayment,
@@ -53,6 +56,7 @@ export default function HotelBookingModal({
   const [guestName, setGuestName] = useState(authUser?.fullName || '');
   const [guestEmail, setGuestEmail] = useState(authUser?.email || '');
   const [guestPhone, setGuestPhone] = useState(authUser?.phoneNumber || authUser?.phone || '');
+  const [paymentMethod, setPaymentMethod] = useState('CREDIT_CARD');
   const [selectedMethodCardId, setSelectedMethodCardId] = useState(selectedCardId || null);
   const [isAddCardOpen, setIsAddCardOpen] = useState(false);
   const [newCardNumber, setNewCardNumber] = useState('');
@@ -84,6 +88,9 @@ export default function HotelBookingModal({
       setPaymentError('');
       setActivePhotoIdx(0);
       setConfirmedReservation(null);
+      if (typeof fetchCards === 'function') {
+        fetchCards();
+      }
     }
   }, [authUser, visible]);
 
@@ -156,10 +163,10 @@ export default function HotelBookingModal({
   const pricePerNight = hotel.pricePerNight || 1500000;
   const totalPrice = pricePerNight * nights * (rooms || 1);
 
-  const handleSaveInlineCard = () => {
+  const handleSaveInlineCard = async () => {
     const cleanNum = newCardNumber.replace(/\D/g, '');
-    if (cleanNum.length < 15) {
-      setPaymentError('Please enter a valid 16-digit card number.');
+    if (cleanNum.length < 13 || !isValidLuhnCard(cleanNum)) {
+      setPaymentError('Please enter a valid card number (Luhn check failed).');
       return;
     }
     if (!newCardHolder.trim()) {
@@ -175,30 +182,43 @@ export default function HotelBookingModal({
       return;
     }
 
-    const created = addCard({
-      cardNumber: newCardNumber,
-      cardHolder: newCardHolder,
-      expiryDate: newExpiry,
-      cvv: newCvv,
-      isDefault: true,
-    });
-    setSelectedMethodCardId(created.id);
-    setNewCardNumber('');
-    setNewExpiry('');
-    setNewCvv('');
-    setPaymentError('');
-    setIsAddCardOpen(false);
+    try {
+      const created =
+        typeof syncAddCard === 'function'
+          ? await syncAddCard({
+              cardNumber: newCardNumber,
+              cardHolder: newCardHolder,
+              expiryDate: newExpiry,
+              isDefault: true,
+            })
+          : addCard({
+              cardNumber: newCardNumber,
+              cardHolder: newCardHolder,
+              expiryDate: newExpiry,
+              cvv: newCvv,
+              isDefault: true,
+            });
+      setSelectedMethodCardId(created.id);
+      setNewCardNumber('');
+      setNewExpiry('');
+      setNewCvv('');
+      setPaymentError('');
+      setIsAddCardOpen(false);
+    } catch (err) {
+      setPaymentError(err?.message || 'Unable to save this payment card.');
+    }
   };
 
   const handleBooking = async () => {
-    if (!activeCard) {
+    const isVnpay = paymentMethod === 'VNPAY';
+    if (!isVnpay && !activeCard) {
       setPaymentError('Please add a payment card before confirming your hotel stay.');
       return;
     }
 
     setPaymentError('');
     setIsPaying(true);
-    const cardLast4 = activeCard.last4 || activeCard.rawNumber || '';
+    const cardLast4 = isVnpay ? null : (activeCard?.last4 || activeCard?.rawNumber || '');
 
     let paymentReceipt = null;
     try {
@@ -208,14 +228,21 @@ export default function HotelBookingModal({
           bookingType: 'HOTEL',
           amount: totalPrice,
           currency: hotel.currency || 'VND',
-          paymentMethod: 'CREDIT_CARD',
+          paymentMethod,
           cardLast4,
           description: `${hotel.name} (${checkIn} to ${checkOut})`,
         });
       }
     } catch (err) {
-      if (err?.code === 'PAYMENT_CARD_REQUIRED' || err?.statusCode === 400) {
-        setPaymentError(err.message || 'Payment card validation failed.');
+      if (
+        isVnpay ||
+        err?.code === 'PAYMENT_CARD_REQUIRED' ||
+        err?.code === 'PAYMENT_CANCELLED' ||
+        err?.code === 'VNPAY_PAYMENT_FAILED' ||
+        err?.code === 'VNPAY_INVALID_SIGNATURE' ||
+        err?.statusCode === 400
+      ) {
+        setPaymentError(err?.message || 'Payment could not be completed.');
         setIsPaying(false);
         return;
       }
@@ -224,7 +251,7 @@ export default function HotelBookingModal({
         bookingType: 'HOTEL',
         amount: totalPrice,
         currency: hotel.currency || 'VND',
-        paymentMethod: 'CREDIT_CARD',
+        paymentMethod,
         cardLast4,
         status: 'SUCCESS',
         paidAt: new Date().toISOString(),
@@ -557,13 +584,80 @@ export default function HotelBookingModal({
                   />
                 </View>
 
-                {/* Payment Method Section (Real Saved Cards Only) */}
+                {/* Payment Method Section (Saved Cards & Live VNPay Gateway) */}
                 <Text style={[styles.sectionTitle, { color: themeColors.text, marginTop: 8 }]}>Payment Method</Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+                  <TouchableOpacity
+                    testID="btn-hotel-method-card"
+                    onPress={() => {
+                      setPaymentMethod('CREDIT_CARD');
+                      setPaymentError('');
+                    }}
+                    style={[
+                      styles.savedCardChip,
+                      {
+                        flex: 1,
+                        alignItems: 'center',
+                        paddingVertical: 10,
+                        borderColor: paymentMethod === 'CREDIT_CARD' ? primaryBg : themeColors.border,
+                        backgroundColor: paymentMethod === 'CREDIT_CARD' ? primaryBg : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: paymentMethod === 'CREDIT_CARD' ? primaryText : themeColors.text,
+                      }}
+                    >
+                      Saved Card
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="btn-hotel-method-vnpay"
+                    onPress={() => {
+                      setPaymentMethod('VNPAY');
+                      setIsAddCardOpen(false);
+                      setPaymentError('');
+                    }}
+                    style={[
+                      styles.savedCardChip,
+                      {
+                        flex: 1,
+                        alignItems: 'center',
+                        paddingVertical: 10,
+                        borderColor: paymentMethod === 'VNPAY' ? primaryBg : themeColors.border,
+                        backgroundColor: paymentMethod === 'VNPAY' ? primaryBg : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: paymentMethod === 'VNPAY' ? primaryText : themeColors.text,
+                      }}
+                    >
+                      VNPay (ATM · Visa · QR)
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
                 <View
                   testID="hotel-payment-method-card"
                   style={[styles.paymentBox, { backgroundColor: isDark ? '#121316' : '#F8FAFC', borderColor: themeColors.border }]}
                 >
-                  {activeCard ? (
+                  {paymentMethod === 'VNPAY' ? (
+                    <View testID="hotel-vnpay-info" style={styles.noCardBox}>
+                      <Text style={[styles.noCardTitle, { color: themeColors.text }]}>
+                        VNPay Secure Payment Gateway
+                      </Text>
+                      <Text style={[styles.noCardSub, { color: themeColors.textMuted }]}>
+                        Redirects securely to VNPay Sandbox (ATM/NAPAS, Visa, Mastercard, JCB &amp; QR) and returns to Nomadix with a verified receipt.
+                      </Text>
+                    </View>
+                  ) : activeCard ? (
                     <View>
                       <View style={styles.paymentRow}>
                         <View style={[styles.brandPill, { backgroundColor: '#0E1B2C' }]}>
@@ -597,7 +691,11 @@ export default function HotelBookingModal({
                                 key={c.id}
                                 onPress={() => {
                                   setSelectedMethodCardId(c.id);
-                                  setDefaultCard(c.id);
+                                  if (typeof syncSetDefaultCard === 'function') {
+                                    syncSetDefaultCard(c.id);
+                                  } else {
+                                    setDefaultCard(c.id);
+                                  }
                                 }}
                                 style={[
                                   styles.savedCardChip,
@@ -620,7 +718,7 @@ export default function HotelBookingModal({
                     <View testID="hotel-no-card-state" style={styles.noCardBox}>
                       <Text style={[styles.noCardTitle, { color: themeColors.text }]}>No saved payment card</Text>
                       <Text style={[styles.noCardSub, { color: themeColors.textMuted }]}>
-                        Add a credit or debit card in your account to pay for this reservation.
+                        Add a credit or debit card in your account or switch to VNPay to pay for this reservation.
                       </Text>
                       <TouchableOpacity
                         testID="btn-hotel-add-card"
@@ -635,16 +733,16 @@ export default function HotelBookingModal({
                     </View>
                   )}
 
-                  {isAddCardOpen && (
+                  {paymentMethod === 'CREDIT_CARD' && isAddCardOpen && (
                     <View testID="hotel-inline-add-card-form" style={[styles.inlineCardForm, { borderTopColor: themeColors.border }]}>
                       <TextInput
                         testID="hotel-card-number-input"
-                        placeholder="Card Number (16 digits)"
+                        placeholder="Card Number (13-19 digits)"
                         placeholderTextColor={themeColors.textMuted}
                         value={newCardNumber}
                         onChangeText={(t) => setNewCardNumber(formatCardNumber(t))}
                         keyboardType="numeric"
-                        maxLength={19}
+                        maxLength={23}
                         style={[styles.input, { backgroundColor: isDark ? '#1C1D21' : '#FFFFFF', borderColor: themeColors.border, color: themeColors.text, marginBottom: 8 }]}
                       />
                       <TextInput
@@ -726,7 +824,10 @@ export default function HotelBookingModal({
                   testID="confirm-hotel-booking-btn"
                   style={[
                     styles.confirmBtn,
-                    { backgroundColor: activeCard ? primaryBg : '#94A3B8' },
+                    {
+                      backgroundColor:
+                        paymentMethod === 'VNPAY' || activeCard ? primaryBg : '#94A3B8',
+                    },
                   ]}
                   onPress={handleBooking}
                   disabled={isPaying}
@@ -735,8 +836,15 @@ export default function HotelBookingModal({
                   {isPaying ? (
                     <ActivityIndicator size="small" color={primaryText} />
                   ) : (
-                    <Text style={[styles.confirmBtnText, { color: activeCard ? primaryText : '#FFFFFF' }]}>
-                      {activeCard
+                    <Text
+                      style={[
+                        styles.confirmBtnText,
+                        { color: paymentMethod === 'VNPAY' || activeCard ? primaryText : '#FFFFFF' },
+                      ]}
+                    >
+                      {paymentMethod === 'VNPAY'
+                        ? `Pay ₫${totalPrice.toLocaleString('vi-VN')} via VNPay`
+                        : activeCard
                         ? `Pay ₫${totalPrice.toLocaleString('vi-VN')} & Confirm Stay`
                         : 'Add Payment Card to Complete Booking'}
                     </Text>

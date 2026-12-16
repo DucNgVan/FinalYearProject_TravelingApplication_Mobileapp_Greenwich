@@ -44,6 +44,7 @@ export default function ProfileScreen({ onLogout } = {}) {
   const [avatarUpdating, setAvatarUpdating] = useState(false);
   const { mode, colors: themeColors, toggleTheme } = useThemeStore();
   const fetchGamificationProfile = useGamificationStore((state) => state.fetchProfile);
+  const fetchPaymentCards = usePaymentStore((state) => state.fetchCards);
   const gamificationLevelFrame = useGamificationStore((state) => state.levelFrame);
   const earnedBadges = useGamificationStore((state) => state.earnedBadges) || [];
   const storeBadgesCount = useGamificationStore((state) => state.unlockedBadgesCount);
@@ -52,6 +53,7 @@ export default function ProfileScreen({ onLogout } = {}) {
     if (accessToken && !isGuest && user?.id) {
       fetchCurrentUser?.();
       fetchGamificationProfile?.();
+      fetchPaymentCards?.();
     }
   }, [accessToken, isGuest, user?.id]);
   const isDark = mode === 'dark';
