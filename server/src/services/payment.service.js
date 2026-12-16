@@ -174,6 +174,11 @@ class PaymentService {
 
     this.intents.set(transactionReference, intent);
     await paymentRepository.saveReceipt(intent);
+    if (normalizedMethod === 'VNPAY' && intent.providerMode === 'LIVE') {
+      console.info(
+        `[VNPay] Intent created ref=${transactionReference} type=${bookingType} amount=${roundedAmount} ${normalizedCurrency} mode=LIVE`
+      );
+    }
     return intent;
   }
 
@@ -183,6 +188,9 @@ class PaymentService {
 
   async handleVnpayIpn(queryParams = {}) {
     if (!paymentProvider.verifyVnpayParams(queryParams)) {
+      console.info(
+        `[VNPay] IPN rejected ref=${String(queryParams.vnp_TxnRef || 'unknown')} reason=INVALID_CHECKSUM`
+      );
       return { RspCode: '97', Message: 'Invalid Checksum' };
     }
 
@@ -220,11 +228,18 @@ class PaymentService {
       mem.paidAt = paidAt || mem.paidAt;
     }
 
+    console.info(
+      `[VNPay] IPN ${nextStatus} ref=${txnRef} code=${responseCode} bank=${queryParams.vnp_BankCode || 'N/A'} vnpTxn=${queryParams.vnp_TransactionNo || 'N/A'}`
+    );
+
     return { RspCode: '00', Message: 'Confirm Success' };
   }
 
   async verifyVnpayReturn(queryParams = {}) {
     if (!paymentProvider.verifyVnpayParams(queryParams)) {
+      console.info(
+        `[VNPay] Return rejected ref=${String(queryParams.vnp_TxnRef || 'unknown')} reason=INVALID_SIGNATURE`
+      );
       const err = new Error('Invalid VNPay payment signature');
       err.code = 'INVALID_VNPAY_SIGNATURE';
       err.statusCode = 401;
@@ -247,6 +262,9 @@ class PaymentService {
         gatewayTransactionId: queryParams.vnp_TransactionNo || record.gatewayTransactionId,
         gatewayResponse: queryParams,
       });
+      console.info(
+        `[VNPay] Return FAILED ref=${txnRef} code=${responseCode} bank=${queryParams.vnp_BankCode || 'N/A'}`
+      );
       const err = new Error(
         responseCode === '24'
           ? 'VNPay payment was cancelled by the user.'
@@ -271,6 +289,10 @@ class PaymentService {
       mem.status = 'SUCCESS';
       mem.paidAt = paidAt;
     }
+
+    console.info(
+      `[VNPay] Return SUCCESS ref=${txnRef} amount=${updated.amount} ${updated.currency} bank=${queryParams.vnp_BankCode || 'N/A'} vnpTxn=${queryParams.vnp_TransactionNo || 'N/A'}`
+    );
 
     return {
       transactionReference: updated.transactionReference,
@@ -306,14 +328,17 @@ class PaymentService {
       normalizedEvent.includes('paid') ||
       normalizedEvent.includes('success')
     ) {
-      const receipt = await this.verifyPayment({ transactionReference });
+      const receipt = await this.verifyPayment({
+        transactionReference,
+        allowVerifiedWebhook: true,
+      });
       return { handled: true, eventType, receipt };
     }
 
     return { handled: true, eventType, receipt: null };
   }
 
-  async verifyPayment({ transactionReference }) {
+  async verifyPayment({ transactionReference, allowVerifiedWebhook = false }) {
     const record =
       (await paymentRepository.findReceiptByRef(transactionReference)) ||
       this.intents.get(transactionReference);
@@ -322,6 +347,20 @@ class PaymentService {
       const err = new Error('Payment transaction reference not found');
       err.code = 'PAYMENT_NOT_FOUND';
       err.statusCode = 404;
+      throw err;
+    }
+
+    if (
+      !allowVerifiedWebhook &&
+      record.paymentMethod === 'VNPAY' &&
+      record.providerMode === 'LIVE' &&
+      record.status !== 'SUCCESS'
+    ) {
+      const err = new Error(
+        'Live VNPay transactions require HMAC-SHA512 verification via VNPay return or IPN.'
+      );
+      err.code = 'VNPAY_SIGNATURE_REQUIRED';
+      err.statusCode = 403;
       throw err;
     }
 

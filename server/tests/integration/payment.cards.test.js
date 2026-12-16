@@ -266,4 +266,78 @@ describe('TDD RED (TD-153): PCI-DSS Tokenized Payment Cards Vault & Live VNPay S
     expect(okSig.body.data.receipt.status).toBe('SUCCESS');
     expect(okSig.body.data.receipt.transactionReference).toBe(ref);
   });
+
+  test('RED-VNPAY-SEC-01: POST /api/v1/payments/verify blocks unsigned confirmation of LIVE VNPAY intents with 403 VNPAY_SIGNATURE_REQUIRED', async () => {
+    const createRes = await request(app)
+      .post('/api/v1/payments/create-intent')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({
+        bookingType: 'FLIGHT',
+        amount: 1450000,
+        currency: 'VND',
+        paymentMethod: 'VNPAY',
+        description: 'Flight SGN to HAN',
+      });
+    expect(createRes.status).toBe(201);
+    const ref = createRes.body.data.paymentIntent.transactionReference;
+
+    const forgedVerify = await request(app)
+      .post('/api/v1/payments/verify')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ transactionReference: ref });
+
+    expect(forgedVerify.status).toBe(403);
+    expect(forgedVerify.body.error.code).toBe('VNPAY_SIGNATURE_REQUIRED');
+
+    // Transaction must NOT be marked SUCCESS
+    const txRes = await request(app)
+      .get('/api/v1/payments/transactions')
+      .set('Authorization', `Bearer ${userToken}`);
+    const found = txRes.body.data.transactions.find((t) => t.transactionReference === ref);
+    expect(found.status).not.toBe('SUCCESS');
+  });
+
+  test('RED-VNPAY-LOG-01: LIVE VNPay create-intent, IPN & return log sanitized visibility lines to Application logs without exposing hash secrets', async () => {
+    const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const createRes = await request(app)
+        .post('/api/v1/payments/create-intent')
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({
+          bookingType: 'HOTEL',
+          amount: 1200000,
+          currency: 'VND',
+          paymentMethod: 'VNPAY',
+          description: 'Hotel Da Nang Stay',
+        });
+      const ref = createRes.body.data.paymentIntent.transactionReference;
+
+      const returnParams = {
+        vnp_TmnCode: 'TESTTMN1',
+        vnp_Amount: '120000000',
+        vnp_BankCode: 'NCB',
+        vnp_OrderInfo: 'Hotel Da Nang Stay',
+        vnp_ResponseCode: '00',
+        vnp_TransactionNo: '14889900',
+        vnp_TransactionStatus: '00',
+        vnp_TxnRef: ref,
+      };
+      const validHash = signVnpayParams(returnParams, process.env.VNPAY_HASH_SECRET);
+
+      const okRes = await request(app)
+        .post('/api/v1/payments/vnpay/verify-return')
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ ...returnParams, vnp_SecureHash: validHash });
+      expect(okRes.status).toBe(200);
+
+      const combinedLogs = infoSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(combinedLogs).toContain('[VNPay]');
+      expect(combinedLogs).toContain(ref);
+      expect(combinedLogs).toContain('NCB');
+      expect(combinedLogs).not.toContain(process.env.VNPAY_HASH_SECRET);
+      expect(combinedLogs).not.toContain(validHash);
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
 });
