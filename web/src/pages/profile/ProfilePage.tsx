@@ -14,7 +14,6 @@ import {
   Plane,
   ChevronRight,
   ShieldCheck,
-  X,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/auth.store';
 import { useGamificationStore } from '../../stores/gamification.store';
@@ -70,6 +69,7 @@ export default function ProfilePage() {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
+  const accountRowRef = useRef<HTMLDivElement | null>(null);
 
   // Add Card state (CVV is validated locally only — never sent to server per PCI-DSS)
   const [cardNum, setCardNum] = useState('');
@@ -173,9 +173,12 @@ export default function ProfilePage() {
     if (searchParams.get('modal')) setSearchParams({}, { replace: true });
   };
 
-  const closePanel = () => {
-    setActivePanel(null);
+  const handleHeaderEditAccount = () => {
+    setActivePanel('account');
     if (searchParams.get('modal')) setSearchParams({}, { replace: true });
+    if (typeof accountRowRef.current?.scrollIntoView === 'function') {
+      accountRowRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
   };
 
   return (
@@ -205,7 +208,7 @@ export default function ProfilePage() {
         </div>
         <button
           type="button"
-          onClick={() => openPanel('account')}
+          onClick={handleHeaderEditAccount}
           aria-label="Edit account settings"
           className="w-10 h-10 rounded-full border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#1C1D21] flex items-center justify-center hover:bg-slate-50 dark:hover:bg-[#24262E] transition"
         >
@@ -311,441 +314,457 @@ export default function ProfilePage() {
         <AchievementsGrid badges={earnedBadges} frameColor={frame.color} />
       </div>
 
-      {/* ACTIVE INLINE SUB-PANEL (Opened from Mobile Menu Rows or ?modal= deep links) */}
-      {activePanel && (
-        <div className="rounded-[22px] bg-white dark:bg-[#1C1D21] border-2 border-[#0E1B2C]/15 dark:border-white/15 p-5 space-y-4 shadow-md">
-          <div className="flex items-center justify-between border-b border-[#E3E6E0] dark:border-[#2A2D35] pb-3">
-            <h3 className="text-sm font-extrabold uppercase tracking-wider text-[#0E1B2C] dark:text-white">
-              {activePanel === 'tickets' && 'My Flight Boarding Passes'}
-              {activePanel === 'bookings' && 'My Hotel Vouchers'}
-              {activePanel === 'cards' && 'Saved Payment Cards'}
-              {activePanel === 'currency' && 'Real-Time Currency Converter'}
-              {activePanel === 'account' && 'Account Settings'}
-              {activePanel === 'legal' && 'Legal & Privacy'}
-            </h3>
-            <button
-              type="button"
-              onClick={closePanel}
-              className="w-8 h-8 rounded-full bg-[#F1F5F9] dark:bg-[#2A2D35] flex items-center justify-center"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {activePanel === 'tickets' && (
-            bookedTickets.length === 0 ? (
-              <p className="text-xs text-slate-500">No booked flights yet.</p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {bookedTickets.map((tkt) => (
-                  <div
-                    key={tkt.id}
-                    className="rounded-2xl bg-[#0E1B2C] text-white p-5 space-y-3 border border-white/10"
-                  >
-                    <div className="flex items-center justify-between text-xs font-bold text-emerald-300">
-                      <span>{tkt.flight.airlineName}</span>
-                      <span className="font-mono font-black">{tkt.pnr}</span>
-                    </div>
-                    <div className="flex items-center justify-between font-mono text-2xl font-black">
-                      <span>{tkt.flight.origin}</span>
-                      <Plane className="w-5 h-5 text-emerald-400" />
-                      <span>{tkt.flight.destination}</span>
-                    </div>
-                    <div className="pt-2 border-t border-white/15 flex items-center justify-between text-xs text-slate-300">
-                      <span>
-                        {tkt.passengers?.[0]?.fullName} · Seat {tkt.passengers?.[0]?.seat || '12A'}
-                      </span>
-                      <span className="font-mono font-bold text-white">
-                        {formatVND(tkt.totalAmount)}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )
-          )}
-
-          {activePanel === 'bookings' && (
-            bookedHotels.length === 0 ? (
-              <p className="text-xs text-slate-500">No booked hotel stays yet.</p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {bookedHotels.map((stay) => (
-                  <div
-                    key={stay.id}
-                    className="p-4 rounded-2xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] space-y-2"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-[#0B7A75]">CONFIRMED VOUCHER</span>
-                      <span className="font-mono text-xs font-black">{stay.voucherCode}</span>
-                    </div>
-                    <div className="text-sm font-extrabold">{stay.hotel.name}</div>
-                    <div className="text-xs text-slate-500">
-                      {stay.checkIn} → {stay.checkOut} · Guest: {stay.guestName}
-                    </div>
-                    <div className="font-mono text-sm font-extrabold text-[#0B7A75]">
-                      {formatVND(stay.totalAmount)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )
-          )}
-
-          {activePanel === 'cards' && (
-            <div className="space-y-3">
-              {cards.map((c) => (
-                <div
-                  key={c.id}
-                  className="p-3.5 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-3">
-                    <CreditCard className="w-5 h-5 text-[#0B7A75]" />
-                    <div>
-                      <div className="text-xs font-extrabold">
-                        {c.brand} •••• {c.last4}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {c.holderName}
-                        {c.expiry ? ` · Exp ${c.expiry}` : ''}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {!c.isDefault && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          typeof syncSetDefaultCard === 'function'
-                            ? syncSetDefaultCard(c.id)
-                            : setDefaultCard(c.id)
-                        }
-                        className="text-[11px] font-bold text-[#0B7A75]"
-                      >
-                        Set Default
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-label="Remove card"
-                      onClick={() =>
-                        typeof syncRemoveCard === 'function'
-                          ? syncRemoveCard(c.id)
-                          : removeCard(c.id)
-                      }
-                      className="p-1.5 text-slate-400 hover:text-red-600"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-              {cardError && (
-                <div className="text-xs font-bold text-red-600 dark:text-red-400">{cardError}</div>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#E3E6E0] dark:border-[#2A2D35]">
-                <input
-                  type="text"
-                  value={cardNum}
-                  onChange={(e) => {
-                    setCardNum(e.target.value);
-                    setCardError(null);
-                  }}
-                  placeholder="Card number (13-19 digits)"
-                  className="h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs"
-                />
-                <input
-                  type="text"
-                  value={cardHolder}
-                  onChange={(e) => setCardHolder(e.target.value)}
-                  placeholder="Cardholder Name"
-                  className="h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs"
-                />
-                <input
-                  type="text"
-                  value={cardExpiry}
-                  onChange={(e) => setCardExpiry(e.target.value)}
-                  placeholder="Expiry (MM/YY)"
-                  maxLength={5}
-                  className="h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs"
-                />
-                <div className="flex gap-2">
-                  <input
-                    type="password"
-                    value={cardCvv}
-                    onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="CVV (local check)"
-                    maxLength={4}
-                    className="flex-1 h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs"
-                  />
-                  <button
-                    type="button"
-                    disabled={cardSaving}
-                    onClick={async () => {
-                      const cleanNum = cardNum.replace(/\D/g, '');
-                      if (!cleanNum || !isValidLuhnCard(cleanNum)) {
-                        setCardError('Please enter a valid card number (Luhn check failed).');
-                        return;
-                      }
-                      const exp = cardExpiry.trim() || '12/29';
-                      if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(exp)) {
-                        setCardError('Expiry must be in MM/YY format.');
-                        return;
-                      }
-                      if (cardCvv && (cardCvv.length < 3 || cardCvv.length > 4)) {
-                        setCardError('CVV must be 3 or 4 digits.');
-                        return;
-                      }
-                      setCardError(null);
-                      setCardSaving(true);
-                      try {
-                        if (typeof syncAddCard === 'function') {
-                          await syncAddCard({
-                            number: cardNum,
-                            holderName: cardHolder || user?.fullName || 'TRAVELER',
-                            expiry: exp,
-                          });
-                        } else {
-                          addCard({
-                            number: cardNum,
-                            holderName: cardHolder || user?.fullName || 'TRAVELER',
-                            expiry: exp,
-                          });
-                        }
-                        setCardNum('');
-                        setCardExpiry('');
-                        setCardCvv('');
-                      } catch (err: unknown) {
-                        setCardError((err as Error)?.message || 'Unable to save payment card.');
-                      } finally {
-                        setCardSaving(false);
-                      }
-                    }}
-                    className="h-10 px-4 rounded-xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] text-xs font-extrabold inline-flex items-center gap-1 shrink-0"
-                  >
-                    <Plus className="w-4 h-4" /> {cardSaving ? 'Saving...' : 'Add Card'}
-                  </button>
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-500">
-                PCI-DSS Tokenized Vault: only card brand, last 4 digits, and token are stored. CVV is never transmitted or saved.
-              </p>
-            </div>
-          )}
-
-          {activePanel === 'currency' && (
-            <div data-testid="web-currency-converter" className="space-y-3">
-              <div className="grid grid-cols-3 gap-2.5">
-                <input
-                  type="number"
-                  value={convAmount}
-                  onChange={(e) => setConvAmount(e.target.value)}
-                  className="h-11 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] font-mono text-sm font-bold"
-                />
-                <select
-                  value={fromCurr}
-                  onChange={(e) => setFromCurr(e.target.value)}
-                  className="h-11 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-extrabold"
-                >
-                  {Object.keys(rates).map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-                <select
-                  value={toCurr}
-                  onChange={(e) => setToCurr(e.target.value)}
-                  className="h-11 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-extrabold"
-                >
-                  {Object.keys(rates).map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="p-4 rounded-2xl bg-[#F5F6F2] dark:bg-[#121316] font-mono text-xl font-extrabold text-[#0B7A75]">
-                {Number(convAmount || 0).toLocaleString('en-US')} {fromCurr} ={' '}
-                {convertedValue.toLocaleString('en-US', { maximumFractionDigits: 2 })} {toCurr}
-              </div>
-            </div>
-          )}
-
-          {activePanel === 'account' && (
-            <form onSubmit={handleSaveAccount} className="space-y-3.5 max-w-lg">
-              {savedNotice && <div className="text-xs font-bold text-emerald-600">{savedNotice}</div>}
-              <div className="flex items-center gap-3 pb-1">
-                {user?.avatarUrl ? (
-                  <img
-                    src={user.avatarUrl}
-                    alt={user.fullName}
-                    className="w-12 h-12 rounded-full object-cover border-2 border-[#0B7A75]"
-                  />
-                ) : (
-                  <div className="w-12 h-12 rounded-full bg-[#0E1B2C] text-white flex items-center justify-center text-sm font-black">
-                    {getInitials(user?.fullName || 'N')}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => avatarFileInputRef.current?.click()}
-                  disabled={avatarUploading}
-                  className="h-9 px-3.5 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-extrabold inline-flex items-center gap-1.5 hover:border-[#0B7A75]"
-                >
-                  <Camera className="w-3.5 h-3.5 text-[#0B7A75]" />
-                  <span>{avatarUploading ? 'Uploading...' : 'Change Profile Photo'}</span>
-                </button>
-              </div>
-              <div>
-                <label className="block text-xs font-bold mb-1">Full Name</label>
-                <input
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-semibold"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold mb-1">Phone Number</label>
-                <input
-                  type="tel"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-semibold"
-                />
-              </div>
-              <button
-                type="submit"
-                className="h-10 px-5 rounded-xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] text-xs font-extrabold"
-              >
-                Save Changes
-              </button>
-            </form>
-          )}
-
-          {activePanel === 'legal' && (
-            <div className="text-xs text-slate-600 dark:text-slate-300 space-y-2 leading-relaxed">
-              <p>
-                <strong>Privacy-First Architecture:</strong> All itineraries, memories, and squad
-                chat messages default to Private. Public Explore sharing requires your explicit
-                consent and can be revoked instantaneously.
-              </p>
-              <p>
-                <strong>Email &amp; PII Protection:</strong> Public traveler cards strictly exclude
-                email addresses, phone numbers, and private receipt data.
-              </p>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Region 1: SERVICES & BOOKINGS (1:1 Mobile ProfileScreen) */}
+      {/* Region 1: SERVICES & BOOKINGS (Inline Accordion Expansion Directly Beneath Each Row) */}
       <section className="space-y-2">
         <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
           SERVICES &amp; BOOKINGS
         </h3>
         <div className="rounded-[22px] bg-white dark:bg-[#1C1D21] border border-[#E2E8F0] dark:border-[#2A2D35] divide-y divide-[#F1F5F9] dark:divide-[#262932] overflow-hidden">
-          <button
-            type="button"
-            data-testid="web-profile-open-tickets"
-            onClick={() => openPanel('tickets')}
-            className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
-          >
-            <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
-              <Ticket className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">My Tickets</div>
-              <div className="text-xs text-slate-500 truncate">{ticketSubtitle}</div>
-            </div>
-            {bookedTickets.length > 0 && (
-              <span className="px-2.5 py-1 rounded-full bg-[#0F172A] dark:bg-[#1E293B] text-white text-[11px] font-extrabold shrink-0">
-                {bookedTickets.length} active
-              </span>
-            )}
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-          </button>
-
-          <button
-            type="button"
-            data-testid="web-profile-open-bookings"
-            onClick={() => openPanel('bookings')}
-            className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
-          >
-            <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
-              <Building2 className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">
-                My Bookings
+          <div>
+            <button
+              type="button"
+              data-testid="web-profile-open-tickets"
+              aria-expanded={activePanel === 'tickets'}
+              onClick={() => openPanel('tickets')}
+              className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
+            >
+              <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
+                <Ticket className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
               </div>
-              <div className="text-xs text-slate-500 truncate">{hotelSubtitle}</div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-          </button>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">My Tickets</div>
+                <div className="text-xs text-slate-500 truncate">{ticketSubtitle}</div>
+              </div>
+              {bookedTickets.length > 0 && (
+                <span className="px-2.5 py-1 rounded-full bg-[#0F172A] dark:bg-[#1E293B] text-white text-[11px] font-extrabold shrink-0">
+                  {bookedTickets.length} active
+                </span>
+              )}
+              <ChevronRight
+                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                  activePanel === 'tickets' ? 'rotate-90 text-[#0B7A75]' : ''
+                }`}
+              />
+            </button>
+            {activePanel === 'tickets' && (
+              <div
+                data-testid="web-profile-panel-tickets"
+                className="px-4 py-4 bg-[#F8FAFC] dark:bg-[#16181D] border-t border-[#E2E8F0]/80 dark:border-[#2A2D35]"
+              >
+                {bookedTickets.length === 0 ? (
+                  <p className="text-xs text-slate-500">No booked flights yet.</p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {bookedTickets.map((tkt) => (
+                      <div
+                        key={tkt.id}
+                        className="rounded-2xl bg-[#0E1B2C] text-white p-5 space-y-3 border border-white/10"
+                      >
+                        <div className="flex items-center justify-between text-xs font-bold text-emerald-300">
+                          <span>{tkt.flight.airlineName}</span>
+                          <span className="font-mono font-black">{tkt.pnr}</span>
+                        </div>
+                        <div className="flex items-center justify-between font-mono text-2xl font-black">
+                          <span>{tkt.flight.origin}</span>
+                          <Plane className="w-5 h-5 text-emerald-400" />
+                          <span>{tkt.flight.destination}</span>
+                        </div>
+                        <div className="pt-2 border-t border-white/15 flex items-center justify-between text-xs text-slate-300">
+                          <span>
+                            {tkt.passengers?.[0]?.fullName} · Seat {tkt.passengers?.[0]?.seat || '12A'}
+                          </span>
+                          <span className="font-mono font-bold text-white">
+                            {formatVND(tkt.totalAmount)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <button
+              type="button"
+              data-testid="web-profile-open-bookings"
+              aria-expanded={activePanel === 'bookings'}
+              onClick={() => openPanel('bookings')}
+              className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
+            >
+              <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
+                <Building2 className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">
+                  My Bookings
+                </div>
+                <div className="text-xs text-slate-500 truncate">{hotelSubtitle}</div>
+              </div>
+              <ChevronRight
+                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                  activePanel === 'bookings' ? 'rotate-90 text-[#0B7A75]' : ''
+                }`}
+              />
+            </button>
+            {activePanel === 'bookings' && (
+              <div
+                data-testid="web-profile-panel-bookings"
+                className="px-4 py-4 bg-[#F8FAFC] dark:bg-[#16181D] border-t border-[#E2E8F0]/80 dark:border-[#2A2D35]"
+              >
+                {bookedHotels.length === 0 ? (
+                  <p className="text-xs text-slate-500">No booked hotel stays yet.</p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {bookedHotels.map((stay) => (
+                      <div
+                        key={stay.id}
+                        className="p-4 rounded-2xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] space-y-2"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-extrabold text-[#0B7A75]">CONFIRMED VOUCHER</span>
+                          <span className="font-mono text-xs font-black">{stay.voucherCode}</span>
+                        </div>
+                        <div className="text-sm font-extrabold">{stay.hotel.name}</div>
+                        <div className="text-xs text-slate-500">
+                          {stay.checkIn} → {stay.checkOut} · Guest: {stay.guestName}
+                        </div>
+                        <div className="font-mono text-sm font-extrabold text-[#0B7A75]">
+                          {formatVND(stay.totalAmount)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
-      {/* Region 2: PAYMENT & FINANCE */}
+      {/* Region 2: PAYMENT & FINANCE (Inline Accordion Expansion Directly Beneath Each Row) */}
       <section className="space-y-2">
         <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
           PAYMENT &amp; FINANCE
         </h3>
         <div className="rounded-[22px] bg-white dark:bg-[#1C1D21] border border-[#E2E8F0] dark:border-[#2A2D35] divide-y divide-[#F1F5F9] dark:divide-[#262932] overflow-hidden">
-          <button
-            type="button"
-            data-testid="web-profile-open-cards"
-            onClick={() => openPanel('cards')}
-            className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
-          >
-            <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
-              <CreditCard className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">
-                Payment Methods
+          <div>
+            <button
+              type="button"
+              data-testid="web-profile-open-cards"
+              aria-expanded={activePanel === 'cards'}
+              onClick={() => openPanel('cards')}
+              className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
+            >
+              <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
+                <CreditCard className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
               </div>
-              <div className="text-xs text-slate-500 truncate">{cardSubtitle}</div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-          </button>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">
+                  Payment Methods
+                </div>
+                <div className="text-xs text-slate-500 truncate">{cardSubtitle}</div>
+              </div>
+              <ChevronRight
+                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                  activePanel === 'cards' ? 'rotate-90 text-[#0B7A75]' : ''
+                }`}
+              />
+            </button>
+            {activePanel === 'cards' && (
+              <div
+                data-testid="web-profile-panel-cards"
+                className="px-4 py-4 bg-[#F8FAFC] dark:bg-[#16181D] border-t border-[#E2E8F0]/80 dark:border-[#2A2D35] space-y-3"
+              >
+                {cards.map((c) => (
+                  <div
+                    key={c.id}
+                    className="p-3.5 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#1C1D21] flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-3">
+                      <CreditCard className="w-5 h-5 text-[#0B7A75]" />
+                      <div>
+                        <div className="text-xs font-extrabold">
+                          {c.brand} •••• {c.last4}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {c.holderName}
+                          {c.expiry ? ` · Exp ${c.expiry}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {!c.isDefault && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            typeof syncSetDefaultCard === 'function'
+                              ? syncSetDefaultCard(c.id)
+                              : setDefaultCard(c.id)
+                          }
+                          className="text-[11px] font-bold text-[#0B7A75]"
+                        >
+                          Set Default
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="Remove card"
+                        onClick={() =>
+                          typeof syncRemoveCard === 'function'
+                            ? syncRemoveCard(c.id)
+                            : removeCard(c.id)
+                        }
+                        className="p-1.5 text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {cardError && (
+                  <div className="text-xs font-bold text-red-600 dark:text-red-400">{cardError}</div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#E3E6E0] dark:border-[#2A2D35]">
+                  <input
+                    type="text"
+                    value={cardNum}
+                    onChange={(e) => {
+                      setCardNum(e.target.value);
+                      setCardError(null);
+                    }}
+                    placeholder="Card number (13-19 digits)"
+                    className="h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={cardHolder}
+                    onChange={(e) => setCardHolder(e.target.value)}
+                    placeholder="Cardholder Name"
+                    className="h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={cardExpiry}
+                    onChange={(e) => setCardExpiry(e.target.value)}
+                    placeholder="Expiry (MM/YY)"
+                    maxLength={5}
+                    className="h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      value={cardCvv}
+                      onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="CVV (local check)"
+                      maxLength={4}
+                      className="flex-1 h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={cardSaving}
+                      onClick={async () => {
+                        const cleanNum = cardNum.replace(/\D/g, '');
+                        if (!cleanNum || !isValidLuhnCard(cleanNum)) {
+                          setCardError('Please enter a valid card number (Luhn check failed).');
+                          return;
+                        }
+                        const exp = cardExpiry.trim() || '12/29';
+                        if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(exp)) {
+                          setCardError('Expiry must be in MM/YY format.');
+                          return;
+                        }
+                        if (cardCvv && (cardCvv.length < 3 || cardCvv.length > 4)) {
+                          setCardError('CVV must be 3 or 4 digits.');
+                          return;
+                        }
+                        setCardError(null);
+                        setCardSaving(true);
+                        try {
+                          if (typeof syncAddCard === 'function') {
+                            await syncAddCard({
+                              number: cardNum,
+                              holderName: cardHolder || user?.fullName || 'TRAVELER',
+                              expiry: exp,
+                            });
+                          } else {
+                            addCard({
+                              number: cardNum,
+                              holderName: cardHolder || user?.fullName || 'TRAVELER',
+                              expiry: exp,
+                            });
+                          }
+                          setCardNum('');
+                          setCardExpiry('');
+                          setCardCvv('');
+                        } catch (err: unknown) {
+                          setCardError((err as Error)?.message || 'Unable to save payment card.');
+                        } finally {
+                          setCardSaving(false);
+                        }
+                      }}
+                      className="h-10 px-4 rounded-xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] text-xs font-extrabold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <Plus className="w-4 h-4" /> {cardSaving ? 'Saving...' : 'Add Card'}
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  PCI-DSS Tokenized Vault: only card brand, last 4 digits, and token are stored. CVV is never transmitted or saved.
+                </p>
+              </div>
+            )}
+          </div>
 
-          <button
-            type="button"
-            data-testid="web-profile-open-currency"
-            onClick={() => openPanel('currency')}
-            className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
-          >
-            <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
-              <ArrowLeftRight className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">
-                Currency Converter
+          <div>
+            <button
+              type="button"
+              data-testid="web-profile-open-currency"
+              aria-expanded={activePanel === 'currency'}
+              onClick={() => openPanel('currency')}
+              className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
+            >
+              <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
+                <ArrowLeftRight className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
               </div>
-              <div className="text-xs text-slate-500 truncate">
-                Live exchange rates (USD, VND, EUR, JPY)
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">
+                  Currency Converter
+                </div>
+                <div className="text-xs text-slate-500 truncate">
+                  Live exchange rates (USD, VND, EUR, JPY)
+                </div>
               </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-          </button>
+              <ChevronRight
+                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                  activePanel === 'currency' ? 'rotate-90 text-[#0B7A75]' : ''
+                }`}
+              />
+            </button>
+            {activePanel === 'currency' && (
+              <div
+                data-testid="web-profile-panel-currency"
+                className="px-4 py-4 bg-[#F8FAFC] dark:bg-[#16181D] border-t border-[#E2E8F0]/80 dark:border-[#2A2D35]"
+              >
+                <div data-testid="web-currency-converter" className="space-y-3">
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <input
+                      type="number"
+                      value={convAmount}
+                      onChange={(e) => setConvAmount(e.target.value)}
+                      className="h-11 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] font-mono text-sm font-bold"
+                    />
+                    <select
+                      value={fromCurr}
+                      onChange={(e) => setFromCurr(e.target.value)}
+                      className="h-11 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] text-xs font-extrabold"
+                    >
+                      {Object.keys(rates).map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={toCurr}
+                      onChange={(e) => setToCurr(e.target.value)}
+                      className="h-11 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] text-xs font-extrabold"
+                    >
+                      {Object.keys(rates).map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-white dark:bg-[#121316] border border-[#E3E6E0] dark:border-[#2A2D35] font-mono text-xl font-extrabold text-[#0B7A75]">
+                    {Number(convAmount || 0).toLocaleString('en-US')} {fromCurr} ={' '}
+                    {convertedValue.toLocaleString('en-US', { maximumFractionDigits: 2 })} {toCurr}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
 
-          <button
-            type="button"
-            data-testid="web-profile-open-account"
-            onClick={() => openPanel('account')}
-            className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
-          >
-            <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
-              <User className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">
-                Account Settings
+          <div ref={accountRowRef}>
+            <button
+              type="button"
+              data-testid="web-profile-open-account"
+              aria-expanded={activePanel === 'account'}
+              onClick={() => openPanel('account')}
+              className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
+            >
+              <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
+                <User className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
               </div>
-              <div className="text-xs text-slate-500 truncate">
-                Personal details, security &amp; password
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">
+                  Account Settings
+                </div>
+                <div className="text-xs text-slate-500 truncate">
+                  Personal details, security &amp; password
+                </div>
               </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-          </button>
+              <ChevronRight
+                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                  activePanel === 'account' ? 'rotate-90 text-[#0B7A75]' : ''
+                }`}
+              />
+            </button>
+            {activePanel === 'account' && (
+              <div
+                data-testid="web-profile-panel-account"
+                className="px-4 py-4 bg-[#F8FAFC] dark:bg-[#16181D] border-t border-[#E2E8F0]/80 dark:border-[#2A2D35]"
+              >
+                <form onSubmit={handleSaveAccount} className="space-y-3.5 max-w-lg">
+                  {savedNotice && <div className="text-xs font-bold text-emerald-600">{savedNotice}</div>}
+                  <div className="flex items-center gap-3 pb-1">
+                    {user?.avatarUrl ? (
+                      <img
+                        src={user.avatarUrl}
+                        alt={user.fullName}
+                        className="w-12 h-12 rounded-full object-cover border-2 border-[#0B7A75]"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-full bg-[#0E1B2C] text-white flex items-center justify-center text-sm font-black">
+                        {getInitials(user?.fullName || 'N')}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => avatarFileInputRef.current?.click()}
+                      disabled={avatarUploading}
+                      className="h-9 px-3.5 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] text-xs font-extrabold inline-flex items-center gap-1.5 hover:border-[#0B7A75]"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[#0B7A75]" />
+                      <span>{avatarUploading ? 'Uploading...' : 'Change Profile Photo'}</span>
+                    </button>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Full Name</label>
+                    <input
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] text-xs font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Phone Number</label>
+                    <input
+                      type="tel"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#121316] text-xs font-semibold"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="h-10 px-5 rounded-xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] text-xs font-extrabold"
+                  >
+                    Save Changes
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
@@ -775,24 +794,48 @@ export default function ProfilePage() {
             <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => openPanel('legal')}
-            className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
-          >
-            <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">
-                Legal &amp; Privacy
+          <div>
+            <button
+              type="button"
+              data-testid="web-profile-open-legal"
+              aria-expanded={activePanel === 'legal'}
+              onClick={() => openPanel('legal')}
+              className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-slate-50 dark:hover:bg-[#22252D] transition"
+            >
+              <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] dark:bg-[#1E293B] border border-[#E2E8F0] dark:border-[#334155] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4.5 h-4.5 text-[#0F172A] dark:text-white" />
               </div>
-              <div className="text-xs text-slate-500 truncate">
-                Terms of service, GDPR &amp; data rights
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-extrabold text-[#0E1B2C] dark:text-white">
+                  Legal &amp; Privacy
+                </div>
+                <div className="text-xs text-slate-500 truncate">
+                  Terms of service, GDPR &amp; data rights
+                </div>
               </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-          </button>
+              <ChevronRight
+                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                  activePanel === 'legal' ? 'rotate-90 text-[#0B7A75]' : ''
+                }`}
+              />
+            </button>
+            {activePanel === 'legal' && (
+              <div
+                data-testid="web-profile-panel-legal"
+                className="px-4 py-4 bg-[#F8FAFC] dark:bg-[#16181D] border-t border-[#E2E8F0]/80 dark:border-[#2A2D35] text-xs text-slate-600 dark:text-slate-300 space-y-2 leading-relaxed"
+              >
+                <p>
+                  <strong>Privacy-First Architecture:</strong> All itineraries, memories, and squad
+                  chat messages default to Private. Public Explore sharing requires your explicit
+                  consent and can be revoked instantaneously.
+                </p>
+                <p>
+                  <strong>Email &amp; PII Protection:</strong> Public traveler cards strictly exclude
+                  email addresses, phone numbers, and private receipt data.
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       </section>
 

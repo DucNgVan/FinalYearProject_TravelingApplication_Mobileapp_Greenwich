@@ -24,6 +24,7 @@ import {
 } from '../../utils/format';
 import TravelerProfileModal, { PublicTravelerSeed } from '../../components/common/TravelerProfileModal';
 import ReportSafetyModal from '../../components/common/ReportSafetyModal';
+import HorizontalDragScroll from '../../components/common/HorizontalDragScroll';
 
 const BASE_CITIES = [
   'All',
@@ -259,8 +260,11 @@ export default function ExplorePage() {
         </div>
       </form>
 
-      {/* Row 3: Pace Chips (1:1 Mobile Order) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+      {/* Row 3: Pace Chips (1:1 Mobile Order, mouse drag-to-scroll enabled) */}
+      <HorizontalDragScroll
+        data-testid="web-explore-pace-chips"
+        className="flex items-center gap-2 pb-0.5"
+      >
         {PACE_CHIPS.map((pace) => {
           const active = selectedPace === pace.id;
           return (
@@ -268,7 +272,7 @@ export default function ExplorePage() {
               key={pace.id}
               type="button"
               onClick={() => handlePaceSelect(pace.id)}
-              className={`px-3.5 py-2 rounded-full text-xs whitespace-nowrap transition border ${
+              className={`px-3.5 py-2 rounded-full text-xs whitespace-nowrap transition border shrink-0 ${
                 active
                   ? 'bg-[#0E1B2C] text-white border-[#0E1B2C] dark:bg-white dark:text-[#0E1B2C] dark:border-white font-extrabold'
                   : 'bg-white dark:bg-[#1C1D21] text-[#0E1B2C] dark:text-slate-200 border-[#E3E6E0] dark:border-[#2A2D35] font-semibold hover:border-slate-400'
@@ -278,10 +282,13 @@ export default function ExplorePage() {
             </button>
           );
         })}
-      </div>
+      </HorizontalDragScroll>
 
-      {/* Row 4: City Chips (1:1 Mobile Style) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      {/* Row 4: City Chips (1:1 Mobile Style, mouse drag-to-scroll enabled) */}
+      <HorizontalDragScroll
+        data-testid="web-explore-city-chips"
+        className="flex items-center gap-2 pb-1"
+      >
         {cityChips.map((city) => {
           const slug = normalizeSearchText(city).replace(/\s+/g, '-');
           const active = selectedCity === city;
@@ -291,7 +298,7 @@ export default function ExplorePage() {
               type="button"
               data-testid={`web-city-chip-${slug}`}
               onClick={() => handleCitySelect(city)}
-              className={`px-3 py-1.5 rounded-full text-[11.5px] whitespace-nowrap transition border ${
+              className={`px-3 py-1.5 rounded-full text-[11.5px] whitespace-nowrap transition border shrink-0 ${
                 active
                   ? 'bg-[#E2E8F0] dark:bg-[#2A2D35] border-[#94A3B8] dark:border-slate-500 text-[#0E1B2C] dark:text-white font-extrabold'
                   : 'bg-transparent border-[#E3E6E0] dark:border-[#2A2D35] text-slate-500 dark:text-slate-400 font-semibold hover:border-slate-400'
@@ -301,7 +308,7 @@ export default function ExplorePage() {
             </button>
           );
         })}
-      </div>
+      </HorizontalDragScroll>
 
       {forkStatus && (
         <div className="rounded-2xl bg-[#065F46] text-white px-4 py-3 text-xs font-bold flex items-center gap-2">
@@ -465,23 +472,28 @@ export default function ExplorePage() {
                   </div>
                 </div>
 
-                {/* Horizontal Peek Real Traveler Photos Carousel (ONLY approvedPhotos, ZERO stock cover) */}
+                {/* Horizontal Peek Real Traveler Photos Carousel (Mouse Drag-to-Scroll + Prev/Next Arrows) */}
                 {validPhotos.length > 0 && (
-                  <div
+                  <HorizontalDragScroll
                     data-testid={`web-blueprint-carousel-${bp.id}`}
-                    className="flex gap-2.5 overflow-x-auto snap-x pb-1"
+                    showArrows={validPhotos.length > 1}
+                    prevTestId={`web-blueprint-carousel-prev-${bp.id}`}
+                    nextTestId={`web-blueprint-carousel-next-${bp.id}`}
+                    scrollStep={240}
+                    className="flex gap-2.5 pb-1"
                   >
                     {validPhotos.map((ph, idx) => (
                       <div
                         key={ph.id || idx}
-                        className={`relative rounded-2xl overflow-hidden bg-slate-200 dark:bg-[#121316] shrink-0 snap-start ${
+                        className={`relative rounded-2xl overflow-hidden bg-slate-200 dark:bg-[#121316] shrink-0 ${
                           validPhotos.length === 1 ? 'w-full h-[246px]' : 'w-[228px] h-[246px]'
                         }`}
                       >
                         <img
                           src={ph.photoUri}
                           alt={ph.locationName || bp.title}
-                          className="w-full h-full object-cover"
+                          draggable={false}
+                          className="w-full h-full object-cover pointer-events-none select-none"
                         />
                         {validPhotos.length > 1 && (
                           <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-xs text-white text-[10px] font-extrabold">
@@ -498,7 +510,7 @@ export default function ExplorePage() {
                         )}
                       </div>
                     ))}
-                  </div>
+                  </HorizontalDragScroll>
                 )}
 
                 {/* Metadata Row: Solid Dark Pill (2D · BALANCED) + City · Stops (ZERO privacy pill!) */}
