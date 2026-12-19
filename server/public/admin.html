@@ -1,263 +1,762 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Nomadix Back-Office • Omnichannel Support & Booking Agent Console</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nomadix Admin · Support, Refunds &amp; Safety</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <script src="/socket.io/socket.io.js"></script>
   <style>
-    body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #0B0F17; color: #F8FAFC; }
-    .mono { font-family: 'JetBrains Mono', monospace; }
-    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
-    .custom-scroll::-webkit-scrollbar-track { background: #111827; }
-    .custom-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
-  </style>
-</head>
-<body class="min-h-screen flex flex-col bg-[#0B0F17] text-slate-100 antialiased">
+    :root {
+      --nx-bg: #F5F6F2;
+      --nx-surface: #FFFFFF;
+      --nx-text: #0E1B2C;
+      --nx-muted: #5B6776;
+      --nx-border: #E3E6E0;
+      --nx-teal: #0B7A75;
+      --nx-danger: #B91C1C;
+    }
 
-  <!-- Top Agent Shift Bar (Booking.com / Trip.com Back-Office Standard) -->
-  <header class="h-16 border-b border-slate-800 bg-[#0E1B2C]/95 backdrop-blur-md px-6 flex items-center justify-between sticky top-0 z-50">
-    <div class="flex items-center gap-4">
-      <div class="flex items-center gap-2.5">
-        <div class="w-9 h-9 rounded-xl bg-white flex items-center justify-center font-black text-[#0E1B2C] text-lg shadow">
+    html.dark {
+      --nx-bg: #121316;
+      --nx-surface: #1C1D21;
+      --nx-text: #FFFFFF;
+      --nx-muted: #9CA3AF;
+      --nx-border: #2A2D35;
+      --nx-teal: #34D399;
+      --nx-danger: #DC2626;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--nx-bg);
+      color: var(--nx-text);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .nx-card {
+      background-color: var(--nx-surface);
+      border: 1px solid var(--nx-border);
+      border-radius: 22px;
+      box-shadow: 0 1px 2px rgba(14, 27, 44, 0.04);
+    }
+
+    .nx-input {
+      background-color: var(--nx-bg);
+      border: 1px solid var(--nx-border);
+      color: var(--nx-text);
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+
+    .nx-input:focus {
+      outline: none;
+      border-color: #0B7A75;
+      box-shadow: 0 0 0 3px rgba(11, 122, 117, 0.12);
+    }
+
+    button:focus-visible,
+    select:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid #0B7A75;
+      outline-offset: 2px;
+    }
+
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(91, 103, 118, 0.24);
+      border-radius: 999px;
+    }
+    html.dark .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(156, 163, 175, 0.24);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem('nomadix-admin-theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (_) {}
+    })();
+  </script>
+</head>
+<body class="min-h-screen flex bg-[#F5F6F2] dark:bg-[#121316] text-[#0E1B2C] dark:text-white">
+
+  <!-- Toast Notifications -->
+  <div id="toast-root" aria-live="polite" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2.5rem)] pointer-events-none"></div>
+
+  <!-- Admin Authentication Gate (Displayed until valid ADMIN session exists) -->
+  <div id="admin-login-screen" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#F5F6F2] dark:bg-[#121316]">
+    <div class="w-full max-w-md nx-card p-8 space-y-6 shadow-sm">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] flex items-center justify-center font-black text-xl shrink-0">
           N
         </div>
         <div>
-          <span class="font-extrabold text-base tracking-tight text-white">NOMADIX</span>
-          <span class="text-[11px] font-bold px-2 py-0.5 ml-2 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30">Omnichannel Agent Console</span>
+          <h1 class="text-lg font-extrabold tracking-tight text-[#0E1B2C] dark:text-white">Nomadix Admin Sign In</h1>
+          <p class="text-xs text-[#5B6776] dark:text-[#9CA3AF]">Back-Office Operations, Refunds &amp; Trust &amp; Safety</p>
         </div>
       </div>
-      <div class="h-5 w-px bg-slate-700 hidden md:block"></div>
-      <span class="text-xs font-medium text-slate-300 hidden lg:inline-block">Tier 1 & Tier 2 Live Booking Desk • GDS / Duffel / Refunds</span>
-    </div>
 
-    <div class="flex items-center gap-4">
-      <div id="gateway-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-semibold">
-        <span id="gateway-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-        <span id="gateway-status-text">Connecting Live Gateway...</span>
+      <div class="flex items-center gap-1 p-1 rounded-full bg-[#F5F6F2] dark:bg-[#121316] border border-[#E3E6E0] dark:border-[#2A2D35]">
+        <button type="button" id="login-mode-code" onclick="setLoginMode('passcode')" class="flex-1 py-2 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer">
+          Shift Passcode
+        </button>
+        <button type="button" id="login-mode-account" onclick="setLoginMode('account')" class="flex-1 py-2 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer">
+          Admin Account
+        </button>
       </div>
 
-      <div class="flex items-center gap-2.5 pl-3 border-l border-slate-700">
-        <div class="w-8 h-8 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-xs font-extrabold text-sky-300" id="agent-initials">
+      <div id="admin-login-error" class="hidden p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-xs font-bold text-[#B91C1C] dark:text-red-300"></div>
+
+      <form id="admin-login-form" onsubmit="handleAdminLogin(event)" class="space-y-4">
+        <div id="login-fields-passcode" class="space-y-3">
+          <div>
+            <label for="login-agent-name" class="block text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] mb-1.5">Specialist Name</label>
+            <select id="login-agent-name" class="w-full h-11 px-3.5 rounded-2xl nx-input text-xs font-bold">
+              <option value="Alex Danvers">Alex Danvers (Customer Care &amp; Ops)</option>
+              <option value="Linh Tran">Linh Tran (Refunds &amp; Finance)</option>
+            </select>
+          </div>
+          <div>
+            <label for="login-passcode" class="block text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] mb-1.5">Shift Passcode</label>
+            <input
+              id="login-passcode"
+              type="password"
+              autocomplete="current-password"
+              placeholder="Enter ADMIN_CONSOLE_PASSCODE"
+              class="w-full h-11 px-4 rounded-2xl nx-input text-sm font-semibold"
+            />
+          </div>
+        </div>
+
+        <div id="login-fields-account" class="hidden space-y-3">
+          <div>
+            <label for="login-email" class="block text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] mb-1.5">Administrator Email</label>
+            <input
+              id="login-email"
+              type="email"
+              autocomplete="email"
+              placeholder="admin@nomadix.app"
+              class="w-full h-11 px-4 rounded-2xl nx-input text-sm font-medium"
+            />
+          </div>
+          <div>
+            <label for="login-password" class="block text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] mb-1.5">Password</label>
+            <input
+              id="login-password"
+              type="password"
+              autocomplete="current-password"
+              placeholder="Enter administrator password"
+              class="w-full h-11 px-4 rounded-2xl nx-input text-sm font-medium"
+            />
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          id="btn-admin-login-submit"
+          class="w-full h-11 rounded-2xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] text-sm font-extrabold hover:opacity-90 transition cursor-pointer"
+        >
+          Sign In to Back-Office
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Desktop Left Navigation Rail (1:1 Nomadix Website AppShell.tsx) -->
+  <aside class="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-[#E3E6E0] dark:border-[#2A2D35] bg-[#FFFFFF] dark:bg-[#1C1D21] sticky top-0 h-screen">
+    <div class="px-6 py-5 flex items-center gap-3 border-b border-[#EEF0EB] dark:border-[#2A2D35]">
+      <div class="w-10 h-10 rounded-2xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] flex items-center justify-center font-black text-lg shadow-sm shrink-0">
+        N
+      </div>
+      <div>
+        <div class="text-base font-extrabold tracking-tight">NOMADIX</div>
+        <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Admin Operations</div>
+      </div>
+    </div>
+
+    <nav aria-label="Admin workspaces" class="flex-1 px-3 py-4 space-y-1.5">
+      <button
+        type="button"
+        id="nav-tab-support"
+        onclick="switchWorkspace('support')"
+        class="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold transition cursor-pointer bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] shadow-sm"
+      >
+        <span class="flex items-center gap-3">
+          <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Support Inbox</span>
+        </span>
+        <span id="nav-badge-support" class="hidden mono text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-white/20 dark:bg-[#0E1B2C]/15">0</span>
+      </button>
+
+      <button
+        type="button"
+        id="nav-tab-refunds"
+        onclick="switchWorkspace('refunds')"
+        class="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#24262C]"
+      >
+        <span class="flex items-center gap-3">
+          <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
+          <span>Refunds & Bookings</span>
+        </span>
+        <span id="nav-badge-refunds" class="hidden mono text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">0</span>
+      </button>
+
+      <button
+        type="button"
+        id="nav-tab-safety"
+        onclick="switchWorkspace('safety')"
+        class="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#24262C]"
+      >
+        <span class="flex items-center gap-3">
+          <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+          <span>Social & Safety Reports</span>
+        </span>
+        <span id="nav-badge-safety" class="hidden mono text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300">0</span>
+      </button>
+    </nav>
+
+    <!-- Bottom Operator Profile Card (exact AppShell.tsx pattern) -->
+    <div class="p-4 border-t border-[#EEF0EB] dark:border-[#2A2D35]">
+      <div class="flex items-center gap-3 px-2">
+        <div id="agent-initials" class="w-9 h-9 rounded-full bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] flex items-center justify-center text-xs font-extrabold shrink-0">
           AD
         </div>
-        <div class="text-left">
-          <select id="agent-selector" onchange="handleSwitchAgent(this.value)" class="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer">
-            <option value="Alex Danvers" class="bg-slate-900 text-white">Alex Danvers (Flight & GDS Specialist)</option>
-            <option value="Linh Tran" class="bg-slate-900 text-white">Linh Tran (Hotel & Refund Finance)</option>
+        <div class="min-w-0 flex-1">
+          <label for="agent-selector" class="sr-only">Active Operator</label>
+          <select
+            id="agent-selector"
+            onchange="handleSwitchAgent(this.value)"
+            class="w-full bg-transparent text-xs font-extrabold text-[#0E1B2C] dark:text-white focus:outline-none cursor-pointer truncate"
+          >
+            <option value="Alex Danvers" class="bg-white dark:bg-[#1C1D21] text-[#0E1B2C] dark:text-white">Alex Danvers</option>
+            <option value="Linh Tran" class="bg-white dark:bg-[#1C1D21] text-[#0E1B2C] dark:text-white">Linh Tran</option>
           </select>
-          <p class="text-[10px] text-emerald-400 font-semibold">● On Duty • Shift Active</p>
+          <p id="agent-role-label" class="text-[11px] text-slate-500 dark:text-slate-400 truncate">Customer Care &amp; Ops</p>
         </div>
+        <button
+          type="button"
+          id="btn-admin-signout"
+          onclick="handleAdminSignOut()"
+          title="Sign Out"
+          aria-label="Sign Out"
+          class="p-2 rounded-xl text-slate-400 hover:text-[#B91C1C] hover:bg-red-50 dark:hover:bg-red-950/30 transition cursor-pointer"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+        </button>
       </div>
     </div>
-  </header>
+  </aside>
 
-  <!-- Main Workspace -->
-  <main class="flex-1 max-w-[1440px] w-full mx-auto p-5 flex flex-col gap-5">
+  <!-- Main Content Area -->
+  <div class="flex-1 flex flex-col min-w-0">
 
-    <!-- SLA & Queue KPI Strip -->
-    <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
-      <div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between">
-        <div class="flex items-center justify-between text-slate-400 text-[11px] font-bold uppercase tracking-wider">
-          <span>Total Inquiries</span>
-          <span class="mono text-sky-400">ALL</span>
+    <!-- Top Header (Clean Nomadix Website AppShell.tsx style) -->
+    <header class="sticky top-0 z-30 h-16 px-4 lg:px-8 border-b border-[#E3E6E0] dark:border-[#2A2D35] bg-white/85 dark:bg-[#1C1D21]/85 backdrop-blur-md flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="lg:hidden w-8 h-8 rounded-xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] flex items-center justify-center font-black text-sm shrink-0">
+          N
         </div>
-        <div class="mt-2 flex items-baseline gap-2">
-          <span id="kpi-total" class="text-2xl font-black text-white mono">0</span>
-          <span class="text-[11px] text-slate-400 font-medium">Synced via REST</span>
-        </div>
-      </div>
-
-      <div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between">
-        <div class="flex items-center justify-between text-slate-400 text-[11px] font-bold uppercase tracking-wider">
-          <span>Unclaimed / Open</span>
-          <span class="mono text-amber-400">SLA &lt; 5m</span>
-        </div>
-        <div class="mt-2 flex items-baseline gap-2">
-          <span id="kpi-open" class="text-2xl font-black text-amber-400 mono">0</span>
-          <span class="text-[11px] text-amber-400/80 font-semibold">Awaiting specialist</span>
+        <div class="flex items-center gap-3 min-w-0">
+          <h1 id="workspace-title" class="text-base lg:text-lg font-extrabold tracking-tight truncate">Support Inbox</h1>
+          <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5B6776] dark:text-[#9CA3AF]">
+            <span id="gateway-dot" class="w-2 h-2 rounded-full bg-[#0B7A75] dark:bg-[#34D399]"></span>
+            <span id="gateway-status-text">Connecting</span>
+          </span>
         </div>
       </div>
 
-      <div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between">
-        <div class="flex items-center justify-between text-slate-400 text-[11px] font-bold uppercase tracking-wider">
-          <span>Pending Refunds</span>
-          <span class="mono text-rose-400">TIER 2</span>
-        </div>
-        <div class="mt-2 flex items-baseline gap-2">
-          <span id="kpi-refunds" class="text-2xl font-black text-rose-400 mono">0</span>
-          <span class="text-[11px] text-rose-400/80 font-semibold">Finance approval</span>
-        </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onclick="syncAllWorkspaces({ notify: true })"
+          aria-label="Refresh data"
+          title="Refresh data"
+          class="w-10 h-10 rounded-full border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] flex items-center justify-center hover:opacity-85 transition cursor-pointer"
+        >
+          <svg class="w-4 h-4 text-[#0E1B2C] dark:text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+        </button>
+
+        <button
+          type="button"
+          onclick="toggleTheme()"
+          aria-label="Toggle dark mode"
+          title="Toggle dark mode"
+          class="w-10 h-10 rounded-full border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] flex items-center justify-center hover:opacity-85 transition cursor-pointer"
+        >
+          <svg class="w-4 h-4 hidden dark:block text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg class="w-4 h-4 block dark:hidden text-[#0E1B2C]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+
+        <button
+          type="button"
+          onclick="handleAdminSignOut()"
+          class="lg:hidden h-10 px-3 rounded-full border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-bold text-[#B91C1C] cursor-pointer"
+        >
+          Sign Out
+        </button>
       </div>
+    </header>
 
-      <div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between">
-        <div class="flex items-center justify-between text-slate-400 text-[11px] font-bold uppercase tracking-wider">
-          <span>Resolved Cases</span>
-          <span class="mono text-emerald-400">CLOSED</span>
-        </div>
-        <div class="mt-2 flex items-baseline gap-2">
-          <span id="kpi-resolved" class="text-2xl font-black text-emerald-400 mono">0</span>
-          <span class="text-[11px] text-emerald-400 font-semibold">99.4% CSAT</span>
-        </div>
+    <!-- Mobile Workspace Capsule Tabs -->
+    <div class="lg:hidden px-4 pt-4">
+      <div class="flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#1C1D21] border border-[#E3E6E0] dark:border-[#2A2D35]">
+        <button type="button" id="mob-tab-support" onclick="switchWorkspace('support')" class="flex-1 py-2 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer">Inbox</button>
+        <button type="button" id="mob-tab-refunds" onclick="switchWorkspace('refunds')" class="flex-1 py-2 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer">Refunds</button>
+        <button type="button" id="mob-tab-safety" onclick="switchWorkspace('safety')" class="flex-1 py-2 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer">Safety</button>
       </div>
-    </section>
-
-    <!-- Booking.com 3-Column Agent Workspace: [Col 1: Queue] | [Col 2: Live Chat & Quick Macros] | [Col 3: Booking & Customer Inspector] -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[620px]">
-
-      <!-- COLUMN 1 (3 cols): Omnichannel Ticket Queue -->
-      <section class="lg:col-span-3 bg-slate-900/70 border border-slate-800 rounded-2xl flex flex-col overflow-hidden">
-        <div class="p-3.5 border-b border-slate-800 flex flex-col gap-2.5">
-          <div class="flex items-center justify-between">
-            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-300">Live Ticket Queue</h3>
-            <button onclick="pollLiveWorkspace()" class="text-[11px] font-bold text-sky-400 hover:text-sky-300">↻ Sync Now</button>
-          </div>
-          <input
-            id="search-input"
-            type="text"
-            placeholder="Search Ticket #, PNR, Traveler..."
-            class="w-full px-3 py-2 bg-slate-950/80 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500"
-          />
-          <div class="flex items-center gap-1 overflow-x-auto pb-1 custom-scroll text-[11px]">
-            <button onclick="setFilter('ALL')" id="filter-all" class="px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30">All</button>
-            <button onclick="setFilter('OPEN')" id="filter-open" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-medium">Open</button>
-            <button onclick="setFilter('IN_PROGRESS')" id="filter-in-progress" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-medium">Active</button>
-            <button onclick="setFilter('REFUND')" id="filter-refund" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-medium">Refunds</button>
-            <button onclick="setFilter('RESOLVED')" id="filter-resolved" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-medium">Resolved</button>
-          </div>
-        </div>
-
-        <div id="tickets-list" class="flex-1 overflow-y-auto custom-scroll p-2 space-y-1.5 max-h-[520px]"></div>
-      </section>
-
-      <!-- COLUMN 2 (5 cols): Live 2-Way Customer Chat & Quick Macros -->
-      <section class="lg:col-span-5 bg-slate-900/70 border border-slate-800 rounded-2xl flex flex-col overflow-hidden">
-        <div class="p-4 border-b border-slate-800 bg-slate-950/50 flex items-center justify-between">
-          <div>
-            <div class="flex items-center gap-2">
-              <span id="ticket-number-badge" class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-500/30 text-sky-300 mono text-xs font-bold">TICK-1001</span>
-              <span id="ticket-priority-badge" class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/30 text-rose-300 text-[10px] font-bold">HIGH</span>
-              <span id="ticket-status-pill" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">OPEN</span>
-            </div>
-            <h2 id="ticket-subject" class="text-sm font-extrabold text-white mt-1">Select a ticket from the queue</h2>
-          </div>
-        </div>
-
-        <!-- Messages Stream -->
-        <div id="messages-container" class="flex-1 overflow-y-auto p-4 space-y-3 custom-scroll bg-slate-950/30 max-h-[380px]"></div>
-
-        <!-- Quick Macros Bar (Booking.com Canned Agent Responses) -->
-        <div class="px-3 py-2 border-t border-slate-800/80 bg-slate-950/40">
-          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Quick Macros (1-Click Canned Replies)</div>
-          <div class="flex items-center gap-1.5 overflow-x-auto custom-scroll pb-1">
-            <button type="button" onclick="insertMacro('Hello! I have claimed your case and am checking your PNR reservation with the airline desk right now.')" class="shrink-0 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 font-medium border border-slate-700">✈ Checking PNR</button>
-            <button type="button" onclick="insertMacro('Great news! The property front desk has confirmed your early check-in request at no extra cost.')" class="shrink-0 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 font-medium border border-slate-700">🏨 Early Check-in OK</button>
-            <button type="button" onclick="insertMacro('Your refund has been verified under carrier waiver rules. I am approving the refund back to your card now.')" class="shrink-0 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 font-medium border border-slate-700">💳 Refund Verified</button>
-          </div>
-        </div>
-
-        <!-- Agent Reply Composer -->
-        <form id="reply-form" onsubmit="handleSendReply(event)" class="p-3 border-t border-slate-800 bg-slate-950/80 flex items-center gap-2.5">
-          <input
-            id="reply-input"
-            type="text"
-            placeholder="Reply directly to traveler's mobile app..."
-            class="flex-1 px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
-            required
-          />
-          <button
-            type="submit"
-            class="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold transition-all shadow-md shadow-sky-600/20"
-          >
-            Send ➤
-          </button>
-        </form>
-      </section>
-
-      <!-- COLUMN 3 (4 cols): Booking & Customer Inspector -->
-      <section class="lg:col-span-4 bg-slate-900/70 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-4">
-        <div class="space-y-4">
-          <div class="border-b border-slate-800 pb-3">
-            <h3 class="text-xs font-extrabold uppercase tracking-wider text-sky-400">Booking & Customer Inspector</h3>
-            <p class="text-[11px] text-slate-400 mt-0.5">Live PNR, payment ledger & specialist assignment</p>
-          </div>
-
-          <!-- Traveler Identity Card -->
-          <div class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
-            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Traveler Profile</div>
-            <div id="inspector-user-name" class="text-sm font-bold text-white">—</div>
-            <div id="inspector-user-email" class="text-xs text-slate-400 mono">—</div>
-            <div class="pt-1 flex items-center justify-between text-[11px]">
-              <span class="text-slate-400">Assigned Specialist:</span>
-              <span id="inspector-assigned-agent" class="font-bold text-emerald-400">Unassigned</span>
-            </div>
-          </div>
-
-          <!-- Linked Reservation / PNR Card -->
-          <div class="p-3.5 rounded-xl bg-[#0E1B2C] border border-slate-700/80 space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">Linked Booking / PNR</span>
-              <span id="inspector-booking-ref" class="px-2 py-0.5 rounded bg-white text-[#0E1B2C] mono text-xs font-black">NONE</span>
-            </div>
-            <p id="inspector-booking-summary" class="text-xs text-slate-200 font-medium">No reservation attached to this inquiry</p>
-            <div class="pt-2 border-t border-slate-700/70 flex items-center justify-between text-xs">
-              <span class="text-slate-300">Refund Claim:</span>
-              <span id="inspector-refund-amount" class="mono font-extrabold text-amber-300">0 VND</span>
-            </div>
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-slate-300">Refund Status:</span>
-              <span id="inspector-refund-status" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] font-bold mono">NONE</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Specialist Operational Controls -->
-        <div class="space-y-2.5 pt-3 border-t border-slate-800">
-          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Agent Operational Actions</div>
-          <button
-            onclick="handleClaimTicket()"
-            id="btn-claim-ticket"
-            class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold transition-colors"
-          >
-            🙋‍♂️ Claim & Assign Ticket to Me
-          </button>
-
-          <button
-            onclick="handleApproveRefund()"
-            id="btn-approve-refund"
-            class="w-full py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-extrabold transition-colors"
-          >
-            💳 Approve & Dispatch Refund
-          </button>
-
-          <button
-            onclick="handleResolveTicket()"
-            id="btn-resolve-ticket"
-            class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-md shadow-emerald-600/20 transition-colors"
-          >
-            ✓ Mark Ticket as Resolved
-          </button>
-        </div>
-      </section>
-
     </div>
 
-    <!-- Trust & Safety: Module 7 Community Q&A Moderation Queue -->
-    <section class="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 flex flex-col gap-4">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div>
-          <h2 class="text-sm font-extrabold text-white tracking-tight">Trust & Safety • Community Q&A Content Moderation Queue</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Live user reports submitted from the Nomadix Mobile Community Q&A Forum (/api/v1/moderation/reports)</p>
-        </div>
-        <span id="mod-pending-badge" class="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-bold mono">0 Pending</span>
-      </div>
-      <div id="moderation-queue-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
-    </section>
+    <main class="flex-1 px-4 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
 
-  </main>
+      <!-- ================================================================= -->
+      <!-- WORKSPACE 1: SUPPORT INBOX (Customer Care — Focused 2-Pane Inbox) -->
+      <!-- ================================================================= -->
+      <section id="workspace-support" class="space-y-5">
+        <!-- Clean Filter Capsule + Search (Matches ExplorePage.tsx) -->
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div class="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#1C1D21] border border-[#E3E6E0] dark:border-[#2A2D35] overflow-x-auto max-w-full">
+            <button type="button" onclick="setTicketFilter('OPEN')" id="tfilter-open" class="px-4 py-1.5 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer whitespace-nowrap">Needs Reply</button>
+            <button type="button" onclick="setTicketFilter('IN_PROGRESS')" id="tfilter-in-progress" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">In Progress</button>
+            <button type="button" onclick="setTicketFilter('REFUND')" id="tfilter-refund" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">Refund Cases</button>
+            <button type="button" onclick="setTicketFilter('RESOLVED')" id="tfilter-resolved" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">Resolved</button>
+            <button type="button" onclick="setTicketFilter('ALL')" id="tfilter-all" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">All</button>
+          </div>
+
+          <div class="relative w-full md:w-80">
+            <svg class="w-4 h-4 text-[#5B6776] dark:text-[#9CA3AF] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input
+              id="ticket-search-input"
+              type="text"
+              oninput="renderTickets()"
+              placeholder="Search ticket, customer, or PNR..."
+              class="w-full h-10 pl-10 pr-4 rounded-full bg-white dark:bg-[#1C1D21] border border-[#E3E6E0] dark:border-[#2A2D35] text-xs font-medium text-[#0E1B2C] dark:text-white placeholder-[#5B6776] dark:placeholder-[#9CA3AF] focus:outline-none focus:border-[#0B7A75]"
+            />
+          </div>
+        </div>
+
+        <!-- 2-Pane Calm Inbox Layout -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+          <!-- Left Pane: Conversations List (4 cols) -->
+          <div class="lg:col-span-4 nx-card overflow-hidden flex flex-col">
+            <div class="px-5 py-3.5 border-b border-[#EEF0EB] dark:border-[#2A2D35] flex items-center justify-between">
+              <span class="text-xs font-extrabold text-[#0E1B2C] dark:text-white">Customer Conversations</span>
+              <span id="inbox-count" class="mono text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF]">0</span>
+            </div>
+            <div id="tickets-list" class="divide-y divide-[#EEF0EB] dark:divide-[#2A2D35] overflow-y-auto custom-scroll max-h-[640px]"></div>
+          </div>
+
+          <!-- Right Pane: Active Thread + Contextual Booking & Customer Inspector (8 cols) -->
+          <div class="lg:col-span-8 nx-card overflow-hidden flex flex-col min-h-[640px]">
+            <!-- Conversation Header -->
+            <div class="px-6 py-4 border-b border-[#EEF0EB] dark:border-[#2A2D35] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span id="ticket-number-badge" class="mono text-xs font-extrabold text-[#0B7A75] dark:text-[#34D399]">—</span>
+                  <span id="ticket-status-pill" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#F5F6F2] dark:bg-[#121316] text-[#5B6776] dark:text-[#9CA3AF]">Select a conversation</span>
+                </div>
+                <h2 id="ticket-subject" class="text-base font-extrabold text-[#0E1B2C] dark:text-white mt-1 truncate">Choose a conversation on the left</h2>
+                <p id="ticket-customer-meta" class="text-xs text-[#5B6776] dark:text-[#9CA3AF] mt-0.5 truncate">—</p>
+              </div>
+
+              <div class="flex items-center gap-2 shrink-0 flex-wrap">
+                <button
+                  type="button"
+                  id="btn-toggle-inspector"
+                  onclick="toggleTicketInspector()"
+                  class="h-9 px-3.5 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-bold text-[#0E1B2C] dark:text-white hover:border-[#0B7A75] transition cursor-pointer"
+                >
+                  Details
+                </button>
+                <button
+                  type="button"
+                  id="btn-claim-ticket"
+                  onclick="handleClaimTicket()"
+                  class="h-9 px-3.5 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#1C1D21] text-xs font-bold text-[#0E1B2C] dark:text-white hover:border-[#0B7A75] transition cursor-pointer"
+                >
+                  Assign to Me
+                </button>
+                <button
+                  type="button"
+                  id="btn-resolve-ticket"
+                  onclick="handleResolveTicket()"
+                  class="h-9 px-4 rounded-xl bg-[#0B7A75] hover:bg-[#096560] text-white text-xs font-extrabold transition cursor-pointer"
+                >
+                  Resolve
+                </button>
+              </div>
+            </div>
+
+            <!-- Contextual Booking & Customer Inspector (Expands cleanly when linked to a reservation or toggled) -->
+            <div id="ticket-inspector-panel" class="hidden px-6 py-4 border-b border-[#EEF0EB] dark:border-[#2A2D35] bg-[#F5F6F2]/70 dark:bg-[#121316]/70">
+              <div class="flex items-center justify-between mb-2.5">
+                <h3 class="text-xs font-extrabold text-[#0E1B2C] dark:text-white">Booking & Customer Inspector</h3>
+                <span id="inspector-assigned-agent" class="text-xs font-semibold text-[#0B7A75] dark:text-[#34D399]">Unassigned</span>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div class="p-3.5 rounded-2xl bg-white dark:bg-[#1C1D21] border border-[#E3E6E0] dark:border-[#2A2D35] space-y-1">
+                  <div class="text-[11px] font-bold text-[#5B6776] dark:text-[#9CA3AF]">Traveler</div>
+                  <div id="inspector-user-name" class="font-extrabold text-[#0E1B2C] dark:text-white">—</div>
+                  <div id="inspector-user-email" class="mono text-[11px] text-[#5B6776] dark:text-[#9CA3AF]">—</div>
+                </div>
+                <div class="p-3.5 rounded-2xl bg-[#0E1B2C] text-white space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-semibold text-slate-300">Linked Reservation</span>
+                    <span id="inspector-booking-ref" class="mono text-xs font-extrabold px-2 py-0.5 rounded bg-white text-[#0E1B2C]">GENERAL</span>
+                  </div>
+                  <div id="inspector-booking-summary" class="text-xs text-slate-200 truncate">No reservation attached</div>
+                  <div class="flex items-center justify-between text-[11px] pt-1 border-t border-white/15">
+                    <span class="text-slate-300">Refund Claim: <strong id="inspector-refund-amount" class="mono text-amber-300">0 VND</strong></span>
+                    <span id="inspector-post-state" class="mono font-bold text-emerald-300">BOOKED</span>
+                  </div>
+                </div>
+              </div>
+              <div id="inspector-refund-bar" class="hidden mt-3 flex items-center justify-between gap-3 flex-wrap">
+                <span class="text-xs text-[#5B6776] dark:text-[#9CA3AF]">
+                  Duffel Order: <strong id="inspector-duffel-order" class="mono text-[#0E1B2C] dark:text-white">—</strong>
+                </span>
+                <div class="flex items-center gap-2">
+                  <button type="button" onclick="jumpToLinkedBooking()" class="h-8 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#1C1D21] text-xs font-bold text-[#0E1B2C] dark:text-white hover:border-[#0B7A75] cursor-pointer">
+                    Open in Refunds &amp; Bookings
+                  </button>
+                  <button type="button" id="btn-approve-refund" onclick="handleApproveRefund()" class="h-8 px-3.5 rounded-xl bg-[#0B7A75] hover:bg-[#096560] text-white text-xs font-extrabold cursor-pointer">
+                    Approve Refund
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Messages Stream -->
+            <div id="messages-container" class="flex-1 overflow-y-auto px-6 py-5 space-y-3.5 custom-scroll bg-[#F5F6F2]/50 dark:bg-[#121316]/50 max-h-[400px]">
+              <div class="py-16 text-center text-sm text-[#5B6776] dark:text-[#9CA3AF]">
+                Select a customer conversation on the left to reply in real time.
+              </div>
+            </div>
+
+            <!-- Quick Macros (Single clean horizontal row) -->
+            <div class="px-6 py-2.5 border-t border-[#EEF0EB] dark:border-[#2A2D35] bg-white dark:bg-[#1C1D21] flex items-center gap-2 overflow-x-auto custom-scroll">
+              <span class="text-[11px] font-bold text-[#5B6776] dark:text-[#9CA3AF] shrink-0">Quick Macros:</span>
+              <button type="button" onclick="insertMacro('Hi! I am checking your reservation with the airline right now and will update you shortly.')" class="shrink-0 px-3 py-1 rounded-full bg-[#F5F6F2] dark:bg-[#121316] border border-[#E3E6E0] dark:border-[#2A2D35] hover:border-[#0B7A75] text-xs font-semibold text-[#0E1B2C] dark:text-white cursor-pointer">Checking PNR</button>
+              <button type="button" onclick="insertMacro('Your hotel request has been confirmed directly with the property front desk.')" class="shrink-0 px-3 py-1 rounded-full bg-[#F5F6F2] dark:bg-[#121316] border border-[#E3E6E0] dark:border-[#2A2D35] hover:border-[#0B7A75] text-xs font-semibold text-[#0E1B2C] dark:text-white cursor-pointer">Hotel Confirmed</button>
+              <button type="button" onclick="insertMacro('Your refund has been verified and approved. Funds will return to your original payment method within 3-7 business days.')" class="shrink-0 px-3 py-1 rounded-full bg-[#F5F6F2] dark:bg-[#121316] border border-[#E3E6E0] dark:border-[#2A2D35] hover:border-[#0B7A75] text-xs font-semibold text-[#0E1B2C] dark:text-white cursor-pointer">Refund Approved</button>
+            </div>
+
+            <!-- Reply Composer -->
+            <form id="reply-form" onsubmit="handleSendReply(event)" class="px-6 py-4 border-t border-[#EEF0EB] dark:border-[#2A2D35] bg-white dark:bg-[#1C1D21] flex items-center gap-3">
+              <input
+                id="reply-input"
+                type="text"
+                placeholder="Write a reply to the traveler..."
+                class="flex-1 h-11 px-4 rounded-2xl nx-input text-sm font-medium placeholder-[#5B6776] dark:placeholder-[#9CA3AF]"
+                required
+              />
+              <button
+                type="submit"
+                class="h-11 px-5 rounded-2xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] hover:opacity-90 text-sm font-extrabold inline-flex items-center gap-2 transition cursor-pointer shrink-0"
+              >
+                <span>Send</span>
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+              </button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================= -->
+      <!-- WORKSPACE 2: REFUNDS & BOOKINGS (Post-Booking Finance & Ledger)   -->
+      <!-- ================================================================= -->
+      <section id="workspace-refunds" class="hidden space-y-5">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div class="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#1C1D21] border border-[#E3E6E0] dark:border-[#2A2D35] overflow-x-auto max-w-full">
+            <button type="button" onclick="setBookingFilter('ACTION_NEEDED')" id="bfilter-action" class="px-4 py-1.5 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer whitespace-nowrap">Action Needed</button>
+            <button type="button" onclick="setBookingFilter('CANCELLED_REFUND_PENDING')" id="bfilter-pending" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">Pending Refund</button>
+            <button type="button" onclick="setBookingFilter('MANUAL_REVIEW')" id="bfilter-manual" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">Manual Review</button>
+            <button type="button" onclick="setBookingFilter('ALL')" id="bfilter-all" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">All Bookings</button>
+            <button type="button" onclick="setBookingFilter('REFUNDED')" id="bfilter-refunded" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">Refunded</button>
+          </div>
+
+          <div class="relative w-full md:w-80">
+            <svg class="w-4 h-4 text-[#5B6776] dark:text-[#9CA3AF] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input
+              id="booking-search-input"
+              type="text"
+              oninput="renderAdminBookings()"
+              placeholder="Search PNR, Duffel order, or passenger..."
+              class="w-full h-10 pl-10 pr-4 rounded-full bg-white dark:bg-[#1C1D21] border border-[#E3E6E0] dark:border-[#2A2D35] text-xs font-medium text-[#0E1B2C] dark:text-white placeholder-[#5B6776] dark:placeholder-[#9CA3AF] focus:outline-none focus:border-[#0B7A75]"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- Bookings Queue (5 cols) -->
+          <div class="lg:col-span-5 nx-card overflow-hidden flex flex-col">
+            <div class="px-5 py-3.5 border-b border-[#EEF0EB] dark:border-[#2A2D35] flex items-center justify-between">
+              <span class="text-xs font-extrabold text-[#0E1B2C] dark:text-white">Reservations</span>
+              <span id="bookings-count" class="mono text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF]">0</span>
+            </div>
+            <div id="bookings-list" class="divide-y divide-[#EEF0EB] dark:divide-[#2A2D35] overflow-y-auto custom-scroll max-h-[640px]"></div>
+          </div>
+
+          <!-- Boarding-Pass Style Detail & Reconciliation Panel (7 cols) -->
+          <div class="lg:col-span-7 space-y-5">
+            <div id="booking-empty-state" class="nx-card p-12 text-center text-sm text-[#5B6776] dark:text-[#9CA3AF]">
+              Select a reservation on the left to inspect airline fare conditions, internal financial ledger entries, and dispatch refunds.
+            </div>
+
+            <div id="booking-detail-content" class="hidden space-y-5">
+              <!-- Midnight Navy Boarding Pass Card -->
+              <div class="rounded-[22px] bg-[#0E1B2C] text-white p-6 space-y-4 shadow-sm">
+                <div class="flex items-start justify-between gap-4">
+                  <div>
+                    <div class="text-xs font-semibold text-slate-300" id="detail-booking-type">Flight Reservation</div>
+                    <h2 id="detail-booking-route" class="text-xl font-extrabold tracking-tight mt-0.5">—</h2>
+                    <p id="detail-booking-traveler" class="text-xs text-slate-300 mt-1">—</p>
+                  </div>
+                  <div class="text-right">
+                    <div id="detail-booking-pnr" class="mono text-sm font-extrabold px-3 py-1 rounded-xl bg-white text-[#0E1B2C]">—</div>
+                    <div id="detail-booking-state" class="mono text-[11px] font-bold text-emerald-300 mt-2">BOOKED</div>
+                  </div>
+                </div>
+                <div class="pt-4 border-t border-white/15 grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
+                  <div>
+                    <div class="text-slate-400">Customer Paid</div>
+                    <div id="detail-booking-amount" class="mono font-extrabold text-sm mt-0.5">0 VND</div>
+                  </div>
+                  <div>
+                    <div class="text-slate-400">Duffel Order</div>
+                    <div id="detail-booking-duffel" class="mono font-bold mt-0.5 truncate">—</div>
+                  </div>
+                  <div>
+                    <div class="text-slate-400">Available Actions</div>
+                    <div id="detail-booking-actions" class="mono font-bold mt-0.5">—</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Fare Conditions & Ledger Grid -->
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div class="nx-card p-5 space-y-3">
+                  <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#5B6776] dark:text-[#9CA3AF]">Fare Conditions Snapshot</h3>
+                  <div class="space-y-2.5 text-xs">
+                    <div>
+                      <div class="text-[#5B6776] dark:text-[#9CA3AF]">Refund before departure</div>
+                      <div id="detail-cond-refund" class="font-bold text-[#0E1B2C] dark:text-white mt-0.5">—</div>
+                    </div>
+                    <div class="pt-2 border-t border-[#EEF0EB] dark:border-[#2A2D35]">
+                      <div class="text-[#5B6776] dark:text-[#9CA3AF]">Change before departure</div>
+                      <div id="detail-cond-change" class="font-bold text-[#0E1B2C] dark:text-white mt-0.5">—</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="nx-card p-5 space-y-3">
+                  <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#5B6776] dark:text-[#9CA3AF]">Audit Timeline</h3>
+                  <div id="detail-audit-list" class="space-y-2 max-h-40 overflow-y-auto custom-scroll text-xs"></div>
+                </div>
+              </div>
+
+              <!-- Internal Financial Ledger -->
+              <div class="nx-card p-5 space-y-3">
+                <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#5B6776] dark:text-[#9CA3AF]">Internal Financial Ledger</h3>
+                <div id="detail-ledger-list" class="space-y-2 text-xs"></div>
+              </div>
+
+              <!-- Reconciliation Form -->
+              <div class="nx-card p-5 space-y-4">
+                <h3 class="text-sm font-extrabold text-[#0E1B2C] dark:text-white">Reconcile &amp; Dispatch</h3>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label for="reconcile-amount" class="block text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] mb-1.5">Refund Amount (VND)</label>
+                    <input id="reconcile-amount" type="number" min="0" step="1000" class="w-full h-10 px-3.5 rounded-xl nx-input mono text-sm font-bold" />
+                  </div>
+                  <div>
+                    <label for="reconcile-note" class="block text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] mb-1.5">Internal Note</label>
+                    <input id="reconcile-note" type="text" placeholder="Bank ref, carrier waiver, or voucher code..." class="w-full h-10 px-3.5 rounded-xl nx-input text-xs font-medium" />
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <button type="button" onclick="handleReconcileBooking('COMPLETE_REFUND')" class="h-10 px-4 rounded-xl bg-[#0B7A75] hover:bg-[#096560] text-white text-xs font-extrabold cursor-pointer">
+                    Approve &amp; Dispatch Refund
+                  </button>
+                  <button type="button" onclick="handleReconcileBooking('ISSUE_VOUCHER')" class="h-10 px-4 rounded-xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] text-xs font-extrabold cursor-pointer">
+                    Mark Voucher Issued
+                  </button>
+                  <button type="button" onclick="handleReconcileBooking('RESOLVE_MANUAL_REVIEW')" class="h-10 px-4 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-[#0E1B2C] dark:text-white text-xs font-bold hover:border-[#0B7A75] cursor-pointer">
+                    Close Manual Review
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================= -->
+      <!-- WORKSPACE 3: SOCIAL & SAFETY REPORTS (Explore, Social & Forum)    -->
+      <!-- ================================================================= -->
+      <section id="workspace-safety" class="hidden space-y-5">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div class="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#1C1D21] border border-[#E3E6E0] dark:border-[#2A2D35] overflow-x-auto max-w-full">
+            <button type="button" onclick="setReportFilter('PENDING')" id="rfilter-pending" class="px-4 py-1.5 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer whitespace-nowrap">Pending Review</button>
+            <button type="button" onclick="setReportFilter('SOCIAL')" id="rfilter-social" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">Social &amp; Explore</button>
+            <button type="button" onclick="setReportFilter('FORUM')" id="rfilter-forum" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">Community Q&amp;A</button>
+            <button type="button" onclick="setReportFilter('RESOLVED')" id="rfilter-resolved" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">Resolved</button>
+            <button type="button" onclick="setReportFilter('ALL')" id="rfilter-all" class="px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap">All Reports</button>
+          </div>
+
+          <div class="relative w-full md:w-80">
+            <svg class="w-4 h-4 text-[#5B6776] dark:text-[#9CA3AF] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input
+              id="report-search-input"
+              type="text"
+              oninput="renderUnifiedReports()"
+              placeholder="Search reason, reporter, or content..."
+              class="w-full h-10 pl-10 pr-4 rounded-full bg-white dark:bg-[#1C1D21] border border-[#E3E6E0] dark:border-[#2A2D35] text-xs font-medium text-[#0E1B2C] dark:text-white placeholder-[#5B6776] dark:placeholder-[#9CA3AF] focus:outline-none focus:border-[#0B7A75]"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- Reports Queue (5 cols) -->
+          <div class="lg:col-span-5 nx-card overflow-hidden flex flex-col">
+            <div class="px-5 py-3.5 border-b border-[#EEF0EB] dark:border-[#2A2D35] flex items-center justify-between" data-sources="/api/v1/social/reports,/api/v1/moderation/reports">
+              <span class="text-xs font-extrabold text-[#0E1B2C] dark:text-white">Moderation Queue</span>
+              <span id="reports-count" class="mono text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF]">0</span>
+            </div>
+            <div id="reports-list" class="divide-y divide-[#EEF0EB] dark:divide-[#2A2D35] overflow-y-auto custom-scroll max-h-[640px]"></div>
+          </div>
+
+          <!-- Report Investigation & Tiered Enforcement Panel (7 cols) -->
+          <div class="lg:col-span-7">
+            <div id="report-empty-state" class="nx-card p-12 text-center text-sm text-[#5B6776] dark:text-[#9CA3AF]">
+              Select a report on the left to inspect the reported Social post, Explore blueprint, traveler profile, or Community Q&amp;A entry and apply moderation actions.
+            </div>
+
+            <div id="report-detail-content" class="hidden nx-card p-6 space-y-5">
+              <div class="flex items-start justify-between gap-4 border-b border-[#EEF0EB] dark:border-[#2A2D35] pb-4">
+                <div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span id="report-source-pill" class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C]">SOCIAL</span>
+                    <span id="report-target-pill" class="mono px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#F5F6F2] dark:bg-[#121316] text-[#0E1B2C] dark:text-white">BLUEPRINT</span>
+                    <span id="report-status-pill" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">Pending Review</span>
+                  </div>
+                  <h2 id="report-reason-heading" class="text-lg font-extrabold text-[#0E1B2C] dark:text-white mt-2">—</h2>
+                  <p id="report-created-meta" class="text-xs text-[#5B6776] dark:text-[#9CA3AF] mt-0.5">—</p>
+                </div>
+              </div>
+
+              <!-- Reported Content Evidence Box -->
+              <div class="p-4 rounded-2xl bg-[#F5F6F2] dark:bg-[#121316] border border-[#E3E6E0] dark:border-[#2A2D35] space-y-3">
+                <div class="text-xs font-extrabold text-[#0E1B2C] dark:text-white">Reported Content</div>
+                <div id="report-target-preview" class="text-sm text-[#0E1B2C] dark:text-slate-100 space-y-2"></div>
+                <div class="pt-3 border-t border-[#E3E6E0] dark:border-[#2A2D35]">
+                  <div class="text-[11px] font-bold text-[#5B6776] dark:text-[#9CA3AF]">Reporter Statement</div>
+                  <p id="report-details-text" class="text-xs text-[#0E1B2C] dark:text-slate-200 mt-1 leading-relaxed">—</p>
+                </div>
+              </div>
+
+              <!-- Accounts Involved -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div class="p-3.5 rounded-2xl border border-[#E3E6E0] dark:border-[#2A2D35] space-y-0.5">
+                  <div class="text-[11px] font-bold text-[#5B6776] dark:text-[#9CA3AF]">Reported By</div>
+                  <div id="report-reporter-name" class="font-extrabold text-[#0E1B2C] dark:text-white">—</div>
+                  <div id="report-reporter-email" class="mono text-[11px] text-[#5B6776] dark:text-[#9CA3AF]">—</div>
+                </div>
+                <div class="p-3.5 rounded-2xl border border-[#E3E6E0] dark:border-[#2A2D35] space-y-0.5">
+                  <div class="text-[11px] font-bold text-[#5B6776] dark:text-[#9CA3AF]">Reported Account / Target</div>
+                  <div id="report-target-user-name" class="font-extrabold text-[#0E1B2C] dark:text-white">—</div>
+                  <div id="report-target-id" class="mono text-[11px] text-[#5B6776] dark:text-[#9CA3AF] truncate">—</div>
+                </div>
+              </div>
+
+              <!-- Resolution Banner (when already resolved) -->
+              <div id="report-resolved-banner" class="hidden p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 text-xs text-emerald-800 dark:text-emerald-300 font-semibold"></div>
+
+              <!-- Enforcement Actions (when pending) -->
+              <div id="report-actions-panel" class="space-y-3 pt-2 border-t border-[#EEF0EB] dark:border-[#2A2D35]">
+                <div>
+                  <label for="report-resolution-note" class="block text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] mb-1.5">Moderator Note</label>
+                  <textarea
+                    id="report-resolution-note"
+                    rows="2"
+                    placeholder="Record why this report was dismissed or why content/account action was taken..."
+                    class="w-full p-3 rounded-xl nx-input text-xs font-medium"
+                  ></textarea>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <button type="button" onclick="handleResolveReport('DISMISS')" class="h-10 px-4 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-bold text-[#0E1B2C] dark:text-white hover:border-[#0B7A75] cursor-pointer">
+                    Dismiss Report
+                  </button>
+                  <button type="button" onclick="handleResolveReport('REMOVE_CONTENT')" class="h-10 px-4 rounded-xl bg-[#0E1B2C] dark:bg-white text-white dark:text-[#0E1B2C] text-xs font-extrabold hover:opacity-90 cursor-pointer">
+                    Remove Content
+                  </button>
+                  <button type="button" id="btn-social-ban" onclick="handleResolveReport('SOCIAL_BAN')" class="h-10 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold cursor-pointer">
+                    Restrict Social
+                  </button>
+                  <button type="button" id="btn-account-ban" onclick="handleResolveReport('ACCOUNT_BAN')" class="h-10 px-4 rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] text-white text-xs font-extrabold cursor-pointer">
+                    Suspend Account
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Restricted & Suspended Accounts Management (Unban / Restore Access) -->
+        <div class="nx-card p-6 space-y-4">
+          <div class="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <h3 class="text-sm font-extrabold text-[#0E1B2C] dark:text-white">Restricted &amp; Suspended Accounts</h3>
+              <p class="text-xs text-[#5B6776] dark:text-[#9CA3AF] mt-0.5">Review active Social restrictions and Account suspensions or restore user access after appeal.</p>
+            </div>
+            <button type="button" onclick="fetchAdminSanctions()" class="h-9 px-3.5 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-bold hover:border-[#0B7A75] cursor-pointer">
+              Refresh Sanctions
+            </button>
+          </div>
+          <div id="sanctions-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+        </div>
+      </section>
+
+    </main>
+  </div>
 
   <script>
     const API_BASE = window.location.protocol === 'file:'
@@ -266,10 +765,244 @@
 
     let agentToken = null;
     let currentAgentName = 'Alex Danvers';
+    let currentWorkspace = 'support';
+
     let tickets = [];
     let activeTicketId = null;
-    let currentFilter = 'ALL';
-    let moderationReports = [];
+    let ticketFilter = 'OPEN';
+    let inspectorExpanded = false;
+
+    let adminBookings = [];
+    let activeBookingRef = null;
+    let activeBookingDetail = null;
+    let bookingFilter = 'ACTION_NEEDED';
+    let bookingDetailCache = {};
+
+    let unifiedReports = [];
+    let activeReportKey = null;
+    let reportFilter = 'PENDING';
+
+    let adminSocket = null;
+
+    const REASON_LABELS = {
+      FAKE_LOCATION: 'Fake or Non-Existent Location',
+      SENSITIVE_CONTENT: 'Offensive or Inappropriate Content',
+      MISINFORMATION: 'Misleading or Scam Content',
+      HARASSMENT: 'Harassment or Hate Speech',
+      THREATS: 'Threats or Safety Risk',
+      VIOLENCE: 'Dangerous or Illegal Activity',
+      SPAM: 'Spam or Scam',
+      NUDITY: 'Explicit Media',
+      OTHER: 'Community Guideline Violation',
+    };
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatVnd(amount) {
+      return `${Math.round(Number(amount) || 0).toLocaleString('en-US')} VND`;
+    }
+
+    function formatTime(iso) {
+      if (!iso) return 'Just now';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso);
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function formatDateTime(iso) {
+      if (!iso) return 'Just now';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso);
+      return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+
+    function describeCondition(rule) {
+      if (!rule) return 'Subject to airline fare rules';
+      if (rule.allowed === false) return 'Not permitted under airline fare rules';
+      if (rule.penalty_amount) return `Allowed · Penalty ${rule.penalty_amount} ${rule.penalty_currency || 'USD'}`;
+      return 'Allowed before departure';
+    }
+
+    function humanPostState(state) {
+      const map = {
+        BOOKED: 'Confirmed',
+        CHANGE_REQUESTED: 'Change Quoted',
+        CHANGED: 'Rescheduled',
+        CANCEL_QUOTED: 'Cancel Quoted',
+        PROCESSING_CONFIRM: 'Processing',
+        CANCELLED_REFUND_PENDING: 'Pending Refund',
+        REFUNDED: 'Refunded',
+        VOUCHER_ISSUED: 'Voucher Issued',
+        MANUAL_REVIEW: 'Manual Review',
+        AIRLINE_CHANGE_PENDING: 'Airline Change',
+      };
+      return map[state] || state || 'Confirmed';
+    }
+
+    function showToast(message, tone = 'info') {
+      const root = document.getElementById('toast-root');
+      if (!root) return;
+      const el = document.createElement('div');
+      const toneClass =
+        tone === 'error'
+          ? 'bg-[#B91C1C] text-white'
+          : tone === 'success'
+          ? 'bg-[#0B7A75] text-white'
+          : 'bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C]';
+      el.className = `pointer-events-auto px-4 py-3 rounded-2xl shadow-lg text-xs font-bold ${toneClass}`;
+      el.textContent = message;
+      root.appendChild(el);
+      setTimeout(() => el.remove(), 3600);
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.toggle('dark');
+      try {
+        localStorage.setItem('nomadix-admin-theme', isDark ? 'dark' : 'light');
+      } catch (_) {}
+    }
+
+    function setGatewayStatus(text, ok = true) {
+      const label = document.getElementById('gateway-status-text');
+      const dot = document.getElementById('gateway-dot');
+      if (label) label.textContent = text;
+      if (dot) {
+        dot.className = ok
+          ? 'w-2 h-2 rounded-full bg-[#0B7A75] dark:bg-[#34D399]'
+          : 'w-2 h-2 rounded-full bg-[#B91C1C]';
+      }
+    }
+
+    const ADMIN_AUTH_KEY = 'nomadix_admin_auth_v1';
+    let loginMode = 'passcode';
+    let storedCreds = null;
+    let pollTimer = null;
+    let activeSanctions = [];
+
+    function readStoredCreds() {
+      try {
+        const raw = sessionStorage.getItem(ADMIN_AUTH_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function saveStoredCreds(creds) {
+      storedCreds = creds;
+      try {
+        if (creds) sessionStorage.setItem(ADMIN_AUTH_KEY, JSON.stringify(creds));
+        else sessionStorage.removeItem(ADMIN_AUTH_KEY);
+      } catch (_) {}
+    }
+
+    function setLoginMode(mode) {
+      loginMode = mode === 'account' ? 'account' : 'passcode';
+      document.getElementById('login-fields-passcode').classList.toggle('hidden', loginMode !== 'passcode');
+      document.getElementById('login-fields-account').classList.toggle('hidden', loginMode !== 'account');
+      document.getElementById('login-mode-code').className =
+        loginMode === 'passcode'
+          ? 'flex-1 py-2 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer'
+          : 'flex-1 py-2 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer';
+      document.getElementById('login-mode-account').className =
+        loginMode === 'account'
+          ? 'flex-1 py-2 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer'
+          : 'flex-1 py-2 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer';
+    }
+
+    function showLoginGate(errorMsg = '') {
+      const overlay = document.getElementById('admin-login-screen');
+      const errBox = document.getElementById('admin-login-error');
+      if (overlay) overlay.classList.remove('hidden');
+      if (errBox) {
+        if (errorMsg) {
+          errBox.textContent = errorMsg;
+          errBox.classList.remove('hidden');
+        } else {
+          errBox.classList.add('hidden');
+        }
+      }
+    }
+
+    function hideLoginGate() {
+      const overlay = document.getElementById('admin-login-screen');
+      const errBox = document.getElementById('admin-login-error');
+      if (overlay) overlay.classList.add('hidden');
+      if (errBox) errBox.classList.add('hidden');
+    }
+
+    async function handleAdminLogin(e) {
+      e.preventDefault();
+      const errBox = document.getElementById('admin-login-error');
+      if (errBox) errBox.classList.add('hidden');
+
+      let creds;
+      if (loginMode === 'account') {
+        const email = document.getElementById('login-email')?.value?.trim() || '';
+        const password = document.getElementById('login-password')?.value || '';
+        creds = { mode: 'account', email, password };
+      } else {
+        const agentName = document.getElementById('login-agent-name')?.value || 'Alex Danvers';
+        const agentCode = document.getElementById('login-passcode')?.value?.trim() || '';
+        creds = { mode: 'passcode', agentName, agentCode };
+        currentAgentName = agentName;
+      }
+
+      try {
+        saveStoredCreds(creds);
+        await refreshAdminToken();
+        hideLoginGate();
+        setGatewayStatus('Live', true);
+        connectAdminSocket();
+        updateOperatorHeader();
+        await syncAllWorkspaces();
+        if (!pollTimer) {
+          pollTimer = setInterval(() => {
+            if (agentToken) syncAllWorkspaces();
+          }, 5000);
+        }
+      } catch (err) {
+        saveStoredCreds(null);
+        agentToken = null;
+        showLoginGate(err.message || 'Authentication failed');
+      }
+    }
+
+    function handleAdminSignOut() {
+      saveStoredCreds(null);
+      agentToken = null;
+      if (adminSocket) {
+        try {
+          adminSocket.disconnect();
+        } catch (_) {}
+        adminSocket = null;
+      }
+      if (document.getElementById('login-passcode')) document.getElementById('login-passcode').value = '';
+      if (document.getElementById('login-password')) document.getElementById('login-password').value = '';
+      setGatewayStatus('Signed Out', false);
+      showLoginGate('');
+    }
+
+    function updateOperatorHeader() {
+      const initials = currentAgentName.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+      const initEl = document.getElementById('agent-initials');
+      if (initEl) initEl.textContent = initials || 'AD';
+      const selEl = document.getElementById('agent-selector');
+      if (selEl && (currentAgentName === 'Alex Danvers' || currentAgentName === 'Linh Tran')) {
+        selEl.value = currentAgentName;
+      }
+      const roleEl = document.getElementById('agent-role-label');
+      if (roleEl) {
+        roleEl.textContent = currentAgentName.includes('Linh') ? 'Refunds & Finance' : 'Customer Care & Ops';
+      }
+    }
 
     function authHeaders() {
       const headers = { 'Content-Type': 'application/json' };
@@ -277,126 +1010,309 @@
       return headers;
     }
 
-    async function initAgentSession() {
-      try {
-        const res = await fetch(`${API_BASE}/support/admin/session`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ agentName: currentAgentName }),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          agentToken = json?.data?.token || null;
-          document.getElementById('gateway-status-text').textContent = 'Live Gateway Synced (Real-Time 2.5s)';
-        }
-      } catch (_) {
-        document.getElementById('gateway-status-text').textContent = 'Offline Mode (Start server on :5001)';
+    async function refreshAdminToken() {
+      const creds = storedCreds || readStoredCreds();
+      if (!creds) {
+        throw new Error('Administrator authentication required');
       }
-      await pollLiveWorkspace();
+      const payload =
+        creds.mode === 'account'
+          ? { email: creds.email, password: creds.password }
+          : { agentName: currentAgentName || creds.agentName, agentCode: creds.agentCode };
+
+      const res = await fetch(`${API_BASE}/support/admin/session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error?.message || `Admin session failed (HTTP ${res.status})`);
+      }
+      agentToken = json?.data?.token || null;
+      if (json?.data?.agent?.fullName) {
+        currentAgentName = json.data.agent.fullName;
+      }
+      return agentToken;
+    }
+
+    /**
+     * Auto-refreshes expired 15m JWT on HTTP 401 and retries transparently.
+     */
+    async function adminFetch(path, options = {}, _retried = false) {
+      if (!agentToken) await refreshAdminToken();
+      const res = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: { ...authHeaders(), ...(options.headers || {}) },
+      });
+
+      if (res.status === 401 && !_retried) {
+        try {
+          await refreshAdminToken();
+          connectAdminSocket();
+          return adminFetch(path, options, true);
+        } catch (authErr) {
+          handleAdminSignOut();
+          showLoginGate(authErr.message || 'Session expired. Please sign in again.');
+          throw authErr;
+        }
+      }
+
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error?.message || `Request failed (HTTP ${res.status})`);
+      }
+      return json;
+    }
+
+    function connectAdminSocket() {
+      if (typeof io !== 'function' || !agentToken) return;
+      try {
+        if (adminSocket) {
+          adminSocket.disconnect();
+          adminSocket = null;
+        }
+        const socketOrigin = window.location.protocol === 'file:' ? 'http://localhost:5001' : undefined;
+        adminSocket = io(socketOrigin, {
+          auth: { token: agentToken },
+          transports: ['websocket', 'polling'],
+        });
+        adminSocket.on('connect', () => setGatewayStatus('Live', true));
+        adminSocket.on('disconnect', () => setGatewayStatus('Reconnecting', true));
+        adminSocket.on('support:reply', () => fetchLiveTickets());
+        adminSocket.on('support:ticket_updated', () => fetchLiveTickets());
+        adminSocket.on('admin:report_updated', () => {
+          fetchUnifiedReports();
+          fetchAdminSanctions();
+        });
+      } catch (_) {}
+    }
+
+    async function initAgentSession() {
+      const existing = readStoredCreds();
+      if (!existing) {
+        setGatewayStatus('Locked', false);
+        showLoginGate('');
+        return;
+      }
+      storedCreds = existing;
+      if (existing.agentName) currentAgentName = existing.agentName;
+      try {
+        await refreshAdminToken();
+        hideLoginGate();
+        updateOperatorHeader();
+        setGatewayStatus('Live', true);
+        connectAdminSocket();
+        await syncAllWorkspaces();
+        if (!pollTimer) {
+          pollTimer = setInterval(() => {
+            if (agentToken) syncAllWorkspaces();
+          }, 5000);
+        }
+      } catch (err) {
+        handleAdminSignOut();
+        showLoginGate(err.message || 'Please sign in again');
+      }
     }
 
     async function handleSwitchAgent(name) {
       currentAgentName = name;
-      const initials = name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
-      document.getElementById('agent-initials').textContent = initials;
-      await initAgentSession();
+      if (storedCreds && storedCreds.mode === 'passcode') {
+        saveStoredCreds({ ...storedCreds, agentName: name });
+      }
+      updateOperatorHeader();
+      try {
+        await refreshAdminToken();
+        connectAdminSocket();
+        await syncAllWorkspaces();
+        showToast(`Signed in as ${name}`, 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not switch operator', 'error');
+      }
     }
 
-    async function pollLiveWorkspace() {
-      await Promise.all([fetchLiveTickets(), fetchLiveStats(), syncModerationQueue()]);
+    function setBadgeCount(elId, count) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      if (count > 0) {
+        el.textContent = String(count);
+        el.classList.remove('hidden');
+      } else {
+        el.classList.add('hidden');
+      }
+    }
+
+    function switchWorkspace(tab) {
+      currentWorkspace = tab;
+      const titles = {
+        support: 'Support Inbox',
+        refunds: 'Refunds & Bookings',
+        safety: 'Social & Safety Reports',
+      };
+      document.getElementById('workspace-title').textContent = titles[tab] || 'Support Inbox';
+
+      ['support', 'refunds', 'safety'].forEach((key) => {
+        const panel = document.getElementById(`workspace-${key}`);
+        if (panel) panel.classList.toggle('hidden', key !== tab);
+
+        const navBtn = document.getElementById(`nav-tab-${key}`);
+        if (navBtn) {
+          navBtn.className =
+            key === tab
+              ? 'w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold transition cursor-pointer bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] shadow-sm'
+              : 'w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#24262C]';
+        }
+
+        const mobBtn = document.getElementById(`mob-tab-${key}`);
+        if (mobBtn) {
+          mobBtn.className =
+            key === tab
+              ? 'flex-1 py-2 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer'
+              : 'flex-1 py-2 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer';
+        }
+      });
+
+      if (tab === 'refunds') fetchAdminBookings();
+      if (tab === 'safety') {
+        fetchUnifiedReports();
+        fetchAdminSanctions();
+      }
+    }
+
+    async function syncAllWorkspaces({ notify = false } = {}) {
+      try {
+        await Promise.all([
+          fetchLiveTickets(),
+          fetchAdminBookings(),
+          fetchUnifiedReports(),
+          fetchAdminSanctions(),
+        ]);
+        if (notify) showToast('Synced with live database', 'success');
+      } catch (err) {
+        if (notify) showToast(err.message || 'Sync failed', 'error');
+      }
+    }
+
+    // =========================================================================
+    // 1. SUPPORT INBOX
+    // =========================================================================
+    function getCustomerTickets() {
+      // Keep CONTENT_REPORT records in Social & Safety Reports so Support Inbox stays focused on Customer Care
+      return tickets.filter(t => String(t.category || '').toUpperCase() !== 'CONTENT_REPORT');
     }
 
     async function fetchLiveTickets() {
       try {
-        const res = await fetch(`${API_BASE}/support/admin/tickets`, {
-          headers: authHeaders(),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (Array.isArray(json?.data)) {
-            tickets = json.data;
-            if (!activeTicketId && tickets.length > 0) {
-              activeTicketId = tickets[0].id;
-            }
-            renderTickets();
+        const json = await adminFetch('/support/admin/tickets');
+        if (Array.isArray(json?.data)) {
+          tickets = json.data;
+          const customerList = getCustomerTickets();
+          const openCount = customerList.filter(t => t.status === 'OPEN' || t.status === 'IN_PROGRESS').length;
+          setBadgeCount('nav-badge-support', openCount);
+
+          if (!activeTicketId && customerList.length > 0) {
+            activeTicketId = customerList[0].id;
           }
+          renderTickets();
         }
       } catch (_) {}
     }
 
-    async function fetchLiveStats() {
+    function setTicketFilter(filter) {
+      ticketFilter = filter;
+      const map = {
+        OPEN: 'tfilter-open',
+        IN_PROGRESS: 'tfilter-in-progress',
+        REFUND: 'tfilter-refund',
+        RESOLVED: 'tfilter-resolved',
+        ALL: 'tfilter-all',
+      };
+      Object.values(map).forEach(id => {
+        const btn = document.getElementById(id);
+        if (btn) btn.className = 'px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap';
+      });
+      const activeBtn = document.getElementById(map[filter]);
+      if (activeBtn) {
+        activeBtn.className = 'px-4 py-1.5 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer whitespace-nowrap';
+      }
+      renderTickets();
+    }
+
+    function toggleTicketInspector() {
+      inspectorExpanded = !inspectorExpanded;
+      const panel = document.getElementById('ticket-inspector-panel');
+      if (panel) panel.classList.toggle('hidden', !inspectorExpanded);
+    }
+
+    async function fetchLinkedBooking(bookingRef) {
+      if (!bookingRef || bookingRef === 'GENERAL' || bookingRef === 'NONE') return;
       try {
-        const res = await fetch(`${API_BASE}/support/admin/stats`, {
-          headers: authHeaders(),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const s = json?.data || {};
-          document.getElementById('kpi-total').textContent = s.totalTickets ?? tickets.length;
-          document.getElementById('kpi-open').textContent = s.openTickets ?? 0;
-          document.getElementById('kpi-refunds').textContent = s.pendingRefunds ?? 0;
-          document.getElementById('kpi-resolved').textContent = s.resolvedTickets ?? 0;
+        const json = await adminFetch(`/support/admin/bookings/${encodeURIComponent(bookingRef)}`);
+        if (json?.data?.booking) {
+          bookingDetailCache[bookingRef] = json.data;
+          renderActiveTicket({ skipFetch: true });
         }
       } catch (_) {}
-    }
-
-    function formatTime(iso) {
-      if (!iso) return 'Just now';
-      const d = new Date(iso);
-      if (isNaN(d.getTime())) return iso;
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
 
     function renderTickets() {
       const container = document.getElementById('tickets-list');
-      const searchQuery = (document.getElementById('search-input').value || '').toLowerCase();
+      const countEl = document.getElementById('inbox-count');
+      const q = (document.getElementById('ticket-search-input')?.value || '').trim().toLowerCase();
 
-      const filtered = tickets.filter(t => {
-        const matchesSearch =
-          (t.ticketNumber || '').toLowerCase().includes(searchQuery) ||
-          (t.subject || '').toLowerCase().includes(searchQuery) ||
-          (t.userName || '').toLowerCase().includes(searchQuery) ||
-          (t.bookingRef || '').toLowerCase().includes(searchQuery);
-
-        if (!matchesSearch) return false;
-        if (currentFilter === 'ALL') return true;
-        if (currentFilter === 'REFUND') {
+      const customerTickets = getCustomerTickets();
+      const filtered = customerTickets.filter(t => {
+        if (q) {
+          const hay = `${t.ticketNumber || ''} ${t.subject || ''} ${t.userName || ''} ${t.userEmail || ''} ${t.bookingRef || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (ticketFilter === 'ALL') return true;
+        if (ticketFilter === 'REFUND') {
           return t.category === 'REFUND_REQUEST' || t.refundStatus === 'REQUESTED' || t.refundStatus === 'APPROVED';
         }
-        return t.status === currentFilter;
+        return t.status === ticketFilter;
       });
 
+      if (countEl) countEl.textContent = String(filtered.length);
+
       if (filtered.length === 0) {
-        container.innerHTML = `<div class="p-6 text-center text-xs text-slate-500">No tickets match this filter.</div>`;
+        container.innerHTML = `<div class="p-8 text-center text-xs text-[#5B6776] dark:text-[#9CA3AF]">No conversations in this view.</div>`;
       } else {
         container.innerHTML = filtered.map(t => {
           const isActive = t.id === activeTicketId;
           const msgs = t.messages || [];
           const lastMsg = msgs[msgs.length - 1]?.message || 'No messages yet';
-          const priorityColor = t.priority === 'URGENT' ? 'bg-rose-500/15 text-rose-300 border-rose-500/30' :
-                                t.priority === 'HIGH' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' :
-                                'bg-sky-500/15 text-sky-300 border-sky-500/30';
-          const statusColor = t.status === 'RESOLVED' ? 'bg-emerald-500/15 text-emerald-300' :
-                              t.status === 'IN_PROGRESS' ? 'bg-blue-500/15 text-blue-300' :
-                              'bg-amber-500/15 text-amber-300';
-
+          const statusDot =
+            t.status === 'RESOLVED'
+              ? 'bg-emerald-500'
+              : t.status === 'IN_PROGRESS'
+              ? 'bg-[#0B7A75]'
+              : 'bg-amber-500';
           return `
-            <div
-              onclick="selectTicket('${t.id}')"
-              class="p-3 rounded-xl cursor-pointer transition-all ${isActive ? 'bg-slate-800 border border-sky-500/50' : 'hover:bg-slate-800/40 border border-transparent'}"
+            <button
+              type="button"
+              onclick="selectTicket('${escapeHtml(t.id)}')"
+              class="w-full text-left px-5 py-4 transition cursor-pointer ${
+                isActive
+                  ? 'bg-[#F5F6F2] dark:bg-[#121316]'
+                  : 'hover:bg-[#F5F6F2]/60 dark:hover:bg-[#121316]/60'
+              }"
             >
-              <div class="flex items-center justify-between text-[11px] mb-1">
-                <span class="mono font-bold text-sky-400">${t.ticketNumber || t.id}</span>
-                ${t.bookingRef ? `<span class="mono text-[10px] px-1.5 py-0.5 rounded bg-slate-950 text-slate-200 border border-slate-700">${t.bookingRef}</span>` : `<span class="text-slate-500">${formatTime(t.updatedAt || t.createdAt)}</span>`}
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-2 h-2 rounded-full shrink-0 ${statusDot}"></span>
+                  <span class="text-xs font-extrabold text-[#0E1B2C] dark:text-white truncate">${escapeHtml(t.userName || 'Traveler')}</span>
+                </div>
+                <span class="mono text-[11px] text-[#5B6776] dark:text-[#9CA3AF] shrink-0">${escapeHtml(formatTime(t.updatedAt || t.createdAt))}</span>
               </div>
-              <h4 class="text-xs font-bold text-white truncate">${t.subject}</h4>
-              <p class="text-[11px] text-slate-400 truncate mt-0.5">${t.userName} • ${lastMsg}</p>
-              <div class="flex items-center gap-1.5 mt-2 flex-wrap">
-                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${priorityColor}">${t.priority}</span>
-                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${statusColor}">${t.status}</span>
-                ${t.refundStatus === 'APPROVED' ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">REFUNDED</span>` : ''}
+              <div class="text-xs font-bold text-[#0E1B2C] dark:text-slate-100 truncate">${escapeHtml(t.subject)}</div>
+              <div class="text-xs text-[#5B6776] dark:text-[#9CA3AF] truncate mt-0.5">${escapeHtml(lastMsg)}</div>
+              <div class="flex items-center gap-2 mt-2">
+                <span class="mono text-[11px] font-bold text-[#0B7A75] dark:text-[#34D399]">${escapeHtml(t.ticketNumber || t.id)}</span>
+                ${t.bookingRef ? `<span class="mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C]">${escapeHtml(t.bookingRef)}</span>` : ''}
+                ${t.refundStatus === 'APPROVED' ? `<span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">Refunded</span>` : ''}
               </div>
-            </div>
+            </button>
           `;
         }).join('');
       }
@@ -406,46 +1322,94 @@
 
     function selectTicket(id) {
       activeTicketId = id;
+      const selected = tickets.find(t => t.id === id);
+      inspectorExpanded = Boolean(selected?.bookingRef && selected.bookingRef !== 'GENERAL');
       renderTickets();
     }
 
-    function renderActiveTicket() {
+    function renderActiveTicket({ skipFetch = false } = {}) {
       const active = tickets.find(t => t.id === activeTicketId);
       if (!active) return;
 
       document.getElementById('ticket-number-badge').textContent = active.ticketNumber || active.id;
-      document.getElementById('ticket-priority-badge').textContent = active.priority || 'MEDIUM';
-      document.getElementById('ticket-status-pill').textContent =
-        active.refundStatus === 'APPROVED' ? 'REFUND APPROVED' : active.status;
-      document.getElementById('ticket-subject').textContent = active.subject;
+      document.getElementById('ticket-subject').textContent = active.subject || 'Support Inquiry';
+      document.getElementById('ticket-customer-meta').textContent =
+        `${active.userName || 'Traveler'} · ${active.userEmail || 'No email'}${active.assignedAgent ? ` · Assigned to ${active.assignedAgent}` : ''}`;
 
-      // Column 3 Inspector
+      const pill = document.getElementById('ticket-status-pill');
+      const statusText =
+        active.refundStatus === 'APPROVED'
+          ? 'Refund Approved'
+          : active.status === 'RESOLVED'
+          ? 'Resolved'
+          : active.status === 'IN_PROGRESS'
+          ? 'In Progress'
+          : 'Needs Reply';
+      pill.textContent = statusText;
+      pill.className =
+        active.status === 'RESOLVED' || active.refundStatus === 'APPROVED'
+          ? 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+          : active.status === 'IN_PROGRESS'
+          ? 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300'
+          : 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300';
+
+      const panel = document.getElementById('ticket-inspector-panel');
+      if (panel) panel.classList.toggle('hidden', !inspectorExpanded);
+
       document.getElementById('inspector-user-name').textContent = active.userName || 'Traveler';
       document.getElementById('inspector-user-email').textContent = active.userEmail || '—';
       document.getElementById('inspector-assigned-agent').textContent = active.assignedAgent || 'Unassigned';
       document.getElementById('inspector-booking-ref').textContent = active.bookingRef || 'GENERAL';
       document.getElementById('inspector-booking-summary').textContent =
-        active.bookingSummary || 'General customer support inquiry';
-      document.getElementById('inspector-refund-amount').textContent =
-        active.refundAmount ? `${Number(active.refundAmount).toLocaleString('en-US')} VND` : '0 VND';
-      document.getElementById('inspector-refund-status').textContent = active.refundStatus || 'NONE';
+        active.bookingSummary || 'No reservation attached';
+
+      const cached = active.bookingRef ? bookingDetailCache[active.bookingRef] : null;
+      if (active.bookingRef && !cached && !skipFetch) {
+        fetchLinkedBooking(active.bookingRef);
+      }
+
+      const realBooking = cached?.booking || null;
+      document.getElementById('inspector-duffel-order').textContent = realBooking?.duffelOrderId || 'LOCAL';
+      document.getElementById('inspector-post-state').textContent =
+        humanPostState(realBooking?.postBookingStatus || (active.refundStatus === 'APPROVED' ? 'REFUNDED' : 'BOOKED'));
+      document.getElementById('inspector-refund-amount').textContent = formatVnd(
+        active.refundAmount || realBooking?.totalAmount || 0
+      );
+
+      const refundBar = document.getElementById('inspector-refund-bar');
+      if (refundBar) {
+        const showRefundActions = Boolean(
+          (active.bookingRef && active.bookingRef !== 'GENERAL') ||
+            active.category === 'REFUND_REQUEST' ||
+            active.refundStatus === 'REQUESTED'
+        );
+        refundBar.classList.toggle('hidden', !showRefundActions);
+      }
 
       const messagesContainer = document.getElementById('messages-container');
       const msgs = active.messages || [];
-      messagesContainer.innerHTML = msgs.map(m => {
-        const isAdmin = m.senderRole === 'ADMIN';
-        return `
-          <div class="flex flex-col ${isAdmin ? 'items-end' : 'items-start'}">
-            <div class="flex items-center gap-2 mb-1">
-              <span class="text-[10px] font-bold ${isAdmin ? 'text-sky-400' : 'text-slate-400'}">${m.senderName || m.senderRole}</span>
-              <span class="text-[10px] text-slate-500">${formatTime(m.createdAt || m.time)}</span>
+      if (msgs.length === 0) {
+        messagesContainer.innerHTML = `<div class="py-12 text-center text-xs text-[#5B6776] dark:text-[#9CA3AF]">No messages yet.</div>`;
+      } else {
+        messagesContainer.innerHTML = msgs.map(m => {
+          const isAdmin = m.senderRole === 'ADMIN';
+          return `
+            <div class="flex flex-col ${isAdmin ? 'items-end' : 'items-start'}">
+              <div class="flex items-center gap-2 mb-1 px-1">
+                <span class="text-[11px] font-bold ${isAdmin ? 'text-[#0B7A75] dark:text-[#34D399]' : 'text-[#5B6776] dark:text-[#9CA3AF]'}">${escapeHtml(m.senderName || m.senderRole)}</span>
+                <span class="mono text-[10px] text-[#5B6776] dark:text-[#9CA3AF]">${escapeHtml(formatTime(m.createdAt || m.time))}</span>
+              </div>
+              <div class="max-w-[82%] px-4 py-3 rounded-2xl text-sm leading-relaxed ${
+                isAdmin
+                  ? 'bg-[#0E1B2C] text-white dark:bg-[#0B7A75] rounded-tr-sm'
+                  : 'bg-white dark:bg-[#1C1D21] border border-[#E3E6E0] dark:border-[#2A2D35] text-[#0E1B2C] dark:text-white rounded-tl-sm'
+              }">
+                ${escapeHtml(m.message)}
+              </div>
             </div>
-            <div class="max-w-md px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ${isAdmin ? 'bg-sky-600 text-white rounded-tr-none' : 'bg-slate-800 border border-slate-700 text-slate-100 rounded-tl-none'}">
-              ${m.message}
-            </div>
-          </div>
-        `;
-      }).join('');
+          `;
+        }).join('');
+      }
       messagesContainer.scrollTop = messagesContainer.scrollHeight;
     }
 
@@ -453,6 +1417,14 @@
       const input = document.getElementById('reply-input');
       input.value = text;
       input.focus();
+    }
+
+    function jumpToLinkedBooking() {
+      const active = tickets.find(t => t.id === activeTicketId);
+      if (!active?.bookingRef) return;
+      switchWorkspace('refunds');
+      setBookingFilter('ALL');
+      selectAdminBooking(active.bookingRef);
     }
 
     async function handleSendReply(e) {
@@ -463,148 +1435,550 @@
 
       input.value = '';
       try {
-        await fetch(`${API_BASE}/support/tickets/${activeTicketId}/messages`, {
+        await adminFetch(`/support/tickets/${encodeURIComponent(activeTicketId)}/messages`, {
           method: 'POST',
-          headers: authHeaders(),
           body: JSON.stringify({
             message: text,
             senderRole: 'ADMIN',
-            senderName: `${currentAgentName} (Support Desk)`,
+            senderName: currentAgentName,
           }),
         });
-        await pollLiveWorkspace();
-      } catch (_) {}
+        await fetchLiveTickets();
+        showToast('Reply sent', 'success');
+      } catch (err) {
+        input.value = text;
+        showToast(err.message || 'Could not send reply', 'error');
+      }
     }
 
     async function handleClaimTicket() {
       if (!activeTicketId) return;
       try {
-        await fetch(`${API_BASE}/support/admin/tickets/${activeTicketId}/status`, {
+        await adminFetch(`/support/admin/tickets/${encodeURIComponent(activeTicketId)}/status`, {
           method: 'PATCH',
-          headers: authHeaders(),
-          body: JSON.stringify({
-            status: 'IN_PROGRESS',
-            assignedAgent: currentAgentName,
-          }),
+          body: JSON.stringify({ status: 'IN_PROGRESS', assignedAgent: currentAgentName }),
         });
-        await pollLiveWorkspace();
-      } catch (_) {}
+        await fetchLiveTickets();
+        showToast(`Assigned to ${currentAgentName}`, 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not assign ticket', 'error');
+      }
     }
 
     async function handleApproveRefund() {
       if (!activeTicketId) return;
       try {
-        await fetch(`${API_BASE}/support/admin/tickets/${activeTicketId}/refund`, {
+        await adminFetch(`/support/admin/tickets/${encodeURIComponent(activeTicketId)}/refund`, {
           method: 'POST',
-          headers: authHeaders(),
           body: JSON.stringify({
             agentName: currentAgentName,
-            refundNote: 'Verified & approved via Nomadix Omnichannel Desk.',
+            refundNote: 'Approved via Nomadix Support Inbox.',
           }),
         });
-        await pollLiveWorkspace();
-      } catch (_) {}
+        const active = tickets.find(t => t.id === activeTicketId);
+        if (active?.bookingRef) delete bookingDetailCache[active.bookingRef];
+        await syncAllWorkspaces();
+        showToast('Refund approved and recorded in ledger', 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not approve refund', 'error');
+      }
     }
 
     async function handleResolveTicket() {
       if (!activeTicketId) return;
       try {
-        await fetch(`${API_BASE}/support/tickets/${activeTicketId}/messages`, {
+        await adminFetch(`/support/tickets/${encodeURIComponent(activeTicketId)}/messages`, {
           method: 'POST',
-          headers: authHeaders(),
           body: JSON.stringify({
             senderRole: 'ADMIN',
-            senderName: `${currentAgentName} (Support Desk)`,
-            message: `✅ Case resolved by ${currentAgentName}. Reply anytime if you need further travel help!`,
+            senderName: currentAgentName,
+            message: `This case has been marked resolved by ${currentAgentName}. Reply anytime if you need more help.`,
           }),
         });
-        await fetch(`${API_BASE}/support/admin/tickets/${activeTicketId}/status`, {
+        await adminFetch(`/support/admin/tickets/${encodeURIComponent(activeTicketId)}/status`, {
           method: 'PATCH',
-          headers: authHeaders(),
-          body: JSON.stringify({
-            status: 'RESOLVED',
-            assignedAgent: currentAgentName,
-          }),
+          body: JSON.stringify({ status: 'RESOLVED', assignedAgent: currentAgentName }),
         });
-        await pollLiveWorkspace();
-      } catch (_) {}
-    }
-
-    function setFilter(filter) {
-      currentFilter = filter;
-      document.querySelectorAll('[id^="filter-"]').forEach(btn => {
-        btn.className = 'px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-medium';
-      });
-      const activeBtn = document.getElementById(`filter-${filter.toLowerCase().replace('_', '-')}`);
-      if (activeBtn) {
-        activeBtn.className = 'px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30';
+        await fetchLiveTickets();
+        showToast('Conversation marked as resolved', 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not resolve conversation', 'error');
       }
-      renderTickets();
     }
 
-    document.getElementById('search-input').addEventListener('input', renderTickets);
+    // =========================================================================
+    // 2. REFUNDS & BOOKINGS
+    // =========================================================================
+    function setBookingFilter(filter) {
+      bookingFilter = filter;
+      const map = {
+        ACTION_NEEDED: 'bfilter-action',
+        CANCELLED_REFUND_PENDING: 'bfilter-pending',
+        MANUAL_REVIEW: 'bfilter-manual',
+        ALL: 'bfilter-all',
+        REFUNDED: 'bfilter-refunded',
+      };
+      Object.values(map).forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.className = 'px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap';
+      });
+      const activeEl = document.getElementById(map[filter]);
+      if (activeEl) {
+        activeEl.className = 'px-4 py-1.5 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer whitespace-nowrap';
+      }
+      renderAdminBookings();
+    }
 
-    async function syncModerationQueue() {
+    async function fetchAdminBookings() {
       try {
-        const res = await fetch(`${API_BASE}/moderation/reports`, {
-          headers: authHeaders(),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (Array.isArray(json?.data?.reports)) {
-            moderationReports = json.data.reports;
-          }
+        const json = await adminFetch('/support/admin/bookings');
+        if (Array.isArray(json?.data)) {
+          adminBookings = json.data;
+          const actionCount = adminBookings.filter(b =>
+            ['MANUAL_REVIEW', 'CANCELLED_REFUND_PENDING', 'AIRLINE_CHANGE_PENDING'].includes(b.postBookingStatus)
+          ).length;
+          setBadgeCount('nav-badge-refunds', actionCount);
+          renderAdminBookings();
         }
       } catch (_) {}
-      renderModerationQueue();
     }
 
-    async function resolveModerationItem(reportId, action) {
-      try {
-        await fetch(`${API_BASE}/moderation/reports/${reportId}`, {
-          method: 'PATCH',
-          headers: authHeaders(),
-          body: JSON.stringify({ action }),
-        });
-        await syncModerationQueue();
-      } catch (_) {}
-    }
+    function renderAdminBookings() {
+      const list = document.getElementById('bookings-list');
+      const countEl = document.getElementById('bookings-count');
+      if (!list) return;
 
-    function renderModerationQueue() {
-      const container = document.getElementById('moderation-queue-list');
-      const badge = document.getElementById('mod-pending-badge');
-      const pendingCount = moderationReports.filter(r => r.status === 'PENDING').length;
-      if (badge) badge.textContent = `${pendingCount} Pending`;
-      if (!container) return;
+      const q = (document.getElementById('booking-search-input')?.value || '').trim().toLowerCase();
+      const filtered = adminBookings.filter(b => {
+        const st = b.postBookingStatus || 'BOOKED';
+        if (bookingFilter === 'ACTION_NEEDED') {
+          if (!['MANUAL_REVIEW', 'CANCELLED_REFUND_PENDING', 'AIRLINE_CHANGE_PENDING'].includes(st)) {
+            return false;
+          }
+        } else if (bookingFilter !== 'ALL' && st !== bookingFilter) {
+          return false;
+        }
+        if (q) {
+          const hay = `${b.pnr || ''} ${b.bookingReference || ''} ${b.duffelOrderId || ''} ${b.airlineName || ''} ${b.hotelName || ''} ${b.origin || ''} ${b.destination || ''} ${b.passenger?.fullName || ''} ${b.guestName || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
 
-      if (moderationReports.length === 0) {
-        container.innerHTML = `<div class="col-span-full p-4 rounded-xl bg-slate-950/50 border border-slate-800 text-xs text-slate-400 text-center">No community reports in queue. When a traveler taps "Report" on Community Q&A Forum, it appears here live.</div>`;
+      if (countEl) countEl.textContent = String(filtered.length);
+
+      if (filtered.length === 0) {
+        list.innerHTML = `<div class="p-8 text-center text-xs text-[#5B6776] dark:text-[#9CA3AF]">No reservations match this filter. Try switching to All Bookings.</div>`;
         return;
       }
 
-      container.innerHTML = moderationReports.map(rep => `
-        <div class="p-4 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between gap-3">
-          <div>
-            <div class="flex items-center justify-between text-[11px] font-bold">
-              <span class="px-2 py-0.5 rounded bg-slate-800 text-sky-300 mono">${rep.targetType} • ${rep.targetId}</span>
-              <span class="${rep.status === 'PENDING' ? 'text-amber-400' : 'text-emerald-400'}">${rep.status}</span>
+      list.innerHTML = filtered.map(b => {
+        const ref = b.pnr || b.bookingReference || b.id;
+        const isActive = activeBookingRef === ref || activeBookingRef === b.id;
+        const st = b.postBookingStatus || 'BOOKED';
+        const pillClass =
+          st === 'MANUAL_REVIEW'
+            ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+            : st === 'CANCELLED_REFUND_PENDING'
+            ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+            : st === 'REFUNDED' || st === 'VOUCHER_ISSUED'
+            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+            : 'bg-[#F5F6F2] text-[#5B6776] dark:bg-[#121316] dark:text-[#9CA3AF]';
+        const title =
+          b.bookingType === 'HOTEL'
+            ? b.hotelName || 'Hotel Reservation'
+            : `${b.origin || 'SGN'} -> ${b.destination || 'HAN'} · ${b.airlineName || 'Flight'}`;
+        const traveler = b.passenger?.fullName || b.guestName || 'Traveler';
+
+        return `
+          <button
+            type="button"
+            onclick="selectAdminBooking('${escapeHtml(ref)}')"
+            class="w-full text-left px-5 py-4 transition cursor-pointer ${
+              isActive ? 'bg-[#F5F6F2] dark:bg-[#121316]' : 'hover:bg-[#F5F6F2]/60 dark:hover:bg-[#121316]/60'
+            }"
+          >
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="mono text-xs font-extrabold text-[#0E1B2C] dark:text-white">${escapeHtml(ref)}</span>
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${pillClass}">${escapeHtml(humanPostState(st))}</span>
             </div>
-            <p class="text-xs font-bold text-white mt-2">${rep.reason}</p>
-            <p class="text-[11px] text-slate-400 mt-1">${rep.details || ''}</p>
-            <p class="text-[10px] text-slate-500 mt-1.5">Reported by ${rep.reporterName || 'Community Member'}</p>
+            <div class="text-xs font-bold text-[#0E1B2C] dark:text-slate-100 truncate">${escapeHtml(title)}</div>
+            <div class="flex items-center justify-between text-xs text-[#5B6776] dark:text-[#9CA3AF] mt-1">
+              <span class="truncate">${escapeHtml(traveler)}</span>
+              <span class="mono font-bold text-[#0E1B2C] dark:text-white shrink-0">${escapeHtml(formatVnd(b.totalAmount))}</span>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    async function selectAdminBooking(refOrId) {
+      activeBookingRef = refOrId;
+      renderAdminBookings();
+      try {
+        const json = await adminFetch(`/support/admin/bookings/${encodeURIComponent(refOrId)}`);
+        activeBookingDetail = json?.data || null;
+        renderBookingDetail();
+      } catch (err) {
+        showToast(err.message || 'Could not load reservation details', 'error');
+      }
+    }
+
+    function renderBookingDetail() {
+      const empty = document.getElementById('booking-empty-state');
+      const content = document.getElementById('booking-detail-content');
+      if (!activeBookingDetail?.booking) {
+        empty.classList.remove('hidden');
+        content.classList.add('hidden');
+        return;
+      }
+
+      empty.classList.add('hidden');
+      content.classList.remove('hidden');
+
+      const b = activeBookingDetail.booking;
+      const entries = activeBookingDetail.ledgerEntries || [];
+      const events = activeBookingDetail.auditEvents || [];
+      const ref = b.pnr || b.bookingReference || b.id;
+
+      document.getElementById('detail-booking-type').textContent =
+        b.bookingType === 'HOTEL' ? 'Hotel Reservation' : 'Flight Reservation';
+      document.getElementById('detail-booking-route').textContent =
+        b.bookingType === 'HOTEL'
+          ? `${b.hotelName || 'Hotel Stay'}${b.city ? ` · ${b.city}` : ''}`
+          : `${b.origin || 'SGN'} -> ${b.destination || 'HAN'} · ${b.airlineName || 'Airline'}`;
+      document.getElementById('detail-booking-traveler').textContent =
+        `${b.passenger?.fullName || b.guestName || 'Traveler'}${b.flightNumber ? ` · ${b.flightNumber}` : ''}`;
+      document.getElementById('detail-booking-pnr').textContent = ref;
+      document.getElementById('detail-booking-state').textContent = humanPostState(b.postBookingStatus || 'BOOKED');
+      document.getElementById('detail-booking-amount').textContent = formatVnd(b.totalAmount);
+      document.getElementById('detail-booking-duffel').textContent = b.duffelOrderId || 'LOCAL';
+      document.getElementById('detail-booking-actions').textContent =
+        Array.isArray(b.availableActions) && b.availableActions.length > 0
+          ? b.availableActions.join(', ')
+          : 'None';
+
+      document.getElementById('detail-cond-refund').textContent = describeCondition(
+        b.conditionsSnapshot?.refund_before_departure
+      );
+      document.getElementById('detail-cond-change').textContent = describeCondition(
+        b.conditionsSnapshot?.change_before_departure
+      );
+
+      document.getElementById('detail-audit-list').innerHTML =
+        events.length === 0
+          ? `<p class="text-[#5B6776] dark:text-[#9CA3AF]">No post-booking events recorded.</p>`
+          : events.map(ev => `
+              <div class="flex items-center justify-between gap-2 py-1.5 border-b border-[#EEF0EB] dark:border-[#2A2D35] last:border-0">
+                <span class="mono font-bold text-[#0E1B2C] dark:text-white">${escapeHtml(ev.eventType)}</span>
+                <span class="mono text-[11px] text-[#5B6776] dark:text-[#9CA3AF]">${escapeHtml(formatDateTime(ev.createdAt))}</span>
+              </div>
+            `).join('');
+
+      document.getElementById('detail-ledger-list').innerHTML =
+        entries.length === 0
+          ? `<p class="text-[#5B6776] dark:text-[#9CA3AF]">No ledger entries recorded yet.</p>`
+          : entries.map(e => `
+              <div class="p-3.5 rounded-2xl bg-[#F5F6F2] dark:bg-[#121316] border border-[#E3E6E0] dark:border-[#2A2D35] space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="mono font-extrabold text-[#0B7A75] dark:text-[#34D399]">${escapeHtml(e.entryType)}</span>
+                  <span class="mono font-extrabold text-[#0E1B2C] dark:text-white">${escapeHtml(formatVnd(e.customerAmount))}</span>
+                </div>
+                <div class="flex items-center justify-between text-[11px] text-[#5B6776] dark:text-[#9CA3AF]">
+                  <span class="mono">Provider: ${escapeHtml(e.providerAmount)} ${escapeHtml(e.providerCurrency)}</span>
+                  <span class="mono">Service Fee: ${escapeHtml(formatVnd(e.serviceFee))}</span>
+                </div>
+                ${e.notes ? `<div class="text-[11px] text-[#5B6776] dark:text-[#9CA3AF]">${escapeHtml(e.notes)}</div>` : ''}
+              </div>
+            `).join('');
+
+      document.getElementById('reconcile-amount').value = String(Math.round(Number(b.totalAmount || 0)));
+    }
+
+    async function handleReconcileBooking(action) {
+      if (!activeBookingRef) return;
+      const refundAmountVnd = Number(document.getElementById('reconcile-amount')?.value || 0);
+      const note = document.getElementById('reconcile-note')?.value?.trim() || '';
+      try {
+        const json = await adminFetch(`/support/admin/bookings/${encodeURIComponent(activeBookingRef)}/reconcile`, {
+          method: 'POST',
+          body: JSON.stringify({ action, refundAmountVnd, agentName: currentAgentName, note }),
+        });
+        activeBookingDetail = json?.data || activeBookingDetail;
+        bookingDetailCache[activeBookingRef] = activeBookingDetail;
+        renderBookingDetail();
+        await fetchAdminBookings();
+        showToast('Reservation updated and synced to ledger', 'success');
+      } catch (err) {
+        showToast(err.message || 'Reconciliation failed', 'error');
+      }
+    }
+
+    // =========================================================================
+    // 3. SOCIAL & SAFETY REPORTS (Social Posts, Explore Blueprints & Q&A Forum)
+    // =========================================================================
+    function setReportFilter(filter) {
+      reportFilter = filter;
+      const map = {
+        PENDING: 'rfilter-pending',
+        SOCIAL: 'rfilter-social',
+        FORUM: 'rfilter-forum',
+        RESOLVED: 'rfilter-resolved',
+        ALL: 'rfilter-all',
+      };
+      Object.values(map).forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.className = 'px-4 py-1.5 rounded-full text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF] cursor-pointer whitespace-nowrap';
+      });
+      const activeEl = document.getElementById(map[filter]);
+      if (activeEl) {
+        activeEl.className = 'px-4 py-1.5 rounded-full text-xs font-extrabold bg-[#0E1B2C] text-white dark:bg-white dark:text-[#0E1B2C] cursor-pointer whitespace-nowrap';
+      }
+      renderUnifiedReports();
+    }
+
+    async function fetchUnifiedReports() {
+      try {
+        const json = await adminFetch('/support/admin/reports');
+        const list = json?.data?.reports;
+        const summary = json?.data?.summary;
+        if (Array.isArray(list)) {
+          unifiedReports = list;
+          setBadgeCount('nav-badge-safety', summary?.pending ?? list.filter(r => r.normalizedStatus === 'PENDING').length);
+          if (!activeReportKey && unifiedReports.length > 0) {
+            activeReportKey = `${unifiedReports[0].source}:${unifiedReports[0].id}`;
+          }
+          renderUnifiedReports();
+        }
+      } catch (_) {}
+    }
+
+    function renderUnifiedReports() {
+      const list = document.getElementById('reports-list');
+      const countEl = document.getElementById('reports-count');
+      if (!list) return;
+
+      const q = (document.getElementById('report-search-input')?.value || '').trim().toLowerCase();
+      const filtered = unifiedReports.filter(r => {
+        if (reportFilter === 'PENDING' && r.normalizedStatus !== 'PENDING') return false;
+        if (reportFilter === 'RESOLVED' && r.normalizedStatus !== 'RESOLVED') return false;
+        if (reportFilter === 'SOCIAL' && r.source !== 'SOCIAL') return false;
+        if (reportFilter === 'FORUM' && r.source !== 'FORUM') return false;
+        if (q) {
+          const previewText = `${r.targetPreview?.title || ''} ${r.targetPreview?.caption || ''} ${r.targetPreview?.destination || ''}`;
+          const hay = `${r.reason || ''} ${r.details || ''} ${r.reporterName || ''} ${r.targetType || ''} ${r.targetId || ''} ${previewText}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (countEl) countEl.textContent = String(filtered.length);
+
+      if (filtered.length === 0) {
+        list.innerHTML = `<div class="p-8 text-center text-xs text-[#5B6776] dark:text-[#9CA3AF]">No safety reports in this view. Reports from Social, Explore Blueprints, and Community Q&amp;A appear here live.</div>`;
+      } else {
+        list.innerHTML = filtered.map(r => {
+          const key = `${r.source}:${r.id}`;
+          const isActive = key === activeReportKey;
+          const isPending = r.normalizedStatus === 'PENDING';
+          const reasonTitle = REASON_LABELS[r.reason] || r.reason || 'Safety Report';
+          const snippet =
+            r.targetPreview?.title ||
+            r.targetPreview?.caption ||
+            r.details ||
+            `${r.targetType} ${r.targetId}`;
+          const sourceLabel =
+            r.source === 'FORUM'
+              ? 'Community Q&A'
+              : r.targetType === 'BLUEPRINT'
+              ? 'Explore Blueprint'
+              : 'Social Feed';
+
+          return `
+            <button
+              type="button"
+              onclick="selectReport('${escapeHtml(key)}')"
+              class="w-full text-left px-5 py-4 transition cursor-pointer ${
+                isActive ? 'bg-[#F5F6F2] dark:bg-[#121316]' : 'hover:bg-[#F5F6F2]/60 dark:hover:bg-[#121316]/60'
+              }"
+            >
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="text-[11px] font-extrabold text-[#0B7A75] dark:text-[#34D399]">${escapeHtml(sourceLabel)}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  isPending
+                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                }">${isPending ? 'Pending' : 'Resolved'}</span>
+              </div>
+              <div class="text-xs font-extrabold text-[#0E1B2C] dark:text-white truncate">${escapeHtml(reasonTitle)}</div>
+              <div class="text-xs text-[#5B6776] dark:text-[#9CA3AF] truncate mt-0.5">${escapeHtml(snippet)}</div>
+              <div class="flex items-center justify-between text-[11px] text-[#5B6776] dark:text-[#9CA3AF] mt-2">
+                <span class="truncate">By ${escapeHtml(r.reporterName || 'Traveler')}</span>
+                <span class="mono shrink-0">${escapeHtml(formatDateTime(r.createdAt))}</span>
+              </div>
+            </button>
+          `;
+        }).join('');
+      }
+
+      renderActiveReport();
+    }
+
+    function selectReport(key) {
+      activeReportKey = key;
+      renderUnifiedReports();
+    }
+
+    function renderActiveReport() {
+      const empty = document.getElementById('report-empty-state');
+      const content = document.getElementById('report-detail-content');
+      const active = unifiedReports.find(r => `${r.source}:${r.id}` === activeReportKey);
+
+      if (!active) {
+        empty.classList.remove('hidden');
+        content.classList.add('hidden');
+        return;
+      }
+
+      empty.classList.add('hidden');
+      content.classList.remove('hidden');
+
+      const isPending = active.normalizedStatus === 'PENDING';
+      document.getElementById('report-source-pill').textContent =
+        active.source === 'FORUM' ? 'Community Q&A' : 'Social & Explore';
+      document.getElementById('report-target-pill').textContent = active.targetType || 'CONTENT';
+
+      const statusPill = document.getElementById('report-status-pill');
+      statusPill.textContent = isPending ? 'Pending Review' : `Resolved · ${active.action || active.status}`;
+      statusPill.className = isPending
+        ? 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+        : 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300';
+
+      document.getElementById('report-reason-heading').textContent =
+        REASON_LABELS[active.reason] || active.reason || 'Content Safety Report';
+      document.getElementById('report-created-meta').textContent =
+        `Submitted ${formatDateTime(active.createdAt)}`;
+
+      // Render human-readable preview of reported Social Post / Explore Blueprint / User / Forum
+      const previewEl = document.getElementById('report-target-preview');
+      const p = active.targetPreview;
+      if (p?.type === 'BLUEPRINT') {
+        previewEl.innerHTML = `
+          <div class="font-extrabold text-[#0E1B2C] dark:text-white">${escapeHtml(p.title)}</div>
+          <div class="text-xs text-[#5B6776] dark:text-[#9CA3AF]">
+            Destination: ${escapeHtml(p.destination || 'Unknown')} · Visibility: <span class="mono font-bold">${escapeHtml(p.privacyLevel)}</span>
           </div>
-          ${rep.status === 'PENDING' ? `
-            <div class="flex items-center gap-2 pt-2 border-t border-slate-800/80">
-              <button onclick="resolveModerationItem('${rep.id}', 'REMOVE_CONTENT')" class="flex-1 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Remove Content</button>
-              <button onclick="resolveModerationItem('${rep.id}', 'DISMISS')" class="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">Dismiss</button>
+        `;
+      } else if (p?.type === 'POST') {
+        const imgs = Array.isArray(p.mediaUrls) && p.mediaUrls.length > 0
+          ? `<div class="flex gap-2 mt-2 overflow-x-auto">${p.mediaUrls.map(u => `<img src="${escapeHtml(u)}" alt="Reported post media" class="h-24 w-32 object-cover rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35]" />`).join('')}</div>`
+          : '';
+        previewEl.innerHTML = `
+          <div class="text-xs font-bold text-[#5B6776] dark:text-[#9CA3AF]">Post by ${escapeHtml(p.authorName || active.targetUserName || 'Traveler')}${p.locationName ? ` · ${escapeHtml(p.locationName)}` : ''}</div>
+          <p class="text-sm text-[#0E1B2C] dark:text-white">${escapeHtml(p.caption || '(No text caption)')}</p>
+          ${imgs}
+        `;
+      } else if (p?.type === 'USER') {
+        previewEl.innerHTML = `
+          <div class="font-extrabold text-[#0E1B2C] dark:text-white">${escapeHtml(p.fullName)}</div>
+          <div class="mono text-xs text-[#5B6776] dark:text-[#9CA3AF]">${escapeHtml(p.email || active.targetId)}</div>
+        `;
+      } else {
+        previewEl.innerHTML = `<div class="mono text-xs font-bold">${escapeHtml(active.targetType)} · ${escapeHtml(active.targetId)}</div>`;
+      }
+
+      document.getElementById('report-details-text').textContent =
+        active.details || 'No extra statement provided by reporter.';
+      document.getElementById('report-reporter-name').textContent = active.reporterName || 'Traveler';
+      document.getElementById('report-reporter-email').textContent = active.reporterEmail || '—';
+      document.getElementById('report-target-user-name').textContent =
+        active.targetUserName || (active.source === 'FORUM' ? 'Forum Author' : 'Content Owner');
+      document.getElementById('report-target-id').textContent =
+        active.targetUserEmail || active.targetId || '—';
+
+      const resolvedBanner = document.getElementById('report-resolved-banner');
+      const actionsPanel = document.getElementById('report-actions-panel');
+      if (isPending) {
+        resolvedBanner.classList.add('hidden');
+        actionsPanel.classList.remove('hidden');
+        document.getElementById('btn-social-ban').classList.toggle('hidden', active.source !== 'SOCIAL');
+        document.getElementById('btn-account-ban').classList.toggle('hidden', active.source !== 'SOCIAL');
+      } else {
+        resolvedBanner.classList.remove('hidden');
+        actionsPanel.classList.add('hidden');
+        resolvedBanner.textContent = `Resolved (${active.action || active.status})${active.resolutionNote ? ` — ${active.resolutionNote}` : ''}`;
+      }
+    }
+
+    async function handleResolveReport(action) {
+      const active = unifiedReports.find(r => `${r.source}:${r.id}` === activeReportKey);
+      if (!active) return;
+      const resolutionNote = document.getElementById('report-resolution-note')?.value?.trim() || '';
+      try {
+        await adminFetch(`/support/admin/reports/${encodeURIComponent(active.source)}/${encodeURIComponent(active.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ action, resolutionNote }),
+        });
+        document.getElementById('report-resolution-note').value = '';
+        await Promise.all([fetchUnifiedReports(), fetchAdminSanctions(), fetchLiveTickets()]);
+        showToast(`Moderation action applied (${action})`, 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not resolve report', 'error');
+      }
+    }
+
+    async function fetchAdminSanctions() {
+      try {
+        const json = await adminFetch('/support/admin/sanctions');
+        if (Array.isArray(json?.data?.sanctions)) {
+          activeSanctions = json.data.sanctions;
+          renderSanctionsList();
+        }
+      } catch (_) {}
+    }
+
+    function renderSanctionsList() {
+      const container = document.getElementById('sanctions-list');
+      if (!container) return;
+      if (activeSanctions.length === 0) {
+        container.innerHTML = `<div class="col-span-full p-6 rounded-2xl bg-[#F5F6F2] dark:bg-[#121316] border border-[#E3E6E0] dark:border-[#2A2D35] text-xs text-center text-[#5B6776] dark:text-[#9CA3AF]">No restricted or suspended accounts right now.</div>`;
+        return;
+      }
+      container.innerHTML = activeSanctions.map(s => `
+        <div class="p-4 rounded-2xl bg-[#F5F6F2] dark:bg-[#121316] border border-[#E3E6E0] dark:border-[#2A2D35] flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold text-[#0E1B2C] dark:text-white truncate">${escapeHtml(s.fullName || 'Traveler Account')}</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${s.accountSuspended ? 'bg-red-100 text-[#B91C1C] dark:bg-red-900/40 dark:text-red-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'}">
+                ${s.accountSuspended ? 'Account Suspended' : 'Social Restricted'}
+              </span>
             </div>
-          ` : ''}
+            <div class="mono text-[11px] text-[#5B6776] dark:text-[#9CA3AF] truncate mt-0.5">${escapeHtml(s.email || s.userId)}</div>
+            <p class="text-[11px] text-[#5B6776] dark:text-[#9CA3AF] mt-1.5 leading-relaxed">${escapeHtml(s.reason || 'Policy enforcement')}</p>
+          </div>
+          <div class="flex items-center gap-2 pt-2 border-t border-[#E3E6E0] dark:border-[#2A2D35]">
+            <button type="button" onclick="handleLiftSanction('${escapeHtml(s.userId)}', 'LIFT_ALL')" class="flex-1 h-9 rounded-xl bg-[#0B7A75] hover:bg-[#096560] text-white text-xs font-extrabold cursor-pointer">
+              Restore Account
+            </button>
+          </div>
         </div>
       `).join('');
     }
 
+    async function handleLiftSanction(userId, scope = 'LIFT_ALL') {
+      try {
+        await adminFetch(`/support/admin/sanctions/${encodeURIComponent(userId)}/lift`, {
+          method: 'POST',
+          body: JSON.stringify({ scope, note: `Restored via Back-Office by ${currentAgentName}` }),
+        });
+        await fetchAdminSanctions();
+        showToast('Account access restored', 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not restore account', 'error');
+      }
+    }
+
     initAgentSession();
-    setInterval(pollLiveWorkspace, 2500);
   </script>
 </body>
 </html>

@@ -21,9 +21,12 @@ import { useBookingStore } from '../../stores/booking.store';
 import { usePaymentStore, isValidLuhnCard } from '../../stores/payment.store';
 import { useCurrencyStore } from '../../stores/currency.store';
 import { useThemeStore } from '../../stores/theme.store';
+import { useNotificationStore } from '../../stores/notification.store';
 import { formatVND, getInitials, getLevelFrameSpec } from '../../utils/format';
 import AchievementsGrid from '../../components/common/AchievementsGrid';
 import HelpSupportModal from '../../components/support/HelpSupportModal';
+import TicketPostBookingModal from '../../components/booking/TicketPostBookingModal';
+import type { BookedTicket } from '../../stores/booking.store';
 
 type ProfilePanel = null | 'account' | 'cards' | 'tickets' | 'bookings' | 'currency' | 'legal';
 
@@ -52,6 +55,8 @@ export default function ProfilePage() {
   } = usePaymentStore();
   const { rates, fetchRates } = useCurrencyStore();
   const { mode: theme, toggleTheme } = useThemeStore();
+  const pendingNavigationTarget = useNotificationStore((s) => s.pendingNavigationTarget);
+  const clearPendingNavigationTarget = useNotificationStore((s) => s.clearPendingNavigationTarget);
 
   const initialModal = searchParams.get('modal');
   const [activePanel, setActivePanel] = useState<ProfilePanel>(
@@ -62,6 +67,10 @@ export default function ProfilePage() {
       : null
   );
   const [supportOpen, setSupportOpen] = useState(initialModal === 'support');
+  const [supportInitialTicketId, setSupportInitialTicketId] = useState<string | null>(
+    pendingNavigationTarget?.modal === 'support' ? pendingNavigationTarget?.ticketId || null : null
+  );
+  const [managingTicket, setManagingTicket] = useState<BookedTicket | null>(null);
 
   // Account Settings & Avatar state
   const [fullName, setFullName] = useState(user?.fullName || '');
@@ -108,8 +117,14 @@ export default function ProfilePage() {
     const m = searchParams.get('modal');
     if (m === 'tickets') setActivePanel('tickets');
     else if (m === 'bookings') setActivePanel('bookings');
-    else if (m === 'support') setSupportOpen(true);
-  }, [searchParams]);
+    else if (m === 'support') {
+      if (pendingNavigationTarget?.modal === 'support' && pendingNavigationTarget?.ticketId) {
+        setSupportInitialTicketId(pendingNavigationTarget.ticketId);
+        clearPendingNavigationTarget?.();
+      }
+      setSupportOpen(true);
+    }
+  }, [searchParams, pendingNavigationTarget, clearPendingNavigationTarget]);
 
   const frame = getLevelFrameSpec(level);
   const progressPct =
@@ -379,6 +394,19 @@ export default function ProfilePage() {
                           <span className="font-mono font-bold text-white">
                             {formatVND(tkt.totalAmount)}
                           </span>
+                        </div>
+                        <div className="pt-2 flex items-center justify-between gap-2">
+                          <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-mono font-bold text-emerald-200">
+                            {tkt.postBookingStatus || tkt.status || 'BOOKED'}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid={`web-ticket-manage-${tkt.id}`}
+                            onClick={() => setManagingTicket(tkt)}
+                            className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold transition"
+                          >
+                            Manage / Refund
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -884,10 +912,17 @@ export default function ProfilePage() {
 
       <HelpSupportModal
         visible={supportOpen}
+        initialTicketId={supportInitialTicketId}
         onClose={() => {
           setSupportOpen(false);
+          setSupportInitialTicketId(null);
           if (searchParams.get('modal') === 'support') setSearchParams({}, { replace: true });
         }}
+      />
+
+      <TicketPostBookingModal
+        ticket={managingTicket}
+        onClose={() => setManagingTicket(null)}
       />
     </div>
   );

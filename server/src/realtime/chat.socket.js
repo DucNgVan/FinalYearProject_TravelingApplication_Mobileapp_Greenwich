@@ -59,6 +59,7 @@ function attachChatSocket(httpServer) {
       }
       socket.userId = String(userId);
       socket.userEmail = payload?.email || '';
+      socket.userRole = String(payload?.role || 'traveler').toUpperCase();
       return next();
     } catch (err) {
       return next(new Error('UNAUTHORIZED: Invalid or expired token'));
@@ -68,6 +69,9 @@ function attachChatSocket(httpServer) {
   io.on('connection', (socket) => {
     const uid = socket.userId;
     socket.join(`user:${uid}`);
+    if (socket.userRole === 'ADMIN') {
+      socket.join('admin:support');
+    }
 
     const prevCount = userSocketCounts.get(uid) || 0;
     userSocketCounts.set(uid, prevCount + 1);
@@ -196,6 +200,65 @@ function emitUserNotification(userId, notification) {
   });
 }
 
+function emitSupportReply({ ticketId, ticketNumber = null, userId = null, message = null, ticket = null } = {}) {
+  if (!ioInstance || !ticketId || !message) return;
+  const payload = {
+    ticketId: String(ticketId),
+    ticketNumber: ticketNumber || ticket?.ticketNumber || null,
+    userId: userId ? String(userId) : null,
+    message,
+    ticketStatus: ticket?.status || null,
+    assignedAgent: ticket?.assignedAgent || null,
+    refundStatus: ticket?.refundStatus || null,
+    timestamp: new Date().toISOString(),
+  };
+  const rooms = new Set(['admin:support']);
+  if (userId && userId !== 'guest-traveler') {
+    rooms.add(`user:${String(userId)}`);
+  }
+  let emitter = ioInstance;
+  rooms.forEach((room) => {
+    emitter = emitter.to(room);
+  });
+  emitter.emit('support:reply', payload);
+}
+
+function emitSupportTicketUpdate(ticket, eventType = 'TICKET_UPDATED') {
+  if (!ioInstance || !ticket || !ticket.id) return;
+  const payload = {
+    eventType,
+    ticketId: String(ticket.id),
+    ticketNumber: ticket.ticketNumber || null,
+    status: ticket.status || null,
+    refundStatus: ticket.refundStatus || null,
+    assignedAgent: ticket.assignedAgent || null,
+    ticket,
+    timestamp: new Date().toISOString(),
+  };
+  const rooms = new Set(['admin:support']);
+  if (ticket.userId && ticket.userId !== 'guest-traveler') {
+    rooms.add(`user:${String(ticket.userId)}`);
+  }
+  let emitter = ioInstance;
+  rooms.forEach((room) => {
+    emitter = emitter.to(room);
+  });
+  emitter.emit('support:ticket_updated', payload);
+}
+
+function emitAdminReportUpdate(report, eventType = 'REPORT_UPDATED') {
+  if (!ioInstance || !report) return;
+  ioInstance.to('admin:support').emit('admin:report_updated', {
+    eventType,
+    reportId: report.id || null,
+    source: report.source || 'SOCIAL',
+    targetType: report.targetType || null,
+    status: report.status || null,
+    report,
+    timestamp: new Date().toISOString(),
+  });
+}
+
 function closeChatSocket() {
   if (ioInstance) {
     try {
@@ -214,4 +277,7 @@ module.exports = {
   emitConversationRead,
   emitTripUpdate,
   emitUserNotification,
+  emitSupportReply,
+  emitSupportTicketUpdate,
+  emitAdminReportUpdate,
 };

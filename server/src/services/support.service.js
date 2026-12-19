@@ -1,6 +1,7 @@
 const supportRepository = require('../repositories/support.repository');
 const notificationService = require('./notification.service');
 const aiSupportService = require('./aiSupport.service');
+const chatSocket = require('../realtime/chat.socket');
 
 const MAX_ACTIVE_OPEN_TICKETS = 3;
 const DUPLICATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
@@ -90,6 +91,10 @@ class SupportService {
 
     aiSupportService.recordEscalation();
 
+    try {
+      chatSocket.emitSupportTicketUpdate(created, 'TICKET_CREATED');
+    } catch (_) {}
+
     if (userId) {
       try {
         const isReport = String(category || '').toUpperCase() === 'CONTENT_REPORT';
@@ -176,6 +181,18 @@ class SupportService {
       message,
     });
 
+    const latestTicket = (await supportRepository.findTicketById(ticket.id)) || ticket;
+    try {
+      chatSocket.emitSupportReply({
+        ticketId: ticket.id,
+        ticketNumber: latestTicket.ticketNumber || ticket.ticketNumber,
+        userId: latestTicket.userId || ticket.userId,
+        message: savedMsg,
+        ticket: latestTicket,
+      });
+      chatSocket.emitSupportTicketUpdate(latestTicket, 'MESSAGE_ADDED');
+    } catch (_) {}
+
     if (senderRole === 'ADMIN' && ticket.userId) {
       try {
         await notificationService.createAndEmitNotification({
@@ -220,6 +237,11 @@ class SupportService {
 
     const updated = await supportRepository.updateTicket(ticket.id, updates);
     const messages = await supportRepository.getMessagesByTicket(ticket.id);
+    const fullUpdated = { ...updated, messages };
+
+    try {
+      chatSocket.emitSupportTicketUpdate(fullUpdated, 'STATUS_UPDATED');
+    } catch (_) {}
 
     if (status && ticket.userId) {
       try {
@@ -233,7 +255,7 @@ class SupportService {
       } catch (_) {}
     }
 
-    return { ...updated, messages };
+    return fullUpdated;
   }
 
   async approveRefund(ticketId, { agentName = 'Support Specialist', refundNote } = {}) {
@@ -250,7 +272,7 @@ class SupportService {
       : 'full eligible amount';
     const refTag = ticket.bookingRef ? ` for booking ${ticket.bookingRef}` : '';
 
-    await supportRepository.addMessage({
+    const refundReceiptMsg = await supportRepository.addMessage({
       ticketId: ticket.id,
       senderRole: 'ADMIN',
       senderName: `${agentName} (Finance & Refunds)`,
@@ -264,7 +286,31 @@ class SupportService {
       resolutionNotes: refundNote || 'Refund approved by specialist',
     });
 
+    // Synchronize PostgreSQL bookings + Internal Financial Ledger when linked to a reservation
+    if (ticket.bookingRef) {
+      try {
+        const postBookingService = require('./postBooking.service');
+        await postBookingService.syncAdminRefundApproved({
+          bookingRef: ticket.bookingRef,
+          refundAmount: ticket.refundAmount,
+          agentName,
+          refundNote,
+        });
+      } catch (_) {}
+    }
+
     const messages = await supportRepository.getMessagesByTicket(ticket.id);
+    const fullRefunded = { ...updated, messages };
+    try {
+      chatSocket.emitSupportReply({
+        ticketId: ticket.id,
+        ticketNumber: updated.ticketNumber || ticket.ticketNumber,
+        userId: updated.userId || ticket.userId,
+        message: refundReceiptMsg,
+        ticket: fullRefunded,
+      });
+      chatSocket.emitSupportTicketUpdate(fullRefunded, 'REFUND_APPROVED');
+    } catch (_) {}
     if (ticket.userId) {
       try {
         await notificationService.createAndEmitNotification({
@@ -276,7 +322,7 @@ class SupportService {
         });
       } catch (_) {}
     }
-    return { ...updated, messages };
+    return fullRefunded;
   }
 
   async getAdminTickets(filters) {

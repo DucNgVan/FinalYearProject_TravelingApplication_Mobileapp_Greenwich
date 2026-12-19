@@ -54,4 +54,32 @@ router.get('/admin/stats', authenticate, (req, res, next) => {
   supportController.getAdminStats(req, res, next);
 });
 
+router.get('/admin/bookings', authenticate, (req, res, next) => {
+  supportController.listAdminBookings(req, res, next);
+});
+
+router.get('/admin/bookings/:refOrId', authenticate, (req, res, next) => {
+  supportController.getAdminBookingDetail(req, res, next);
+});
+
+router.post('/admin/bookings/:refOrId/reconcile', authenticate, (req, res, next) => {
+  supportController.reconcileAdminBooking(req, res, next);
+});
+
+router.get('/admin/reports', authenticate, (req, res, next) => {
+  supportController.listAdminUnifiedReports(req, res, next);
+});
+
+router.patch('/admin/reports/:source/:reportId', authenticate, (req, res, next) => {
+  supportController.resolveAdminUnifiedReport(req, res, next);
+});
+
+router.get('/admin/sanctions', authenticate, (req, res, next) => {
+  supportController.listAdminSanctions(req, res, next);
+});
+
+router.post('/admin/sanctions/:userId/lift', authenticate, (req, res, next) => {
+  supportController.liftAdminSanction(req, res, next);
+});
+
 module.exports = router;

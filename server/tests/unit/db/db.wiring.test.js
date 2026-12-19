@@ -1,8 +1,10 @@
 const fs = require('fs');
 const path = require('path');
+const mongoose = require('mongoose');
 const cacheService = require('../../../src/services/cache.service');
 const otpService = require('../../../src/services/otp.service');
 const gamificationRepository = require('../../../src/repositories/gamification.repository');
+const databaseManager = require('../../../src/db/connection');
 
 describe('Phase 1 TDD RED: Redis Cache/OTP Wiring, PG Gamification Persistence & Migration', () => {
   afterEach(() => {
@@ -98,5 +100,75 @@ describe('Phase 1 TDD RED: Redis Cache/OTP Wiring, PG Gamification Persistence &
     const mig = require(migPath);
     expect(typeof mig.up).toBe('function');
     expect(typeof mig.down).toBe('function');
+  });
+
+  test('RED-DB-MONGO-01: sanitizeMongoUri() trims quotes/whitespace and normalizes malformed write concern (e.g. w=majo) to w=majority without leaking credentials', () => {
+    expect(typeof databaseManager.sanitizeMongoUri).toBe('function');
+
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const brokenUri =
+        ' "mongodb+srv://testuser:TopSecretPass99@nomadix.example.mongodb.net/nomadix?retryWrites=true&w=majo" ';
+      const fixedUri = databaseManager.sanitizeMongoUri(brokenUri);
+
+      expect(fixedUri).toBe(
+        'mongodb+srv://testuser:TopSecretPass99@nomadix.example.mongodb.net/nomadix?retryWrites=true&w=majority'
+      );
+      expect(warnSpy).toHaveBeenCalled();
+      const warningText = warnSpy.mock.calls.flat().join(' ');
+      expect(warningText).toMatch(/w=majo/i);
+      expect(warningText).not.toContain('TopSecretPass99');
+
+      warnSpy.mockClear();
+
+      // Valid write concerns and URIs without w should remain untouched without warning
+      const validMajority =
+        'mongodb+srv://testuser:pass@nomadix.example.mongodb.net/nomadix?retryWrites=true&w=majority';
+      const validNumeric = 'mongodb://localhost:27017/nomadix_dev?w=1';
+      const validZero = 'mongodb://localhost:27017/nomadix_dev?w=0';
+      const noWriteConcern = 'mongodb://localhost:27017/nomadix_dev';
+
+      expect(databaseManager.sanitizeMongoUri(validMajority)).toBe(validMajority);
+      expect(databaseManager.sanitizeMongoUri(validNumeric)).toBe(validNumeric);
+      expect(databaseManager.sanitizeMongoUri(validZero)).toBe(validZero);
+      expect(databaseManager.sanitizeMongoUri(noWriteConcern)).toBe(noWriteConcern);
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  test('RED-DB-MONGO-02: initDatabaseConnections() passes sanitized MONGODB_URI to mongoose.connect()', async () => {
+    const originalMongoUri = process.env.MONGODB_URI;
+    const originalPgPool = databaseManager.pgPool;
+    const originalRedisClient = databaseManager.redisClient;
+    const originalIsConnected = databaseManager.isConnected;
+
+    const connectSpy = jest.spyOn(mongoose, 'connect').mockResolvedValue(mongoose);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      process.env.MONGODB_URI =
+        'mongodb+srv://testuser:Secret123@nomadix.example.mongodb.net/nomadix?retryWrites=true&w=majo';
+      databaseManager.pgPool = databaseManager.createEmbeddedStandbyPool();
+      databaseManager.redisClient = {
+        status: 'ready',
+        ping: jest.fn().mockResolvedValue('PONG'),
+      };
+
+      await databaseManager.initDatabaseConnections();
+
+      expect(connectSpy).toHaveBeenCalledWith(
+        'mongodb+srv://testuser:Secret123@nomadix.example.mongodb.net/nomadix?retryWrites=true&w=majority',
+        expect.objectContaining({ serverSelectionTimeoutMS: 5000 })
+      );
+    } finally {
+      process.env.MONGODB_URI = originalMongoUri;
+      databaseManager.pgPool = originalPgPool;
+      databaseManager.redisClient = originalRedisClient;
+      databaseManager.isConnected = originalIsConnected;
+      connectSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   });
 });

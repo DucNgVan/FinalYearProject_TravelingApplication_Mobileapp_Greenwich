@@ -1,4 +1,5 @@
 const forumRepository = require('../repositories/forum.repository');
+const chatSocket = require('../realtime/chat.socket');
 
 class ForumService {
   async listQuestions(filters = {}) {
@@ -67,7 +68,7 @@ class ForumService {
       throw err;
     }
 
-    return await forumRepository.createReport({
+    const created = await forumRepository.createReport({
       targetType,
       targetId,
       reason,
@@ -75,6 +76,10 @@ class ForumService {
       reporterId,
       reporterName,
     });
+    try {
+      chatSocket.emitAdminReportUpdate({ ...created, source: 'FORUM' }, 'REPORT_CREATED');
+    } catch (_) {}
+    return created;
   }
 
   async listModerationReports(filters = {}) {
@@ -101,6 +106,10 @@ class ForumService {
       err.statusCode = 404;
       throw err;
     }
+
+    try {
+      chatSocket.emitAdminReportUpdate({ ...updated, source: 'FORUM' }, 'REPORT_RESOLVED');
+    } catch (_) {}
 
     return updated;
   }

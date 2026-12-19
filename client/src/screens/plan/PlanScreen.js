@@ -1207,6 +1207,7 @@ export default function PlanScreen() {
       customTitle,
       destination,
       country,
+      cityCoords,
       daysCount,
       tripPace,
       anchorPoints,
@@ -1245,8 +1246,10 @@ export default function PlanScreen() {
       items: spotsToUse
         .filter((_, sIdx) => sIdx % totalDays === dIdx)
         .map((sp, idx) => {
-          const stopLat = Number(sp.lat ?? sp.location?.coordinates?.lat ?? 16.0678);
-          const stopLng = Number(sp.lng ?? sp.location?.coordinates?.lng ?? 108.2208);
+          const fallbackLat = Number.isFinite(Number(cityCoords?.lat)) ? Number(cityCoords.lat) : 16.0678;
+          const fallbackLng = Number.isFinite(Number(cityCoords?.lng)) ? Number(cityCoords.lng) : 108.2208;
+          const stopLat = Number(sp.lat ?? sp.location?.coordinates?.lat ?? fallbackLat);
+          const stopLng = Number(sp.lng ?? sp.location?.coordinates?.lng ?? fallbackLng);
           return {
             id: sp.id || `spot-${dIdx}-${idx}`,
             name: sp.name,
@@ -1332,6 +1335,7 @@ export default function PlanScreen() {
           })),
           anchorPoints: Array.isArray(anchorPoints) ? anchorPoints : [],
           stayInfo: stayType === 'skip' ? null : (assignedHotel || stayInfo || null),
+          cityCoords: cityCoords || null,
         });
       } catch {
         multiAgentResult = null;

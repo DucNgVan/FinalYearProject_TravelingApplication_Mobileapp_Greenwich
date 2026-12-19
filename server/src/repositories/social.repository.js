@@ -337,6 +337,30 @@ class SocialRepository {
     this.memSanctions.set(userId, next);
     return next;
   }
+
+  async listActiveSanctions() {
+    const results = new Map();
+    for (const [uid, rec] of this.memSanctions.entries()) {
+      if (rec && (rec.socialBanned || rec.accountSuspended)) {
+        results.set(String(uid), rec);
+      }
+    }
+    if (this.isMongoReady() && this.models.SocialSanctionModel) {
+      try {
+        const docs = await this.models.SocialSanctionModel.find({
+          $or: [{ socialBanned: true }, { accountSuspended: true }],
+        })
+          .sort({ updatedAt: -1 })
+          .lean();
+        for (const d of docs || []) {
+          if (d?.userId) results.set(String(d.userId), d);
+        }
+      } catch (_) {}
+    }
+    return Array.from(results.values()).sort(
+      (a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime()
+    );
+  }
 }
 
 module.exports = new SocialRepository();

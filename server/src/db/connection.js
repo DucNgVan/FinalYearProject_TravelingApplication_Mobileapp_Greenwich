@@ -99,6 +99,73 @@ class DatabaseConnectionManager {
     return this.pgPool;
   }
 
+  sanitizeMongoUri(rawUri) {
+    const fallbackUri = 'mongodb://localhost:27017/nomadix_dev';
+    if (typeof rawUri !== 'string' || !rawUri.trim()) {
+      return fallbackUri;
+    }
+
+    let cleaned = rawUri.trim();
+    while (
+      cleaned.length >= 2 &&
+      ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+        (cleaned.startsWith("'") && cleaned.endsWith("'")))
+    ) {
+      cleaned = cleaned.slice(1, -1).trim();
+    }
+
+    if (!cleaned) {
+      return fallbackUri;
+    }
+
+    const qIndex = cleaned.indexOf('?');
+    if (qIndex === -1) {
+      return cleaned;
+    }
+
+    const base = cleaned.slice(0, qIndex);
+    const rest = cleaned.slice(qIndex + 1);
+    const hashIndex = rest.indexOf('#');
+    const queryPart = hashIndex === -1 ? rest : rest.slice(0, hashIndex);
+    const hashPart = hashIndex === -1 ? '' : rest.slice(hashIndex);
+
+    let changed = false;
+    const sanitizedParams = queryPart.split('&').map((pair) => {
+      const eqIdx = pair.indexOf('=');
+      if (eqIdx === -1) return pair;
+
+      const key = pair.slice(0, eqIdx);
+      const rawValue = pair.slice(eqIdx + 1);
+      if (key.toLowerCase() !== 'w') return pair;
+
+      let decoded = rawValue;
+      try {
+        decoded = decodeURIComponent(rawValue);
+      } catch (_) {}
+      const trimmedVal = decoded.trim();
+
+      const isValidWriteConcern =
+        trimmedVal === 'majority' || /^\d+$/.test(trimmedVal);
+
+      if (!isValidWriteConcern) {
+        changed = true;
+        console.warn(
+          `[DatabaseConnectionManager] Invalid MongoDB write concern "w=${trimmedVal}" detected in MONGODB_URI; normalizing to "w=majority". Please update MONGODB_URI in your environment configuration.`
+        );
+        return `${key}=majority`;
+      }
+
+      if (rawValue !== trimmedVal) {
+        changed = true;
+        return `${key}=${trimmedVal}`;
+      }
+
+      return pair;
+    });
+
+    return changed ? `${base}?${sanitizedParams.join('&')}${hashPart}` : cleaned;
+  }
+
   async initDatabaseConnections() {
     // 1. Initialize PostgreSQL Connection Pool with Cloud -> Local -> Resilient Fallback
     if (!this.pgPool) {
@@ -106,9 +173,9 @@ class DatabaseConnectionManager {
     }
 
     // 2. Initialize MongoDB via Mongoose
-    const mongoUri =
-      process.env.MONGODB_URI ||
-      'mongodb://localhost:27017/nomadix_dev';
+    const mongoUri = this.sanitizeMongoUri(
+      process.env.MONGODB_URI || 'mongodb://localhost:27017/nomadix_dev'
+    );
 
     if (mongoose.connection.readyState === 0) {
       await mongoose.connect(mongoUri, {

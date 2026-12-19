@@ -21,8 +21,13 @@ describe('TDD RED Phase: Real Database Connection & Healthcheck Integration', ()
     expect(['nomadix_dev', 'postgres']).toContain(result.rows[0].db_name);
     expect(result.rows[0].current_time).toBeInstanceOf(Date);
 
-    const tablesRes = await pool.query("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';");
-    expect(Number(tablesRes.rows[0].count)).toBeGreaterThanOrEqual(28);
+    const tablesRes = await pool.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public';");
+    const tableNames = tablesRes.rows.map((r) => r.table_name);
+    // TD-157 cleaned up 13 redundant tables (30 -> 17) & TD-159 added 2 post-booking tables -> 19 core 3NF tables
+    expect(tableNames.length).toBeGreaterThanOrEqual(19);
+    expect(tableNames).toEqual(
+      expect.arrayContaining(['users', 'bookings', 'payment_receipts', 'booking_financial_ledger', 'booking_post_events'])
+    );
   });
 
   test('RED-DB-LIVE-02: Successfully connects to real MongoDB container and pings admin db', async () => {

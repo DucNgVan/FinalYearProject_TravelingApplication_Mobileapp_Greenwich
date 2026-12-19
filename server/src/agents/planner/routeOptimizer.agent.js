@@ -238,10 +238,17 @@ function sanitizeConsecutiveRestaurants(items = []) {
  * 1) User's chosen hotel (stayInfo) if selected
  * 2) City Center if stayInfo was skipped
  */
-function resolveBaseHub(stayInfo, city = 'Destination', days = []) {
+function resolveBaseHub(stayInfo, city = 'Destination', days = [], cityCenter = null) {
   const cleanCity = String(city || 'Destination').trim() || 'Destination';
   const cityKey = normalizeCityKey(cleanCity);
-  const knownCenter = CITY_CENTER_COORDS[cityKey] || null;
+  const explicitCenter =
+    cityCenter &&
+    Number.isFinite(Number(cityCenter.lat)) &&
+    Number.isFinite(Number(cityCenter.lng)) &&
+    !(Number(cityCenter.lat) === 0 && Number(cityCenter.lng) === 0)
+      ? { lat: Number(cityCenter.lat), lng: Number(cityCenter.lng) }
+      : null;
+  const knownCenter = explicitCenter || CITY_CENTER_COORDS[cityKey] || null;
 
   // Compute centroid of valid items as fallback coordinates if city is not in lookup
   const allValidItems = (days || [])
@@ -473,7 +480,7 @@ function rebalanceDaysIfSkewed(days = [], tripPace = 'BALANCED') {
 function optimizeDaysRouteAndSchedule(days = [], options = {}) {
   const pace = getPaceConfig(options.tripPace || 'BALANCED');
   const balancedInputDays = rebalanceDaysIfSkewed(days, options.tripPace || 'BALANCED');
-  const baseHub = resolveBaseHub(options.stayInfo, options.city, balancedInputDays);
+  const baseHub = resolveBaseHub(options.stayInfo, options.city, balancedInputDays, options.cityCenter);
   const allAnchors = Array.isArray(options.anchorPoints) ? options.anchorPoints : [];
 
   return balancedInputDays.map((day, dIdx) => {
@@ -632,9 +639,24 @@ function optimizeDaysRouteAndSchedule(days = [], options = {}) {
       const hoursDisplay = Number((durMins / 60).toFixed(1));
       const cleanItem = { ...item };
       delete cleanItem.fixedStartMinutes;
+      const stopLat = Number(cleanItem.lat ?? cleanItem.coordinates?.lat ?? baseHub.lat);
+      const stopLng = Number(cleanItem.lng ?? cleanItem.coordinates?.lng ?? baseHub.lng);
+      const validCoord = Number.isFinite(stopLat) && Number.isFinite(stopLng) && !(stopLat === 0 && stopLng === 0);
 
       return {
         ...cleanItem,
+        ...(validCoord
+          ? {
+              lat: stopLat,
+              lng: stopLng,
+              coordinates: { lat: stopLat, lng: stopLng },
+              location: {
+                name: cleanItem.name || cleanItem.title || options.city || 'Stop',
+                address: cleanItem.address || options.city || '',
+                coordinates: { lat: stopLat, lng: stopLng },
+              },
+            }
+          : {}),
         durationMinutes: durMins,
         duration: `${hoursDisplay}h`,
         bufferMinutes,

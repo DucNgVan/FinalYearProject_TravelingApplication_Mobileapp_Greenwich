@@ -112,9 +112,85 @@ export interface UnifiedHotel {
   amenities?: string[];
 }
 
+export interface PostBookingConditions {
+  refund_before_departure: {
+    allowed?: boolean;
+    penalty_amount?: string | null;
+    penalty_currency?: string | null;
+  } | null;
+  change_before_departure: {
+    allowed?: boolean;
+    penalty_amount?: string | null;
+    penalty_currency?: string | null;
+  } | null;
+}
+
+export interface BookingLiveState {
+  bookingId: string;
+  bookingReference?: string;
+  duffelOrderId?: string | null;
+  airlineCode?: string;
+  status?: string;
+  postBookingStatus: string;
+  availableActions: string[];
+  voluntaryCancelLocked: boolean;
+  selfServiceDisabledByAirlinePolicy?: boolean;
+  conditions: PostBookingConditions;
+  airlineInitiatedChanges: unknown[];
+  syncedAt?: string;
+}
+
+export interface CancellationQuote {
+  cancellationId: string;
+  duffelOrderId?: string | null;
+  expiresAt: string;
+  providerRefundAmount: number;
+  providerRefundCurrency: string;
+  grossRefundVnd?: number;
+  nomadixServiceFeeRetained: number;
+  estimatedCustomerRefundVnd: number;
+  refundTo: string;
+  refundTimeline?: string;
+  requiresZeroOrVoucherAck?: boolean;
+  postBookingStatus: string;
+}
+
+export interface OrderChangeOffer {
+  id: string;
+  expiresAt: string;
+  changeTotalProvider: number;
+  changeTotalCurrency: string;
+  changeTotalVnd: number;
+  penaltyTotalVnd: number;
+  newTotalVnd: number;
+  nomadixChangeFeeVnd: number;
+  totalPayableVnd: number;
+  flightNumber?: string;
+  airlineCode?: string;
+  airlineName?: string;
+  departureTime?: string;
+  arrivalTime?: string;
+  durationMinutes?: number;
+}
+
+export interface OrderChangeRequestResult {
+  bookingId: string;
+  orderChangeRequestId: string;
+  postBookingStatus: string;
+  ancillariesWarning: boolean;
+  ancillariesMessage?: string;
+  offers: OrderChangeOffer[];
+}
+
 export interface BookedTicket {
   id: string;
   pnr: string;
+  duffelOrderId?: string | null;
+  status?: string;
+  postBookingStatus?: string;
+  conditionsSnapshot?: PostBookingConditions | null;
+  availableActions?: string[];
+  airlineInitiatedChanges?: unknown[];
   flight: UnifiedFlight;
   passengers: { fullName: string; email?: string; seat?: string }[];
   totalAmount: number;
@@ -161,6 +237,31 @@ interface BookingState {
   fetchHotelReviews: (hotelId: string) => Promise<{ reviews?: unknown[]; sentiment?: unknown } | null>;
   recordBookedTicket: (ticket: BookedTicket) => void;
   recordBookedHotel: (stay: BookedHotel) => void;
+  fetchBookingLiveState: (bookingId: string) => Promise<BookingLiveState>;
+  requestCancellationQuote: (bookingId: string) => Promise<CancellationQuote>;
+  confirmCancellationQuote: (
+    bookingId: string,
+    cancellationId: string,
+    options?: { acknowledgedPolicy?: boolean; idempotencyKey?: string }
+  ) => Promise<Record<string, unknown>>;
+  submitManualPostBookingRequest: (
+    bookingId: string,
+    payload: { requestType: string; details?: string }
+  ) => Promise<{ ticketId?: string; ticketNumber?: string }>;
+  requestOrderChangeOffers: (
+    bookingId: string,
+    payload: { newDepartureDate: string; cabinClass?: string }
+  ) => Promise<OrderChangeRequestResult>;
+  confirmOrderChangeOffer: (
+    bookingId: string,
+    payload: { orderChangeOfferId: string; paymentReceiptRef?: string | null; idempotencyKey?: string }
+  ) => Promise<Record<string, unknown>>;
+  respondToAirlineChange: (
+    bookingId: string,
+    changeId: string,
+    choice: 'ACCEPT' | 'REQUEST_ALTERNATIVE' | 'INVOLUNTARY_REFUND',
+    alternativeDetails?: string
+  ) => Promise<Record<string, unknown>>;
   resetBookings: () => void;
 }
 
@@ -184,6 +285,14 @@ function normalizeServerTicket(raw: Record<string, unknown>): BookedTicket {
   return {
     id: String(raw.id || `tkt-${Date.now()}`),
     pnr: String(raw.pnr || raw.bookingReference || 'NX0000'),
+    duffelOrderId: raw.duffelOrderId ? String(raw.duffelOrderId) : null,
+    status: raw.status ? String(raw.status) : 'CONFIRMED',
+    postBookingStatus: raw.postBookingStatus ? String(raw.postBookingStatus) : 'BOOKED',
+    conditionsSnapshot: (raw.conditionsSnapshot as PostBookingConditions) ?? null,
+    availableActions: Array.isArray(raw.availableActions) ? (raw.availableActions as string[]) : [],
+    airlineInitiatedChanges: Array.isArray(raw.airlineInitiatedChanges)
+      ? raw.airlineInitiatedChanges
+      : [],
     flight: {
       id: String(flt.id || raw.flightId || raw.id || 'flt'),
       airlineCode: flt.airlineCode ? String(flt.airlineCode) : undefined,
@@ -466,6 +575,149 @@ export const useBookingStore = create<BookingState>((set, get) => ({
         })
         .catch(() => {});
     }
+  },
+
+  fetchBookingLiveState: async (bookingId) => {
+    const res = (await apiClient.get(
+      `/bookings/${encodeURIComponent(bookingId)}/live-state`
+    )) as BookingLiveState;
+    if (res?.bookingId) {
+      const updated = get().bookedTickets.map((t) =>
+        t.id === bookingId
+          ? {
+              ...t,
+              postBookingStatus: res.postBookingStatus || t.postBookingStatus,
+              availableActions: Array.isArray(res.availableActions)
+                ? res.availableActions
+                : t.availableActions,
+              conditionsSnapshot: res.conditions ?? t.conditionsSnapshot,
+              airlineInitiatedChanges: Array.isArray(res.airlineInitiatedChanges)
+                ? res.airlineInitiatedChanges
+                : t.airlineInitiatedChanges,
+            }
+          : t
+      );
+      set({ bookedTickets: updated });
+      savePersistedBookings(useAuthStore.getState().user?.id, updated, get().bookedHotels);
+    }
+    return res;
+  },
+
+  requestCancellationQuote: async (bookingId) => {
+    const res = (await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/cancellations/quote`
+    )) as CancellationQuote;
+    if (res?.postBookingStatus) {
+      const updated = get().bookedTickets.map((t) =>
+        t.id === bookingId ? { ...t, postBookingStatus: res.postBookingStatus } : t
+      );
+      set({ bookedTickets: updated });
+      savePersistedBookings(useAuthStore.getState().user?.id, updated, get().bookedHotels);
+    }
+    return res;
+  },
+
+  confirmCancellationQuote: async (bookingId, cancellationId, options = {}) => {
+    const idem = options.idempotencyKey || `web-cancel-${bookingId}-${cancellationId}`;
+    const res = (await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/cancellations/${encodeURIComponent(cancellationId)}/confirm`,
+      { acknowledgedPolicy: Boolean(options.acknowledgedPolicy) },
+      { headers: { 'Idempotency-Key': idem } }
+    )) as Record<string, unknown>;
+    const nextPostStatus = typeof res?.postBookingStatus === 'string' ? res.postBookingStatus : undefined;
+    if (nextPostStatus) {
+      const updated = get().bookedTickets.map((t) =>
+        t.id === bookingId
+          ? {
+              ...t,
+              postBookingStatus: nextPostStatus,
+              status:
+                nextPostStatus === 'CANCELLED_REFUND_PENDING' || nextPostStatus === 'VOUCHER_ISSUED'
+                  ? 'CANCELLED'
+                  : nextPostStatus === 'REFUNDED'
+                  ? 'REFUNDED'
+                  : t.status,
+            }
+          : t
+      );
+      set({ bookedTickets: updated });
+      savePersistedBookings(useAuthStore.getState().user?.id, updated, get().bookedHotels);
+    }
+    return res;
+  },
+
+  submitManualPostBookingRequest: async (bookingId, payload) => {
+    return (await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/manual-request`,
+      payload
+    )) as { ticketId?: string; ticketNumber?: string };
+  },
+
+  requestOrderChangeOffers: async (bookingId, payload) => {
+    const res = (await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/changes/requests`,
+      payload
+    )) as OrderChangeRequestResult;
+    if (res?.postBookingStatus) {
+      const updated = get().bookedTickets.map((t) =>
+        t.id === bookingId ? { ...t, postBookingStatus: res.postBookingStatus } : t
+      );
+      set({ bookedTickets: updated });
+      savePersistedBookings(useAuthStore.getState().user?.id, updated, get().bookedHotels);
+    }
+    return res;
+  },
+
+  confirmOrderChangeOffer: async (bookingId, payload) => {
+    const idem = payload.idempotencyKey || `web-chg-${bookingId}-${payload.orderChangeOfferId}`;
+    const res = (await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/changes/confirm`,
+      payload,
+      { headers: { 'Idempotency-Key': idem } }
+    )) as Record<string, unknown>;
+    const nextPostStatus = typeof res?.postBookingStatus === 'string' ? res.postBookingStatus : undefined;
+    if (nextPostStatus) {
+      const sched = (res?.updatedSchedule || {}) as Record<string, unknown>;
+      const updated = get().bookedTickets.map((t) =>
+        t.id === bookingId
+          ? {
+              ...t,
+              postBookingStatus: nextPostStatus,
+              flight: {
+                ...t.flight,
+                ...(typeof sched.flightNumber === 'string' ? { flightNumber: sched.flightNumber } : {}),
+                ...(typeof sched.departureTime === 'string' ? { departureTime: sched.departureTime } : {}),
+                ...(typeof sched.arrivalTime === 'string' ? { arrivalTime: sched.arrivalTime } : {}),
+              },
+            }
+          : t
+      );
+      set({ bookedTickets: updated });
+      savePersistedBookings(useAuthStore.getState().user?.id, updated, get().bookedHotels);
+    }
+    return res;
+  },
+
+  respondToAirlineChange: async (bookingId, changeId, choice, alternativeDetails = '') => {
+    const res = (await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/airline-changes/${encodeURIComponent(changeId)}/respond`,
+      { choice, alternativeDetails }
+    )) as Record<string, unknown>;
+    const nextPostStatus = typeof res?.postBookingStatus === 'string' ? res.postBookingStatus : undefined;
+    if (nextPostStatus) {
+      const updated = get().bookedTickets.map((t) =>
+        t.id === bookingId
+          ? {
+              ...t,
+              postBookingStatus: nextPostStatus,
+              status: nextPostStatus === 'CANCELLED_REFUND_PENDING' ? 'CANCELLED' : t.status,
+            }
+          : t
+      );
+      set({ bookedTickets: updated });
+      savePersistedBookings(useAuthStore.getState().user?.id, updated, get().bookedHotels);
+    }
+    return res;
   },
 
   resetBookings: () =>

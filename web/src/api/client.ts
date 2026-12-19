@@ -100,10 +100,14 @@ apiClient.interceptors.response.use(
         code?: string;
         statusCode?: number;
         existingTicketId?: string;
+        data?: Record<string, unknown>;
       };
       normalized.code = respErr.code || 'API_ERROR';
       normalized.statusCode = error?.response?.status;
       if (respErr.existingTicketId) normalized.existingTicketId = respErr.existingTicketId;
+      if (error?.response?.data?.data !== undefined) {
+        normalized.data = error.response.data.data;
+      }
       return Promise.reject(normalized);
     }
 

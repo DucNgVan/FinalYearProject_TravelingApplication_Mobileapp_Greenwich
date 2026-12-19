@@ -25,6 +25,7 @@ const blueprintRoutes = require('./routes/blueprint.routes');
 const { recapApiRouter, recapPublicRouter } = require('./routes/recap.routes');
 const tripChatRoutes = require('./routes/tripChat.routes');
 const notificationRoutes = require('./routes/notification.routes');
+const userBookingController = require('./controllers/userBooking.controller');
 
 const app = express();
 
@@ -35,7 +36,14 @@ app.use(
   })
 );
 app.use(cors());
-app.use(express.json({ limit: '15mb' }));
+app.use(
+  express.json({
+    limit: '15mb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf.toString('utf8');
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
 // Welcome & API Manifest endpoint
@@ -148,6 +156,9 @@ app.use('/api/v1/moderation', moderationRouter);
 app.use('/api/v1/payments', paymentRoutes);
 app.use('/api/v1/bookings', userBookingRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
+app.post('/api/v1/webhooks/duffel', (req, res, next) =>
+  userBookingController.handleDuffelWebhook(req, res, next)
+);
 
 // Test-only crash route for 500 error handler verification
 if (process.env.NODE_ENV === 'test') {
@@ -179,6 +190,7 @@ app.use((err, req, res, next) => {
       message: err.message || 'An unexpected error occurred',
       ...(err.existingTicketId ? { existingTicketId: err.existingTicketId } : {}),
     },
+    ...(err.data ? { data: err.data } : {}),
   });
 });
 

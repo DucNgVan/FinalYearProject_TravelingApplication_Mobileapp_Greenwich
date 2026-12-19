@@ -24,11 +24,49 @@ class SupportRepository {
     );
   }
 
+  async generateNextTicketNumber() {
+    let maxExisting = this.ticketCounter - 1;
+
+    for (const t of this.tickets) {
+      const m = String(t?.ticketNumber || '').match(/^TICK-(\d+)$/i);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxExisting) maxExisting = n;
+      }
+    }
+
+    if (this.isMongoReady()) {
+      try {
+        const docs = await this.ticketModel
+          .find({ ticketNumber: /^TICK-\d+$/i })
+          .select('ticketNumber')
+          .lean();
+        for (const d of docs || []) {
+          const m = String(d?.ticketNumber || '').match(/^TICK-(\d+)$/i);
+          if (m) {
+            const n = Number(m[1]);
+            if (Number.isFinite(n) && n > maxExisting) maxExisting = n;
+          }
+        }
+      } catch (err) {
+        logMongoWarn('generateNextTicketNumber', err);
+      }
+    }
+
+    const nextNum = Math.max(1001, this.ticketCounter, maxExisting + 1);
+    this.ticketCounter = nextNum + 1;
+    return `TICK-${nextNum}`;
+  }
+
   async createTicket(data) {
-    const id = data.id || `ticket-${Date.now()}`;
-    const ticketNumber = `TICK-${this.ticketCounter++}`;
+    const id = data.id || `ticket-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const ticketNumber = await this.generateNextTicketNumber();
+    const normalizedCategory =
+      String(data.category || 'GENERAL').trim().toUpperCase() === 'PAYMENT_REFUND'
+        ? 'REFUND_REQUEST'
+        : String(data.category || 'GENERAL').trim().toUpperCase();
     const numericRefund = Number(data.refundAmount) || 0;
-    const isRefundCategory = data.category === 'REFUND_REQUEST' || numericRefund > 0;
+    const isRefundCategory = normalizedCategory === 'REFUND_REQUEST' || numericRefund > 0;
     const now = new Date().toISOString();
 
     const initialMessages = data.message
@@ -51,7 +89,7 @@ class SupportRepository {
       userName: data.userName || 'Valued Traveler',
       userEmail: data.userEmail || 'traveler@nomadix.app',
       subject: data.subject,
-      category: data.category || 'GENERAL',
+      category: normalizedCategory,
       priority: data.priority || (isRefundCategory ? 'HIGH' : 'MEDIUM'),
       status: 'OPEN',
       bookingRef: data.bookingRef || null,

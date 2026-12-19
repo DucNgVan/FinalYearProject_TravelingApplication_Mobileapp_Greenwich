@@ -129,6 +129,7 @@ function buildAlgorithmicFallback(state, trace) {
     tripPace: state.input.tripPace || 'BALANCED',
     stayInfo: state.input.stayInfo,
     anchorPoints: state.input.anchorPoints || [],
+    cityCenter: state.cityCenter || state.input.cityCoords || null,
   });
 
   const totalEstimatedCost = optimizedFallbackDays.reduce(
@@ -258,6 +259,7 @@ async function runMultiAgentPlanner(rawInput, options = {}) {
     tripPace: input.tripPace,
     stayInfo: input.stayInfo,
     anchorPoints: input.anchorPoints || [],
+    cityCenter: state.cityCenter || input.cityCoords || null,
   });
   trace.push({
     step: 'ROUTE_CLOCK_OPTIMIZED',

@@ -110,9 +110,13 @@ class UserRepository {
     dateOfBirth = null,
     isEmailVerified = false,
     avatarUrl = null,
+    role = 'traveler',
   }) {
     const normalizedEmail = email.toLowerCase().trim();
     const cleanedPhone = phoneNumber ? String(phoneNumber).trim() : null;
+    const upperRole = String(role || 'traveler').trim().toUpperCase();
+    const resolvedRole = upperRole === 'ADMIN' ? 'ADMIN' : upperRole === 'MODERATOR' ? 'MODERATOR' : 'traveler';
+    const roleId = resolvedRole === 'ADMIN' ? 1 : resolvedRole === 'MODERATOR' ? 3 : 2;
     const id = crypto.randomUUID();
     const newUser = {
       id,
@@ -123,7 +127,7 @@ class UserRepository {
       date_of_birth: dateOfBirth,
       avatar_url: avatarUrl,
       is_email_verified: isEmailVerified,
-      role: 'traveler',
+      role: resolvedRole,
       xp: 0,
       level: 1,
       status: 'active',
@@ -135,21 +139,21 @@ class UserRepository {
       try {
         const res = await this.pool.query(
           `INSERT INTO users (id, email, password_hash, full_name, phone_number, date_of_birth, is_email_verified, role_id, avatar_url)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 2, $8)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
            RETURNING id, email, full_name, phone_number, date_of_birth, avatar_url, is_email_verified, role_id, xp, level, status, created_at`,
-          [id, normalizedEmail, passwordHash, fullName, cleanedPhone, dateOfBirth, isEmailVerified, avatarUrl]
+          [id, normalizedEmail, passwordHash, fullName, cleanedPhone, dateOfBirth, isEmailVerified, roleId, avatarUrl]
         );
-        return { ...res.rows[0], role: 'traveler' };
+        return { ...res.rows[0], role: resolvedRole };
       } catch (err) {
         // Retry without date_of_birth if column migration hasn't run yet
         try {
           const res = await this.pool.query(
             `INSERT INTO users (id, email, password_hash, full_name, phone_number, is_email_verified, role_id, avatar_url)
-             VALUES ($1, $2, $3, $4, $5, $6, 2, $7)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              RETURNING id, email, full_name, phone_number, avatar_url, is_email_verified, role_id, xp, level, status, created_at`,
-            [id, normalizedEmail, passwordHash, fullName, cleanedPhone, isEmailVerified, avatarUrl]
+            [id, normalizedEmail, passwordHash, fullName, cleanedPhone, isEmailVerified, roleId, avatarUrl]
           );
-          return { ...res.rows[0], role: 'traveler', date_of_birth: dateOfBirth };
+          return { ...res.rows[0], role: resolvedRole, date_of_birth: dateOfBirth };
         } catch (err2) {
           logPgWarn('create', err2);
         }

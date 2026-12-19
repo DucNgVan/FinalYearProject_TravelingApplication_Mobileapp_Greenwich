@@ -108,10 +108,46 @@ function serializeFlightBooking(bookingRow, flightRow, passengerRows = [], payme
     ? new Date(bookingRow.created_at).toISOString()
     : new Date().toISOString();
 
+  const rawConditions =
+    bookingRow.conditions_snapshot !== undefined
+      ? bookingRow.conditions_snapshot
+      : meta.conditionsSnapshot !== undefined
+      ? meta.conditionsSnapshot
+      : null;
+  const conditionsSnapshot =
+    rawConditions && typeof rawConditions === 'object'
+      ? {
+          refund_before_departure:
+            rawConditions.refund_before_departure !== undefined
+              ? rawConditions.refund_before_departure
+              : null,
+          change_before_departure:
+            rawConditions.change_before_departure !== undefined
+              ? rawConditions.change_before_departure
+              : null,
+        }
+      : {
+          refund_before_departure: null,
+          change_before_departure: null,
+        };
+  const availableActions = Array.isArray(bookingRow.available_actions)
+    ? bookingRow.available_actions
+    : Array.isArray(meta.availableActions)
+    ? meta.availableActions
+    : [];
+  const airlineInitiatedChanges = Array.isArray(bookingRow.airline_initiated_changes)
+    ? bookingRow.airline_initiated_changes
+    : Array.isArray(meta.airlineInitiatedChanges)
+    ? meta.airlineInitiatedChanges
+    : [];
+  const duffelOrderId = bookingRow.duffel_order_id || meta.duffelOrderId || null;
+  const postBookingStatus = bookingRow.post_booking_status || meta.postBookingStatus || 'BOOKED';
+
   return {
     id: bookingRow.id,
     bookingReference: bookingRow.booking_reference,
     pnr,
+    duffelOrderId,
     ticketNumber,
     flightId: meta.flightId || flightRow?.id || bookingRow.id,
     airlineCode,
@@ -133,6 +169,17 @@ function serializeFlightBooking(bookingRow, flightRow, passengerRows = [], payme
     totalPrice: amount,
     totalAmount: amount,
     currency,
+    providerAmount: Number(meta.providerAmount ?? 0),
+    providerCurrency: meta.providerCurrency || 'USD',
+    fxRateApplied: Number(meta.fxRateApplied ?? 25000),
+    serviceFee: Number(meta.serviceFee ?? 0),
+    conditionsSnapshot,
+    availableActions,
+    airlineInitiatedChanges,
+    activeCancellationQuote: meta.activeCancellationQuote || null,
+    activeChangeRequest: meta.activeChangeRequest || null,
+    revisionCount: Number(bookingRow.revision_count ?? meta.revisionCount ?? 0),
+    sliceIds: Array.isArray(meta.sliceIds) ? meta.sliceIds : [],
     seat: { code: seatCode, type: meta.seatType || 'Standard' },
     ancillaries: Array.isArray(meta.ancillaries) ? meta.ancillaries : [],
     passenger: primaryPax,
@@ -168,6 +215,7 @@ function serializeFlightBooking(bookingRow, flightRow, passengerRows = [], payme
         }
       : null,
     status: bookingRow.status || 'CONFIRMED',
+    postBookingStatus,
     bookedAt,
   };
 }
@@ -262,6 +310,10 @@ class BookingRepository {
     this.pool = null;
     this.schemaReady = false;
     this.memoryBookings = new Map(); // id -> { userId, type, booking, flight, hotel, passengers, paymentRef }
+    this.memoryLedger = new Map(); // bookingId -> LedgerEntry[]
+    this.memoryPostEvents = new Map(); // bookingId -> PostEvent[]
+    this.memoryIdempotencyIndex = new Map(); // idempotencyKey -> PostEvent
+    this.memoryWebhookIndex = new Map(); // webhookEventId -> PostEvent
   }
 
   setPool(pool) {
@@ -276,7 +328,13 @@ class BookingRepository {
       ALTER TABLE bookings
         ADD COLUMN IF NOT EXISTS payment_receipt_id UUID REFERENCES payment_receipts(id) ON DELETE SET NULL,
         ADD COLUMN IF NOT EXISTS card_last4 CHAR(4),
-        ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb;
+        ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+        ADD COLUMN IF NOT EXISTS duffel_order_id VARCHAR(64),
+        ADD COLUMN IF NOT EXISTS post_booking_status VARCHAR(40) NOT NULL DEFAULT 'BOOKED',
+        ADD COLUMN IF NOT EXISTS conditions_snapshot JSONB,
+        ADD COLUMN IF NOT EXISTS available_actions JSONB NOT NULL DEFAULT '[]'::jsonb,
+        ADD COLUMN IF NOT EXISTS airline_initiated_changes JSONB NOT NULL DEFAULT '[]'::jsonb,
+        ADD COLUMN IF NOT EXISTS revision_count INT NOT NULL DEFAULT 0;
       ALTER TABLE hotel_bookings
         ALTER COLUMN hotel_address DROP NOT NULL,
         ALTER COLUMN latitude DROP NOT NULL,
@@ -285,6 +343,32 @@ class BookingRepository {
         ALTER COLUMN date_of_birth DROP NOT NULL;
       ALTER TABLE payment_receipts
         ADD COLUMN IF NOT EXISTS booking_id UUID REFERENCES bookings(id) ON DELETE SET NULL;
+      CREATE TABLE IF NOT EXISTS booking_financial_ledger (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        booking_id UUID NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+        entry_type VARCHAR(40) NOT NULL,
+        provider_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        provider_currency CHAR(3) NOT NULL DEFAULT 'USD',
+        customer_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        customer_currency CHAR(3) NOT NULL DEFAULT 'VND',
+        fx_rate_applied NUMERIC(12, 4) NOT NULL DEFAULT 25000,
+        service_fee NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        gateway_fee NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        settlement_status VARCHAR(40) NOT NULL DEFAULT 'RECORDED',
+        provider_ref VARCHAR(120),
+        notes TEXT,
+        metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS booking_post_events (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        booking_id UUID NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+        event_type VARCHAR(60) NOT NULL,
+        idempotency_key VARCHAR(128) UNIQUE,
+        webhook_event_id VARCHAR(128) UNIQUE,
+        payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
     `);
     this.schemaReady = true;
   }
@@ -323,8 +407,70 @@ class BookingRepository {
       payload.seat?.code ||
       (typeof payload.seat === 'string' ? payload.seat : '12A');
 
+    const rawCondSource =
+      payload.conditionsSnapshot !== undefined
+        ? payload.conditionsSnapshot
+        : flt?.conditions !== undefined
+        ? flt.conditions
+        : null;
+    const conditionsSnapshot =
+      rawCondSource && typeof rawCondSource === 'object'
+        ? {
+            refund_before_departure:
+              rawCondSource.refund_before_departure !== undefined
+                ? rawCondSource.refund_before_departure
+                : null,
+            change_before_departure:
+              rawCondSource.change_before_departure !== undefined
+                ? rawCondSource.change_before_departure
+                : null,
+          }
+        : {
+            refund_before_departure: null,
+            change_before_departure: null,
+          };
+    const availableActions = Array.isArray(payload.availableActions)
+      ? payload.availableActions
+      : Array.isArray(flt?.availableActions)
+      ? flt.availableActions
+      : [];
+    const airlineInitiatedChanges = Array.isArray(payload.airlineInitiatedChanges)
+      ? payload.airlineInitiatedChanges
+      : [];
+    const duffelOrderId = payload.duffelOrderId || flt?.duffelOrderId || null;
+    const postBookingStatus = payload.postBookingStatus || 'BOOKED';
+    const providerCurrency = String(
+      payload.providerCurrency || flt?.providerPrice?.currency || 'USD'
+    )
+      .toUpperCase()
+      .slice(0, 3);
+    const fxRateApplied = Math.max(1, Number(payload.fxRateApplied || flt?.fxRateApplied || 25000));
+    const providerAmount = Number(
+      payload.providerAmount ??
+        flt?.providerPrice?.amount ??
+        (currency === 'VND' ? Number((totalAmount / fxRateApplied).toFixed(2)) : totalAmount)
+    );
+    const serviceFee = Math.max(0, Number(payload.serviceFee ?? 0));
+    const gatewayFee = Math.max(0, Number(payload.gatewayFee ?? 0));
+    const sliceIds = Array.isArray(payload.sliceIds)
+      ? payload.sliceIds
+      : Array.isArray(flt?.sliceIds)
+      ? flt.sliceIds
+      : [];
+
     const metadata = {
       flightId: flt?.id || payload.flightId || null,
+      duffelOrderId,
+      postBookingStatus,
+      conditionsSnapshot,
+      availableActions,
+      airlineInitiatedChanges,
+      sliceIds,
+      providerAmount,
+      providerCurrency,
+      fxRateApplied,
+      serviceFee,
+      gatewayFee,
       airlineCode: flt?.airlineCode || payload.airlineCode || 'VN',
       airlineName: flt?.airlineName || payload.airlineName || 'Vietnam Airlines',
       airlineLogo: flt?.airlineLogo || payload.airlineLogo || null,
@@ -394,8 +540,10 @@ class BookingRepository {
           `INSERT INTO bookings (
              id, user_id, booking_reference, booking_type, status,
              total_amount, currency, primary_contact_email, primary_contact_phone,
-             provider, external_pnr, payment_receipt_id, card_last4, metadata, booked_at
-           ) VALUES ($1,$2,$3,'FLIGHT',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14)
+             provider, external_pnr, payment_receipt_id, card_last4, metadata,
+             duffel_order_id, post_booking_status, conditions_snapshot, available_actions,
+             airline_initiated_changes, booked_at
+           ) VALUES ($1,$2,$3,'FLIGHT',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16::jsonb,$17::jsonb,$18::jsonb,$19)
            RETURNING *`,
           [
             bookingId,
@@ -411,6 +559,11 @@ class BookingRepository {
             receiptId,
             cardLast4,
             JSON.stringify(metadata),
+            duffelOrderId,
+            postBookingStatus,
+            JSON.stringify(conditionsSnapshot),
+            JSON.stringify(availableActions),
+            JSON.stringify(airlineInitiatedChanges),
             bookedAt,
           ]
         );
@@ -471,6 +624,27 @@ class BookingRepository {
           );
         }
 
+        await client.query(
+          `INSERT INTO booking_financial_ledger (
+             id, booking_id, entry_type, provider_amount, provider_currency,
+             customer_amount, customer_currency, fx_rate_applied, service_fee,
+             gateway_fee, settlement_status, provider_ref, notes
+           ) VALUES ($1,$2,'INITIAL_PURCHASE',$3,$4,$5,$6,$7,$8,$9,'SETTLED',$10,$11)`,
+          [
+            crypto.randomUUID(),
+            bookingId,
+            providerAmount,
+            providerCurrency,
+            totalAmount,
+            currency,
+            fxRateApplied,
+            serviceFee,
+            gatewayFee,
+            duffelOrderId || pnr,
+            'Initial flight booking ledger snapshot',
+          ]
+        );
+
         await client.query('COMMIT');
         return {
           created: true,
@@ -511,6 +685,11 @@ class BookingRepository {
       booking_reference: pnr,
       booking_type: 'FLIGHT',
       status: payload.status || 'CONFIRMED',
+      post_booking_status: postBookingStatus,
+      duffel_order_id: duffelOrderId,
+      conditions_snapshot: conditionsSnapshot,
+      available_actions: availableActions,
+      airline_initiated_changes: airlineInitiatedChanges,
       total_amount: totalAmount,
       currency,
       primary_contact_email: contactEmail,
@@ -560,6 +739,20 @@ class BookingRepository {
       hotel: null,
       passengers: passengerRows,
       paymentRef,
+    });
+
+    await this.recordLedgerEntry(bookingId, {
+      entryType: 'INITIAL_PURCHASE',
+      providerAmount,
+      providerCurrency,
+      customerAmount: totalAmount,
+      customerCurrency: currency,
+      fxRateApplied,
+      serviceFee,
+      gatewayFee,
+      settlementStatus: 'SETTLED',
+      providerRef: duffelOrderId || pnr,
+      notes: 'Initial flight booking ledger snapshot',
     });
 
     return {
@@ -714,6 +907,25 @@ class BookingRepository {
             [bookingId, receiptId]
           );
         }
+
+        await client.query(
+          `INSERT INTO booking_financial_ledger (
+             id, booking_id, entry_type, provider_amount, provider_currency,
+             customer_amount, customer_currency, fx_rate_applied, service_fee,
+             gateway_fee, settlement_status, provider_ref, notes
+           ) VALUES ($1,$2,'INITIAL_PURCHASE',$3,$4,$5,$6,$7,0,0,'SETTLED',$8,$9)`,
+          [
+            crypto.randomUUID(),
+            bookingId,
+            currency === 'VND' ? Number((totalAmount / 25000).toFixed(2)) : totalAmount,
+            currency === 'VND' ? 'USD' : currency,
+            totalAmount,
+            currency,
+            25000,
+            voucherCode,
+            'Initial hotel booking ledger snapshot',
+          ]
+        );
 
         await client.query('COMMIT');
         return {
@@ -927,6 +1139,565 @@ class BookingRepository {
       bookingReference: item.booking.booking_reference,
       status: normalizedStatus,
     };
+  }
+
+  async findBookingById(bookingId) {
+    if (this.pool && isValidUuid(bookingId)) {
+      await this.ensureSchema();
+      const bRes = await this.pool.query(
+        `SELECT b.*, pr.transaction_reference AS payment_ref
+           FROM bookings b
+           LEFT JOIN payment_receipts pr ON pr.id = b.payment_receipt_id
+          WHERE b.id = $1 LIMIT 1`,
+        [bookingId]
+      );
+      const bRow = bRes.rows[0];
+      if (!bRow) return null;
+      if (bRow.booking_type === 'FLIGHT') {
+        const [fRes, pRes] = await Promise.all([
+          this.pool.query('SELECT * FROM flight_bookings WHERE booking_id = $1 LIMIT 1', [bRow.id]),
+          this.pool.query('SELECT * FROM booking_passengers WHERE booking_id = $1', [bRow.id]),
+        ]);
+        return {
+          userId: bRow.user_id,
+          type: 'FLIGHT',
+          paymentReceiptId: bRow.payment_receipt_id || null,
+          record: serializeFlightBooking(bRow, fRes.rows[0], pRes.rows, bRow.payment_ref),
+          rawMetadata: bRow.metadata || {},
+        };
+      }
+      const hRes = await this.pool.query('SELECT * FROM hotel_bookings WHERE booking_id = $1 LIMIT 1', [bRow.id]);
+      return {
+        userId: bRow.user_id,
+        type: 'HOTEL',
+        paymentReceiptId: bRow.payment_receipt_id || null,
+        record: serializeHotelBooking(bRow, hRes.rows[0], bRow.payment_ref),
+        rawMetadata: bRow.metadata || {},
+      };
+    }
+
+    const item = this.memoryBookings.get(bookingId);
+    if (item) {
+      return {
+        userId: item.userId,
+        type: item.type,
+        paymentReceiptId: null,
+        record:
+          item.type === 'FLIGHT'
+            ? serializeFlightBooking(item.booking, item.flight, item.passengers, item.paymentRef)
+            : serializeHotelBooking(item.booking, item.hotel, item.paymentRef),
+        rawMetadata: item.booking.metadata || {},
+      };
+    }
+
+    // Allow PNR / booking_reference / duffel_order_id lookups seamlessly
+    if (bookingId && !isValidUuid(bookingId)) {
+      return this.findBookingByReference(bookingId);
+    }
+    return null;
+  }
+
+  async listAllBookingsForAdmin({ status = 'ALL', postBookingStatus = 'ALL', search = '', limit = 100 } = {}) {
+    const cleanLimit = Math.min(Math.max(Number(limit) || 100, 1), 250);
+    const items = [];
+
+    if (this.pool) {
+      await this.ensureSchema();
+      const bookingsRes = await this.pool.query(
+        `SELECT b.*, pr.transaction_reference AS payment_ref
+           FROM bookings b
+           LEFT JOIN payment_receipts pr ON pr.id = b.payment_receipt_id
+          ORDER BY COALESCE(b.updated_at, b.booked_at, b.created_at) DESC
+          LIMIT $1`,
+        [cleanLimit]
+      );
+
+      if (bookingsRes.rows.length > 0) {
+        const ids = bookingsRes.rows.map((r) => r.id);
+        const [flightsRes, hotelsRes, paxRes] = await Promise.all([
+          this.pool.query('SELECT * FROM flight_bookings WHERE booking_id = ANY($1::uuid[])', [ids]),
+          this.pool.query('SELECT * FROM hotel_bookings WHERE booking_id = ANY($1::uuid[])', [ids]),
+          this.pool.query('SELECT * FROM booking_passengers WHERE booking_id = ANY($1::uuid[])', [ids]),
+        ]);
+        const flightByBooking = new Map(flightsRes.rows.map((r) => [r.booking_id, r]));
+        const hotelByBooking = new Map(hotelsRes.rows.map((r) => [r.booking_id, r]));
+        const paxByBooking = new Map();
+        for (const p of paxRes.rows) {
+          if (!paxByBooking.has(p.booking_id)) paxByBooking.set(p.booking_id, []);
+          paxByBooking.get(p.booking_id).push(p);
+        }
+
+        for (const bRow of bookingsRes.rows) {
+          if (bRow.booking_type === 'FLIGHT') {
+            items.push({
+              ...serializeFlightBooking(
+                bRow,
+                flightByBooking.get(bRow.id),
+                paxByBooking.get(bRow.id) || [],
+                bRow.payment_ref
+              ),
+              bookingType: 'FLIGHT',
+              userId: bRow.user_id,
+            });
+          } else {
+            items.push({
+              ...serializeHotelBooking(bRow, hotelByBooking.get(bRow.id), bRow.payment_ref),
+              bookingType: 'HOTEL',
+              userId: bRow.user_id,
+            });
+          }
+        }
+      }
+    } else {
+      const sorted = Array.from(this.memoryBookings.values()).sort(
+        (a, b) =>
+          new Date(b.booking.booked_at || b.booking.created_at || 0).getTime() -
+          new Date(a.booking.booked_at || a.booking.created_at || 0).getTime()
+      );
+      for (const entry of sorted.slice(0, cleanLimit)) {
+        if (entry.type === 'FLIGHT') {
+          items.push({
+            ...serializeFlightBooking(entry.booking, entry.flight, entry.passengers, entry.paymentRef),
+            bookingType: 'FLIGHT',
+            userId: entry.userId,
+          });
+        } else {
+          items.push({
+            ...serializeHotelBooking(entry.booking, entry.hotel, entry.paymentRef),
+            bookingType: 'HOTEL',
+            userId: entry.userId,
+          });
+        }
+      }
+    }
+
+    const q = String(search || '').trim().toLowerCase();
+    const st = String(status || 'ALL').trim().toUpperCase();
+    const pb = String(postBookingStatus || 'ALL').trim().toUpperCase();
+
+    return items.filter((b) => {
+      if (st !== 'ALL' && String(b.status || '').toUpperCase() !== st) return false;
+      if (pb !== 'ALL' && String(b.postBookingStatus || 'BOOKED').toUpperCase() !== pb) return false;
+      if (q) {
+        const hay = `${b.id || ''} ${b.bookingReference || ''} ${b.pnr || ''} ${b.duffelOrderId || ''} ${b.airlineName || ''} ${b.hotelName || ''} ${b.passenger?.fullName || ''} ${b.guestName || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  async findBookingByReference(refOrOrderId) {
+    const cleanRef = String(refOrOrderId || '').trim();
+    if (!cleanRef) return null;
+
+    if (this.pool) {
+      await this.ensureSchema();
+      const bRes = await this.pool.query(
+        `SELECT id FROM bookings
+          WHERE booking_reference = $1 OR external_pnr = $1 OR duffel_order_id = $1
+          ORDER BY created_at DESC LIMIT 1`,
+        [cleanRef]
+      );
+      if (bRes.rows[0]?.id) {
+        return this.findBookingById(bRes.rows[0].id);
+      }
+    }
+
+    for (const [id, item] of this.memoryBookings.entries()) {
+      const b = item.booking;
+      if (
+        b.booking_reference === cleanRef ||
+        b.external_pnr === cleanRef ||
+        b.duffel_order_id === cleanRef ||
+        id === cleanRef
+      ) {
+        return this.findBookingById(id);
+      }
+    }
+    return null;
+  }
+
+  async updatePostBookingState(bookingId, patch = {}) {
+    if (this.pool && isValidUuid(bookingId)) {
+      await this.ensureSchema();
+      const existing = await this.pool.query(
+        'SELECT id, metadata, payment_receipt_id FROM bookings WHERE id = $1 LIMIT 1',
+        [bookingId]
+      );
+      if (!existing.rows[0]) return null;
+
+      const mergedMetadata = {
+        ...(existing.rows[0].metadata || {}),
+        ...(patch.metadata || {}),
+      };
+      if (patch.postBookingStatus !== undefined) mergedMetadata.postBookingStatus = patch.postBookingStatus;
+      if (patch.conditionsSnapshot !== undefined) mergedMetadata.conditionsSnapshot = patch.conditionsSnapshot;
+      if (patch.availableActions !== undefined) mergedMetadata.availableActions = patch.availableActions;
+      if (patch.airlineInitiatedChanges !== undefined) {
+        mergedMetadata.airlineInitiatedChanges = patch.airlineInitiatedChanges;
+      }
+      if (patch.activeCancellationQuote !== undefined) {
+        mergedMetadata.activeCancellationQuote = patch.activeCancellationQuote;
+      }
+      if (patch.activeChangeRequest !== undefined) {
+        mergedMetadata.activeChangeRequest = patch.activeChangeRequest;
+      }
+      if (patch.sliceIds !== undefined) {
+        mergedMetadata.sliceIds = patch.sliceIds;
+      }
+      if (patch.revisionCount !== undefined) {
+        mergedMetadata.revisionCount = patch.revisionCount;
+      }
+      if (patch.flightSchedule) {
+        if (patch.flightSchedule.flightNumber) mergedMetadata.flightNumber = patch.flightSchedule.flightNumber;
+        if (patch.flightSchedule.airlineCode) mergedMetadata.airlineCode = patch.flightSchedule.airlineCode;
+        if (patch.flightSchedule.airlineName) mergedMetadata.airlineName = patch.flightSchedule.airlineName;
+        if (patch.flightSchedule.departureTime) mergedMetadata.departureTime = patch.flightSchedule.departureTime;
+        if (patch.flightSchedule.arrivalTime) mergedMetadata.arrivalTime = patch.flightSchedule.arrivalTime;
+        if (patch.flightSchedule.durationMinutes) mergedMetadata.durationMinutes = patch.flightSchedule.durationMinutes;
+      }
+
+      const sets = ['metadata = $2::jsonb', 'updated_at = CURRENT_TIMESTAMP'];
+      const params = [bookingId, JSON.stringify(mergedMetadata)];
+      let idx = 3;
+
+      if (patch.status !== undefined) {
+        sets.push(`status = $${idx++}`);
+        params.push(patch.status);
+      }
+      if (patch.postBookingStatus !== undefined) {
+        sets.push(`post_booking_status = $${idx++}`);
+        params.push(patch.postBookingStatus);
+      }
+      if (patch.conditionsSnapshot !== undefined) {
+        sets.push(`conditions_snapshot = $${idx++}::jsonb`);
+        params.push(JSON.stringify(patch.conditionsSnapshot));
+      }
+      if (patch.availableActions !== undefined) {
+        sets.push(`available_actions = $${idx++}::jsonb`);
+        params.push(JSON.stringify(patch.availableActions));
+      }
+      if (patch.airlineInitiatedChanges !== undefined) {
+        sets.push(`airline_initiated_changes = $${idx++}::jsonb`);
+        params.push(JSON.stringify(patch.airlineInitiatedChanges));
+      }
+      if (patch.duffelOrderId !== undefined) {
+        sets.push(`duffel_order_id = $${idx++}`);
+        params.push(patch.duffelOrderId);
+      }
+      if (patch.revisionCount !== undefined) {
+        sets.push(`revision_count = $${idx++}`);
+        params.push(Number(patch.revisionCount) || 0);
+      }
+
+      await this.pool.query(`UPDATE bookings SET ${sets.join(', ')} WHERE id = $1`, params);
+
+      if (patch.flightSchedule) {
+        const fs = patch.flightSchedule;
+        await this.pool.query(
+          `UPDATE flight_bookings
+              SET airline_code = COALESCE($2, airline_code),
+                  airline_name = COALESCE($3, airline_name),
+                  flight_number = COALESCE($4, flight_number),
+                  departure_time = COALESCE($5::timestamptz, departure_time),
+                  arrival_time = COALESCE($6::timestamptz, arrival_time),
+                  duration_minutes = COALESCE($7, duration_minutes)
+            WHERE booking_id = $1`,
+          [
+            bookingId,
+            fs.airlineCode || null,
+            fs.airlineName || null,
+            fs.flightNumber || null,
+            fs.departureTime || null,
+            fs.arrivalTime || null,
+            fs.durationMinutes || null,
+          ]
+        );
+      }
+
+      if (patch.status === 'REFUNDED' && existing.rows[0].payment_receipt_id) {
+        await this.pool.query(
+          "UPDATE payment_receipts SET status = 'REFUNDED', updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+          [existing.rows[0].payment_receipt_id]
+        );
+      }
+      return this.findBookingById(bookingId);
+    }
+
+    const item = this.memoryBookings.get(bookingId);
+    if (!item) return null;
+    if (patch.status !== undefined) item.booking.status = patch.status;
+    if (patch.postBookingStatus !== undefined) item.booking.post_booking_status = patch.postBookingStatus;
+    if (patch.conditionsSnapshot !== undefined) item.booking.conditions_snapshot = patch.conditionsSnapshot;
+    if (patch.availableActions !== undefined) item.booking.available_actions = patch.availableActions;
+    if (patch.airlineInitiatedChanges !== undefined) {
+      item.booking.airline_initiated_changes = patch.airlineInitiatedChanges;
+    }
+    if (patch.duffelOrderId !== undefined) item.booking.duffel_order_id = patch.duffelOrderId;
+    if (patch.revisionCount !== undefined) item.booking.revision_count = Number(patch.revisionCount) || 0;
+    if (patch.flightSchedule && item.flight) {
+      const fs = patch.flightSchedule;
+      if (fs.airlineCode) item.flight.airline_code = fs.airlineCode;
+      if (fs.airlineName) item.flight.airline_name = fs.airlineName;
+      if (fs.flightNumber) item.flight.flight_number = fs.flightNumber;
+      if (fs.departureTime) item.flight.departure_time = fs.departureTime;
+      if (fs.arrivalTime) item.flight.arrival_time = fs.arrivalTime;
+      if (fs.durationMinutes) item.flight.duration_minutes = fs.durationMinutes;
+    }
+    item.booking.metadata = {
+      ...(item.booking.metadata || {}),
+      ...(patch.metadata || {}),
+      ...(patch.postBookingStatus !== undefined ? { postBookingStatus: patch.postBookingStatus } : {}),
+      ...(patch.conditionsSnapshot !== undefined ? { conditionsSnapshot: patch.conditionsSnapshot } : {}),
+      ...(patch.availableActions !== undefined ? { availableActions: patch.availableActions } : {}),
+      ...(patch.airlineInitiatedChanges !== undefined
+        ? { airlineInitiatedChanges: patch.airlineInitiatedChanges }
+        : {}),
+      ...(patch.activeCancellationQuote !== undefined
+        ? { activeCancellationQuote: patch.activeCancellationQuote }
+        : {}),
+      ...(patch.activeChangeRequest !== undefined
+        ? { activeChangeRequest: patch.activeChangeRequest }
+        : {}),
+      ...(patch.sliceIds !== undefined ? { sliceIds: patch.sliceIds } : {}),
+      ...(patch.revisionCount !== undefined ? { revisionCount: Number(patch.revisionCount) || 0 } : {}),
+      ...(patch.flightSchedule?.departureTime ? { departureTime: patch.flightSchedule.departureTime } : {}),
+      ...(patch.flightSchedule?.arrivalTime ? { arrivalTime: patch.flightSchedule.arrivalTime } : {}),
+      ...(patch.flightSchedule?.flightNumber ? { flightNumber: patch.flightSchedule.flightNumber } : {}),
+    };
+    return this.findBookingById(bookingId);
+  }
+
+  async recordLedgerEntry(bookingId, entry = {}) {
+    const normalized = {
+      id: crypto.randomUUID(),
+      bookingId,
+      entryType: entry.entryType || 'MANUAL_ADJUSTMENT',
+      providerAmount: Number(entry.providerAmount ?? 0),
+      providerCurrency: String(entry.providerCurrency || 'USD').toUpperCase().slice(0, 3),
+      customerAmount: Number(entry.customerAmount ?? 0),
+      customerCurrency: String(entry.customerCurrency || 'VND').toUpperCase().slice(0, 3),
+      fxRateApplied: Number(entry.fxRateApplied ?? 25000),
+      serviceFee: Number(entry.serviceFee ?? 0),
+      gatewayFee: Number(entry.gatewayFee ?? 0),
+      settlementStatus: entry.settlementStatus || 'RECORDED',
+      providerRef: entry.providerRef || null,
+      notes: entry.notes || null,
+      metadata: entry.metadata || {},
+      createdAt: new Date().toISOString(),
+    };
+
+    if (this.pool && isValidUuid(bookingId)) {
+      await this.ensureSchema();
+      const res = await this.pool.query(
+        `INSERT INTO booking_financial_ledger (
+           id, booking_id, entry_type, provider_amount, provider_currency,
+           customer_amount, customer_currency, fx_rate_applied, service_fee,
+           gateway_fee, settlement_status, provider_ref, notes, metadata
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)
+         RETURNING *`,
+        [
+          normalized.id,
+          bookingId,
+          normalized.entryType,
+          normalized.providerAmount,
+          normalized.providerCurrency,
+          normalized.customerAmount,
+          normalized.customerCurrency,
+          normalized.fxRateApplied,
+          normalized.serviceFee,
+          normalized.gatewayFee,
+          normalized.settlementStatus,
+          normalized.providerRef,
+          normalized.notes,
+          JSON.stringify(normalized.metadata),
+        ]
+      );
+      const r = res.rows[0];
+      return {
+        id: r.id,
+        bookingId: r.booking_id,
+        entryType: r.entry_type,
+        providerAmount: Number(r.provider_amount),
+        providerCurrency: String(r.provider_currency).trim(),
+        customerAmount: Number(r.customer_amount),
+        customerCurrency: String(r.customer_currency).trim(),
+        fxRateApplied: Number(r.fx_rate_applied),
+        serviceFee: Number(r.service_fee),
+        gatewayFee: Number(r.gateway_fee),
+        settlementStatus: r.settlement_status,
+        providerRef: r.provider_ref,
+        notes: r.notes,
+        metadata: r.metadata || {},
+        createdAt: r.created_at,
+      };
+    }
+
+    if (!this.memoryLedger.has(bookingId)) this.memoryLedger.set(bookingId, []);
+    this.memoryLedger.get(bookingId).unshift(normalized);
+    return normalized;
+  }
+
+  async listLedgerEntries(bookingId) {
+    if (this.pool && isValidUuid(bookingId)) {
+      await this.ensureSchema();
+      const res = await this.pool.query(
+        'SELECT * FROM booking_financial_ledger WHERE booking_id = $1 ORDER BY created_at DESC',
+        [bookingId]
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        bookingId: r.booking_id,
+        entryType: r.entry_type,
+        providerAmount: Number(r.provider_amount),
+        providerCurrency: String(r.provider_currency).trim(),
+        customerAmount: Number(r.customer_amount),
+        customerCurrency: String(r.customer_currency).trim(),
+        fxRateApplied: Number(r.fx_rate_applied),
+        serviceFee: Number(r.service_fee),
+        gatewayFee: Number(r.gateway_fee),
+        settlementStatus: r.settlement_status,
+        providerRef: r.provider_ref,
+        notes: r.notes,
+        metadata: r.metadata || {},
+        createdAt: r.created_at,
+      }));
+    }
+    return [...(this.memoryLedger.get(bookingId) || [])];
+  }
+
+  async recordPostEvent(bookingId, event = {}) {
+    const normalized = {
+      id: crypto.randomUUID(),
+      bookingId,
+      eventType: event.eventType || 'STATE_UPDATED',
+      idempotencyKey: event.idempotencyKey || null,
+      webhookEventId: event.webhookEventId || null,
+      payload: event.payload || {},
+      createdAt: new Date().toISOString(),
+    };
+
+    if (this.pool && isValidUuid(bookingId)) {
+      await this.ensureSchema();
+      const res = await this.pool.query(
+        `INSERT INTO booking_post_events (
+           id, booking_id, event_type, idempotency_key, webhook_event_id, payload_json
+         ) VALUES ($1,$2,$3,$4,$5,$6::jsonb)
+         ON CONFLICT DO NOTHING
+         RETURNING *`,
+        [
+          normalized.id,
+          bookingId,
+          normalized.eventType,
+          normalized.idempotencyKey,
+          normalized.webhookEventId,
+          JSON.stringify(normalized.payload),
+        ]
+      );
+      const r = res.rows[0];
+      if (!r && normalized.idempotencyKey) {
+        return this.findPostEventByIdempotencyKey(normalized.idempotencyKey);
+      }
+      return {
+        id: r.id,
+        bookingId: r.booking_id,
+        eventType: r.event_type,
+        idempotencyKey: r.idempotency_key,
+        webhookEventId: r.webhook_event_id,
+        payload: r.payload_json || {},
+        createdAt: r.created_at,
+      };
+    }
+
+    if (normalized.idempotencyKey && this.memoryIdempotencyIndex.has(normalized.idempotencyKey)) {
+      return this.memoryIdempotencyIndex.get(normalized.idempotencyKey);
+    }
+    if (normalized.webhookEventId && this.memoryWebhookIndex.has(normalized.webhookEventId)) {
+      return this.memoryWebhookIndex.get(normalized.webhookEventId);
+    }
+    if (!this.memoryPostEvents.has(bookingId)) this.memoryPostEvents.set(bookingId, []);
+    this.memoryPostEvents.get(bookingId).unshift(normalized);
+    if (normalized.idempotencyKey) {
+      this.memoryIdempotencyIndex.set(normalized.idempotencyKey, normalized);
+    }
+    if (normalized.webhookEventId) {
+      this.memoryWebhookIndex.set(normalized.webhookEventId, normalized);
+    }
+    return normalized;
+  }
+
+  async findPostEventByWebhookEventId(webhookEventId) {
+    const cleanId = String(webhookEventId || '').trim();
+    if (!cleanId) return null;
+
+    if (this.pool) {
+      await this.ensureSchema();
+      const res = await this.pool.query(
+        'SELECT * FROM booking_post_events WHERE webhook_event_id = $1 LIMIT 1',
+        [cleanId]
+      );
+      const r = res.rows[0];
+      if (r) {
+        return {
+          id: r.id,
+          bookingId: r.booking_id,
+          eventType: r.event_type,
+          idempotencyKey: r.idempotency_key,
+          webhookEventId: r.webhook_event_id,
+          payload: r.payload_json || {},
+          createdAt: r.created_at,
+        };
+      }
+    }
+
+    return this.memoryWebhookIndex.get(cleanId) || null;
+  }
+
+  async findPostEventByIdempotencyKey(idempotencyKey) {
+    const cleanKey = String(idempotencyKey || '').trim();
+    if (!cleanKey) return null;
+
+    if (this.pool) {
+      await this.ensureSchema();
+      const res = await this.pool.query(
+        'SELECT * FROM booking_post_events WHERE idempotency_key = $1 LIMIT 1',
+        [cleanKey]
+      );
+      const r = res.rows[0];
+      if (r) {
+        return {
+          id: r.id,
+          bookingId: r.booking_id,
+          eventType: r.event_type,
+          idempotencyKey: r.idempotency_key,
+          webhookEventId: r.webhook_event_id,
+          payload: r.payload_json || {},
+          createdAt: r.created_at,
+        };
+      }
+    }
+
+    return this.memoryIdempotencyIndex.get(cleanKey) || null;
+  }
+
+  async listPostEvents(bookingId) {
+    if (this.pool && isValidUuid(bookingId)) {
+      await this.ensureSchema();
+      const res = await this.pool.query(
+        'SELECT * FROM booking_post_events WHERE booking_id = $1 ORDER BY created_at DESC',
+        [bookingId]
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        bookingId: r.booking_id,
+        eventType: r.event_type,
+        idempotencyKey: r.idempotency_key,
+        webhookEventId: r.webhook_event_id,
+        payload: r.payload_json || {},
+        createdAt: r.created_at,
+      }));
+    }
+    return [...(this.memoryPostEvents.get(bookingId) || [])];
   }
 }
 

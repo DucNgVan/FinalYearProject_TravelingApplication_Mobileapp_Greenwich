@@ -42,7 +42,7 @@ function inferEstimatedCost(place) {
   return 100000;
 }
 
-function normalizeCandidate(p, idx, fallbackCity, mustInclude = false) {
+function normalizeCandidate(p, idx, fallbackCity, mustInclude = false, cityCenter = null) {
   const durMins =
     typeof p.recommendedDurationMinutes === 'number' && p.recommendedDurationMinutes > 0
       ? Math.round(p.recommendedDurationMinutes)
@@ -61,13 +61,22 @@ function normalizeCandidate(p, idx, fallbackCity, mustInclude = false) {
     Number(p.rankScore) ||
     (mustInclude ? 10 : Number(((Number(p.rating) || 4.5) * 1.9).toFixed(1)));
   const boostedRank = verifiedRecently ? Number(Math.min(10, baseRank + 0.5).toFixed(1)) : baseRank;
+  const rawLat = Number(p.lat ?? p.coordinates?.lat ?? p.location?.coordinates?.lat);
+  const rawLng = Number(p.lng ?? p.coordinates?.lng ?? p.location?.coordinates?.lng);
+  const hasRealCoords =
+    Number.isFinite(rawLat) && Number.isFinite(rawLng) && !(rawLat === 0 && rawLng === 0);
+  const fallbackLat = Number.isFinite(Number(cityCenter?.lat)) ? Number(cityCenter.lat) : 16.0678;
+  const fallbackLng = Number.isFinite(Number(cityCenter?.lng)) ? Number(cityCenter.lng) : 108.2208;
+  const resolvedLat = hasRealCoords ? rawLat : fallbackLat;
+  const resolvedLng = hasRealCoords ? rawLng : fallbackLng;
   return {
     id: String(p.id || `place-${idx + 1}`),
     name: String(p.name || p.title || 'Travel Stop').trim(),
     city: p.city || fallbackCity,
     category: p.category || 'Sights',
-    lat: typeof p.lat === 'number' ? p.lat : Number(p.lat) || 16.0678,
-    lng: typeof p.lng === 'number' ? p.lng : Number(p.lng) || 108.2208,
+    lat: resolvedLat,
+    lng: resolvedLng,
+    coordinates: { lat: resolvedLat, lng: resolvedLng },
     address: p.address || '',
     rating: Number(p.rating) || 4.5,
     rankScore: boostedRank,
@@ -87,7 +96,23 @@ function normalizeCandidate(p, idx, fallbackCity, mustInclude = false) {
 
 async function runScoutAgent(state, { placesService = null, discoveryFn = null } = {}) {
   const service = placesService || new PlacesService();
-  const { city, daysCount = 2, selectedSpots = [] } = state.input;
+  const { city, daysCount = 2, selectedSpots = [], cityCoords = null } = state.input;
+
+  let cityCenter =
+    cityCoords && Number.isFinite(Number(cityCoords.lat)) && Number.isFinite(Number(cityCoords.lng))
+      ? { lat: Number(cityCoords.lat), lng: Number(cityCoords.lng) }
+      : null;
+  if (!cityCenter && typeof service.geocodeCity === 'function') {
+    try {
+      const geo = await service.geocodeCity(city);
+      if (geo && Number.isFinite(Number(geo.lat)) && Number.isFinite(Number(geo.lng))) {
+        cityCenter = { lat: Number(geo.lat), lng: Number(geo.lng) };
+      }
+    } catch (_) {}
+  }
+  if (cityCenter) {
+    state.cityCenter = cityCenter;
+  }
 
   const collected = [];
   const seenKeys = new Set();
@@ -103,7 +128,7 @@ async function runScoutAgent(state, { placesService = null, discoveryFn = null }
       }
       if (idKey) seenKeys.add(`id:${idKey}`);
       if (nameKey) seenKeys.add(`name:${nameKey}`);
-      collected.push(normalizeCandidate(item, collected.length, city, mustInclude));
+      collected.push(normalizeCandidate(item, collected.length, city, mustInclude, cityCenter));
     }
   };
 

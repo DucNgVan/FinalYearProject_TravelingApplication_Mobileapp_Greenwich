@@ -9,17 +9,25 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
-import { SupportMessage, useSupportStore } from '../../stores/support.store';
+import { SupportMessage, SupportTicket, useSupportStore } from '../../stores/support.store';
+import { useBookingStore } from '../../stores/booking.store';
 import { subscribeSocketEvent } from '../../realtime/socket';
 
 interface Props {
   visible: boolean;
   onClose: () => void;
+  initialTab?: SupportTab;
+  initialTicketId?: string | null;
 }
 
 type SupportTab = 'kb' | 'ai' | 'tickets';
 
-export default function HelpSupportModal({ visible, onClose }: Props) {
+export default function HelpSupportModal({
+  visible,
+  onClose,
+  initialTab,
+  initialTicketId = null,
+}: Props) {
   const {
     kbArticles,
     tickets,
@@ -27,38 +35,125 @@ export default function HelpSupportModal({ visible, onClose }: Props) {
     isAskingAi,
     fetchKb,
     fetchTickets,
+    syncTicketDetails,
     askAiSupport,
     markAiDeflected,
     createTicket,
     sendTicketReply,
     appendRealtimeTicketReply,
+    upsertRealtimeTicket,
   } = useSupportStore();
+  const bookedTickets = useBookingStore((s) => s.bookedTickets);
+  const bookedHotels = useBookingStore((s) => s.bookedHotels);
 
-  const [tab, setTab] = useState<SupportTab>('kb');
+  const [tab, setTab] = useState<SupportTab>(
+    initialTicketId ? 'tickets' : initialTab || 'kb'
+  );
   const [kbQuery, setKbQuery] = useState('');
   const [aiQuestion, setAiQuestion] = useState('');
 
   // Live Tickets state
   const [subject, setSubject] = useState('');
   const [category, setCategory] = useState('FLIGHT_BOOKING');
+  const [selectedBookingRef, setSelectedBookingRef] = useState('GENERAL');
   const [message, setMessage] = useState('');
   const [ticketError, setTicketError] = useState<string | null>(null);
   const [ticketSuccess, setTicketSuccess] = useState<string | null>(null);
-  const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
+  const [activeTicketId, setActiveTicketId] = useState<string | null>(initialTicketId);
   const [replyText, setReplyText] = useState('');
+
+  const bookingOptions = useMemo(() => {
+    const opts: Array<{
+      ref: string;
+      label: string;
+      summary: string;
+      amount: number;
+      defaultCategory: string;
+    }> = [];
+    (bookedTickets || []).forEach((t) => {
+      const ref = t.pnr || t.id;
+      if (ref) {
+        opts.push({
+          ref,
+          label: `Flight ${ref} (${t.flight?.origin || 'SGN'} -> ${t.flight?.destination || 'HAN'})`,
+          summary: `${t.flight?.origin || 'SGN'} -> ${t.flight?.destination || 'HAN'} · ${t.flight?.airlineName || 'Flight'}`,
+          amount: Number(t.totalAmount || 0),
+          defaultCategory: 'FLIGHT_BOOKING',
+        });
+      }
+    });
+    (bookedHotels || []).forEach((h) => {
+      const ref = h.voucherCode || h.id;
+      if (ref) {
+        opts.push({
+          ref,
+          label: `Hotel ${ref} (${h.hotel?.name || 'Stay'})`,
+          summary: `${h.hotel?.name || 'Hotel Reservation'} · ${h.hotel?.city || ''}`,
+          amount: Number(h.totalAmount || 0),
+          defaultCategory: 'HOTEL_BOOKING',
+        });
+      }
+    });
+    return opts;
+  }, [bookedTickets, bookedHotels]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (initialTicketId) {
+      setTab('tickets');
+      setActiveTicketId(initialTicketId);
+    } else if (initialTab) {
+      setTab(initialTab);
+    }
+  }, [visible, initialTicketId, initialTab]);
 
   useEffect(() => {
     if (!visible) return undefined;
     fetchKb();
     fetchTickets();
-    const unsub = subscribeSocketEvent('support:reply', (evt) => {
-      const data = evt as { ticketId?: string; message?: SupportMessage };
+    const unsubReply = subscribeSocketEvent('support:reply', (evt) => {
+      const data = evt as {
+        ticketId?: string;
+        message?: SupportMessage;
+        ticketStatus?: string | null;
+        assignedAgent?: string | null;
+        refundStatus?: string | null;
+      };
       if (data?.ticketId && data?.message) {
-        appendRealtimeTicketReply(data.ticketId, data.message);
+        appendRealtimeTicketReply(data.ticketId, data.message, {
+          ticketStatus: data.ticketStatus,
+          assignedAgent: data.assignedAgent,
+          refundStatus: data.refundStatus,
+        });
       }
     });
-    return () => unsub();
-  }, [visible, fetchKb, fetchTickets, appendRealtimeTicketReply]);
+    const unsubUpdate = subscribeSocketEvent('support:ticket_updated', (evt) => {
+      const data = evt as { ticket?: Partial<SupportTicket> & { id: string } };
+      if (data?.ticket?.id && typeof upsertRealtimeTicket === 'function') {
+        upsertRealtimeTicket(data.ticket);
+      }
+    });
+    return () => {
+      unsubReply();
+      unsubUpdate();
+    };
+  }, [visible, fetchKb, fetchTickets, appendRealtimeTicketReply, upsertRealtimeTicket]);
+
+  const effectiveTicketId = activeTicketId || tickets[0]?.id || null;
+
+  useEffect(() => {
+    if (!visible || tab !== 'tickets' || !effectiveTicketId) return undefined;
+    if (typeof syncTicketDetails === 'function') {
+      syncTicketDetails(effectiveTicketId);
+    }
+    if (import.meta.env.MODE === 'test') return undefined;
+    const poll = window.setInterval(() => {
+      if (typeof syncTicketDetails === 'function') {
+        syncTicketDetails(effectiveTicketId);
+      }
+    }, 5000);
+    return () => window.clearInterval(poll);
+  }, [visible, tab, effectiveTicketId, syncTicketDetails]);
 
   const filteredKb = useMemo(() => {
     const q = kbQuery.trim().toLowerCase();
@@ -83,21 +178,40 @@ export default function HelpSupportModal({ visible, onClose }: Props) {
     if (!subject.trim() || !message.trim()) return;
     setTicketError(null);
     setTicketSuccess(null);
+    const chosenBooking =
+      selectedBookingRef !== 'GENERAL'
+        ? bookingOptions.find((o) => o.ref === selectedBookingRef) || null
+        : null;
+    const isRefund = category === 'REFUND_REQUEST';
     const res = await createTicket({
       subject: subject.trim(),
       category,
       message: message.trim(),
+      ...(chosenBooking
+        ? {
+            bookingRef: chosenBooking.ref,
+            bookingSummary: chosenBooking.summary,
+            refundAmount: isRefund ? chosenBooking.amount : 0,
+            priority: isRefund ? 'HIGH' : 'MEDIUM',
+          }
+        : {}),
     });
     if (res.ok) {
       setSubject('');
       setMessage('');
-      setTicketSuccess('Live Support Ticket created! Agents will reply in real time.');
+      setSelectedBookingRef('GENERAL');
+      if (res.ticket?.id) {
+        setActiveTicketId(res.ticket.id);
+      }
+      setTicketSuccess(
+        `Live Support Ticket ${res.ticket?.ticketNumber ? `(${res.ticket.ticketNumber}) ` : ''}created! Agents will reply in real time.`
+      );
     } else {
       setTicketError(res.error || 'Could not submit ticket.');
     }
   };
 
-  const selectedTicket = tickets.find((t) => t.id === activeTicketId) || tickets[0] || null;
+  const selectedTicket = tickets.find((t) => t.id === effectiveTicketId) || tickets[0] || null;
 
   return (
     <div
@@ -285,6 +399,19 @@ export default function HelpSupportModal({ visible, onClose }: Props) {
                     {ticketSuccess}
                   </div>
                 )}
+                <select
+                  data-testid="web-ticket-booking-select"
+                  value={selectedBookingRef}
+                  onChange={(e) => setSelectedBookingRef(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-bold"
+                >
+                  <option value="GENERAL">No linked booking (General inquiry)</option>
+                  {bookingOptions.map((opt) => (
+                    <option key={opt.ref} value={opt.ref}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
                 <input
                   type="text"
                   data-testid="web-ticket-subject-input"
@@ -294,13 +421,14 @@ export default function HelpSupportModal({ visible, onClose }: Props) {
                   className="w-full h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-semibold"
                 />
                 <select
+                  data-testid="web-ticket-category-select"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
                   className="w-full h-10 px-3 rounded-xl border border-[#E3E6E0] dark:border-[#2A2D35] bg-[#F5F6F2] dark:bg-[#121316] text-xs font-bold"
                 >
                   <option value="FLIGHT_BOOKING">Flight Booking</option>
                   <option value="HOTEL_BOOKING">Hotel Booking</option>
-                  <option value="PAYMENT_REFUND">Payment / Refund</option>
+                  <option value="REFUND_REQUEST">Payment / Refund Request</option>
                   <option value="TECHNICAL">Technical Issue</option>
                 </select>
                 <textarea
@@ -342,17 +470,34 @@ export default function HelpSupportModal({ visible, onClose }: Props) {
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-extrabold truncate">{t.subject}</span>
-                          <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-[#2A2D35] text-[10px] font-extrabold">
-                            {t.status}
+                          <div className="min-w-0">
+                            {t.ticketNumber && (
+                              <span className="text-[10px] font-mono font-extrabold text-[#0B7A75] mr-1.5">
+                                {t.ticketNumber}
+                              </span>
+                            )}
+                            <span className="text-xs font-extrabold truncate">{t.subject}</span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-[#2A2D35] text-[10px] font-extrabold shrink-0">
+                            {t.refundStatus === 'APPROVED' ? 'REFUND APPROVED' : t.status}
                           </span>
                         </div>
+                        {(t.bookingRef || t.assignedAgent) && (
+                          <div className="flex items-center gap-2 mt-1 text-[10px] text-slate-500">
+                            {t.bookingRef && (
+                              <span className="font-mono font-bold text-[#0E1B2C] dark:text-slate-300">
+                                PNR: {t.bookingRef}
+                              </span>
+                            )}
+                            {t.assignedAgent && <span>· Agent: {t.assignedAgent}</span>}
+                          </div>
+                        )}
                       </button>
                     ))}
 
                     {selectedTicket && (
                       <div className="rounded-xl bg-[#F5F6F2] dark:bg-[#121316] p-3 space-y-2">
-                        <div className="max-h-36 overflow-y-auto space-y-1.5">
+                        <div className="max-h-44 overflow-y-auto space-y-1.5">
                           {(selectedTicket.messages || []).map((m) => (
                             <div key={m.id} className="text-xs">
                               <strong className="text-[#0B7A75]">
@@ -362,7 +507,15 @@ export default function HelpSupportModal({ visible, onClose }: Props) {
                             </div>
                           ))}
                         </div>
-                        <div className="flex gap-1.5">
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!replyText.trim()) return;
+                            sendTicketReply(selectedTicket.id, replyText.trim());
+                            setReplyText('');
+                          }}
+                          className="flex gap-1.5"
+                        >
                           <input
                             type="text"
                             value={replyText}
@@ -371,17 +524,12 @@ export default function HelpSupportModal({ visible, onClose }: Props) {
                             className="flex-1 h-9 px-3 rounded-lg border border-[#E3E6E0] dark:border-[#2A2D35] bg-white dark:bg-[#1C1D21] text-xs"
                           />
                           <button
-                            type="button"
-                            onClick={() => {
-                              if (!replyText.trim()) return;
-                              sendTicketReply(selectedTicket.id, replyText.trim());
-                              setReplyText('');
-                            }}
+                            type="submit"
                             className="px-3 h-9 rounded-lg bg-[#0B7A75] text-white text-xs font-extrabold"
                           >
                             Send
                           </button>
-                        </div>
+                        </form>
                       </div>
                     )}
                   </div>

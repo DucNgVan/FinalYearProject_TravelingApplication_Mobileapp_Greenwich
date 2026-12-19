@@ -116,12 +116,65 @@ function normalizePackingItem(raw: Record<string, unknown>): PackingItem {
   };
 }
 
+function normalizeStopItem(raw: Record<string, unknown>, idx: number): StopItem {
+  const loc = raw.location as
+    | { name?: string; address?: string; lat?: number; lng?: number; coordinates?: { lat?: number; lng?: number } | [number, number] }
+    | undefined;
+  const coordsObj = raw.coordinates as { lat?: number; lng?: number } | undefined;
+
+  let lat = Number(raw.lat ?? coordsObj?.lat);
+  let lng = Number(raw.lng ?? coordsObj?.lng);
+  if ((!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) && loc?.coordinates) {
+    if (Array.isArray(loc.coordinates) && loc.coordinates.length >= 2) {
+      lng = Number(loc.coordinates[0]);
+      lat = Number(loc.coordinates[1]);
+    } else if (!Array.isArray(loc.coordinates)) {
+      lat = Number(loc.coordinates.lat);
+      lng = Number(loc.coordinates.lng);
+    }
+  }
+  if ((!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) && loc) {
+    lat = Number(loc.lat);
+    lng = Number(loc.lng);
+  }
+  const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+  const name = String(raw.name || raw.title || `Stop ${idx + 1}`);
+
+  return {
+    ...(raw as unknown as StopItem),
+    id: String(raw.id || raw._id || `stop-${idx + 1}`),
+    name,
+    title: String(raw.title || name),
+    startTime: raw.startTime ? String(raw.startTime) : raw.time ? String(raw.time) : undefined,
+    ...(hasCoords
+      ? {
+          lat,
+          lng,
+          coordinates: { lat, lng },
+          location: {
+            name: loc?.name || name,
+            address: loc?.address || (raw.address ? String(raw.address) : ''),
+            coordinates: { lat, lng },
+          },
+        }
+      : {}),
+  };
+}
+
 function normalizeTrip(raw: Record<string, unknown>): TripItinerary {
   const id = String(raw.id || raw._id || `trip-${Date.now()}`);
+  const rawDays = Array.isArray(raw.days) ? (raw.days as Record<string, unknown>[]) : [];
+  const days: TripDay[] = rawDays.map((d, dIdx) => ({
+    ...(d as unknown as TripDay),
+    dayNumber: Number(d.dayNumber ?? d.dayIndex ?? dIdx + 1),
+    items: Array.isArray(d.items)
+      ? (d.items as Record<string, unknown>[]).map((it, idx) => normalizeStopItem(it, idx))
+      : [],
+  }));
   return {
     ...(raw as unknown as TripItinerary),
     id,
-    days: Array.isArray(raw.days) ? (raw.days as TripDay[]) : [],
+    days,
     collaborators: Array.isArray(raw.collaborators) ? (raw.collaborators as Collaborator[]) : [],
     packingList: Array.isArray(raw.packingList)
       ? (raw.packingList as Record<string, unknown>[]).map(normalizePackingItem)

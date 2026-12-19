@@ -42,6 +42,20 @@ export default function LiveSupportChatModal({ visible, ticketId = null, onClose
       }
     });
 
+    const unsubSupportReply = subscribeSocketEvent('support:reply', (evt) => {
+      if (!evt?.ticketId || evt.ticketId === ticketId) {
+        const synced = syncTicketDetails(ticketId);
+        if (synced && typeof synced.catch === 'function') synced.catch(() => {});
+      }
+    });
+
+    const unsubSupportUpdate = subscribeSocketEvent('support:ticket_updated', (evt) => {
+      if (!evt?.ticketId || evt.ticketId === ticketId) {
+        const synced = syncTicketDetails(ticketId);
+        if (synced && typeof synced.catch === 'function') synced.catch(() => {});
+      }
+    });
+
     if (process.env.NODE_ENV !== 'test') {
       const interval = setInterval(() => {
         const poll = syncTicketDetails(ticketId);
@@ -51,10 +65,16 @@ export default function LiveSupportChatModal({ visible, ticketId = null, onClose
       }, 6000);
       return () => {
         unsubNotif?.();
+        unsubSupportReply?.();
+        unsubSupportUpdate?.();
         clearInterval(interval);
       };
     }
-    return () => unsubNotif?.();
+    return () => {
+      unsubNotif?.();
+      unsubSupportReply?.();
+      unsubSupportUpdate?.();
+    };
   }, [visible, ticketId]);
 
   if (!visible || !ticketId) return null;

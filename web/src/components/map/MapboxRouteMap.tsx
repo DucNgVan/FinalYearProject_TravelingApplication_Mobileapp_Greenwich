@@ -260,6 +260,10 @@ export default function MapboxRouteMap({
         const initialCenter: [number, number] =
           geoStops.length > 0
             ? [geoStops[0].lng, geoStops[0].lat]
+            : activeDay?.startPoint &&
+              Number.isFinite(Number(activeDay.startPoint.lat)) &&
+              Number.isFinite(Number(activeDay.startPoint.lng))
+            ? [Number(activeDay.startPoint.lng), Number(activeDay.startPoint.lat)]
             : resolveCityFallbackCenter(destinationCity);
 
         const map = new mapboxgl.Map({
@@ -274,6 +278,12 @@ export default function MapboxRouteMap({
         });
         mapInstance = map;
         mapRef.current = map;
+
+        map.on('error', () => {
+          if (!cancelled && !map.loaded?.()) {
+            setWebglReady(false);
+          }
+        });
 
         map.on('load', () => {
           if (cancelled) return;

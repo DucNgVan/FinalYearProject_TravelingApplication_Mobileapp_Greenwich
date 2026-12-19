@@ -10,6 +10,9 @@ const {
 
 const router = express.Router();
 
+// GET /api/v1/places/cities - Global city & destination autocomplete (worldwide GPS)
+router.get('/cities', placesController.searchCities);
+
 // GET /api/v1/places/search - Query cached & curated places
 router.get('/search', validateQuery(placesSearchSchema), placesController.search);
 

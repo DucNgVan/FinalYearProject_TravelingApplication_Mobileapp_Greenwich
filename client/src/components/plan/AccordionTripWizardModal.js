@@ -129,7 +129,50 @@ export default function AccordionTripWizardModal({
 
   const placesStore = usePlacesStore();
   const fetchPlaces = placesStore?.fetchPlaces;
+  const searchGlobalCities = placesStore?.searchGlobalCities;
   const apiPlaces = placesStore?.places || [];
+  const [liveGlobalCities, setLiveGlobalCities] = useState([]);
+  const [isLoadingGlobalCities, setIsLoadingGlobalCities] = useState(false);
+
+  // Live worldwide city autocomplete (supports ANY city/island/town on Earth)
+  React.useEffect(() => {
+    const q = searchQuery.trim();
+    if (!visible || currentStep !== 1 || q.length < 2 || typeof searchGlobalCities !== 'function') {
+      setLiveGlobalCities([]);
+      setIsLoadingGlobalCities(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const executeSearch = () => {
+      setIsLoadingGlobalCities(true);
+      Promise.resolve(searchGlobalCities(q))
+        .then((list) => {
+          if (!cancelled) {
+            setLiveGlobalCities(Array.isArray(list) ? list : []);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setLiveGlobalCities([]);
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoadingGlobalCities(false);
+        });
+    };
+
+    if (process.env.NODE_ENV === 'test') {
+      executeSearch();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = setTimeout(executeSearch, 260);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, visible, currentStep, searchGlobalCities]);
 
   // Automatically fetch real OpenTripMap places whenever selectedCity changes or on mount
   React.useEffect(() => {
@@ -335,6 +378,10 @@ export default function AccordionTripWizardModal({
         customTitle: tripTitle.trim() || '',
         destination: selectedCity?.name || 'Da Nang',
         country: selectedCity?.country || 'Vietnam',
+        cityCoords:
+          Number.isFinite(Number(selectedCity?.lat)) && Number.isFinite(Number(selectedCity?.lng))
+            ? { lat: Number(selectedCity.lat), lng: Number(selectedCity.lng) }
+            : null,
         daysCount,
         tripPace,
         anchorPoints: parsedAnchors,
@@ -435,34 +482,94 @@ export default function AccordionTripWizardModal({
           <View style={styles.stepCard}>
             <Text style={styles.stepTitle}>Where?</Text>
 
-            {/* Optional Custom Plan Name */}
-            <View style={{ marginBottom: 12 }}>
-              <Text style={styles.sectionEyebrow}>Plan Name (Optional)</Text>
-              <View style={[styles.searchContainer, { marginBottom: 0 }]}>
-                <TextInput
-                  testID="wizard-trip-name-input"
-                  style={styles.searchInput}
-                  placeholder="e.g. Da Nang Summer Squad"
-                  placeholderTextColor={themeColors.textMuted || '#94A3B8'}
-                  value={tripTitle}
-                  onChangeText={setTripTitle}
-                  maxLength={80}
-                />
-              </View>
-            </View>
-
-            {/* Destination Search Input */}
+            {/* Single Global Destination Search Input (Worldwide Coverage) */}
             <View style={styles.searchContainer}>
               <Text style={styles.searchIcon}>🔍</Text>
               <TextInput
                 testID="destination-search-input"
                 style={styles.searchInput}
-                placeholder="Search for a destination"
+                placeholder="Search for a destination worldwide..."
                 placeholderTextColor={themeColors.textMuted || '#94A3B8'}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
               />
             </View>
+
+            {/* Live Worldwide Geocoder Results + 1-Tap Custom Destination */}
+            {searchQuery.trim().length >= 2 ? (
+              <View style={styles.sectionBlock}>
+                <Text style={styles.sectionEyebrow}>
+                  {isLoadingGlobalCities ? 'Searching Worldwide...' : 'Worldwide Matches'}
+                </Text>
+                <View style={styles.trendingList}>
+                  {liveGlobalCities.map((city) => (
+                    <TouchableOpacity
+                      key={city.id}
+                      testID={`global-city-result-${city.id}`}
+                      style={[
+                        styles.trendingCard,
+                        selectedCity?.name === city.name && styles.trendingCardActive,
+                      ]}
+                      onPress={() => handleSelectCity(city)}
+                      activeOpacity={0.75}
+                    >
+                      <View style={styles.trendingLeft}>
+                        <View style={styles.trendingFlag}>
+                          <Text style={{ fontSize: 18 }}>{city.flag || '🌍'}</Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.trendingName}>{city.name}</Text>
+                          <Text style={styles.trendingCountry}>
+                            {[city.region, city.country].filter(Boolean).join(', ')}
+                          </Text>
+                        </View>
+                      </View>
+                      <View style={styles.spotsCountBadge}>
+                        <Text style={styles.spotsCountText}>Global AI</Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+
+                  {!liveGlobalCities.some(
+                    (c) => c.name?.toLowerCase() === searchQuery.trim().toLowerCase()
+                  ) &&
+                    !filteredTrending.some(
+                      (c) => c.name?.toLowerCase() === searchQuery.trim().toLowerCase()
+                    ) && (
+                      <TouchableOpacity
+                        testID="custom-global-destination-btn"
+                        style={styles.trendingCard}
+                        onPress={() =>
+                          handleSelectCity({
+                            id: `custom-${searchQuery.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+                            name: searchQuery.trim(),
+                            country: 'Worldwide',
+                            code: 'GL',
+                            flag: '🌍',
+                            spotsCount: 15,
+                          })
+                        }
+                        activeOpacity={0.75}
+                      >
+                        <View style={styles.trendingLeft}>
+                          <View style={styles.trendingFlag}>
+                            <Text style={{ fontSize: 18 }}>🌍</Text>
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.trendingName}>{searchQuery.trim()}</Text>
+                            <Text style={styles.trendingCountry}>
+                              Plan with Worldwide 5-Agent AI
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.spotsCountBadge}>
+                          <Text style={styles.spotsCountText}>Select ›</Text>
+                        </View>
+                      </TouchableOpacity>
+                    )}
+                </View>
+              </View>
+            ) : null}
 
             {/* Country Selector Chips: Pick Country then Pick City */}
             <View style={styles.countryFilterBlock}>
@@ -565,6 +672,31 @@ export default function AccordionTripWizardModal({
                   </TouchableOpacity>
                 ))}
               </View>
+            </View>
+
+            {/* Optional Custom Plan Title (Visually separated below destinations so Step 1 has only 1 city search box) */}
+            <View style={{ marginBottom: 14, paddingTop: 10, borderTopWidth: 1, borderTopColor: isDark ? '#2A2D35' : '#E2E8F0' }}>
+              <Text style={styles.sectionEyebrow}>✎ Custom Trip Title (Optional)</Text>
+              <TextInput
+                testID="wizard-trip-name-input"
+                style={[
+                  styles.searchInput,
+                  {
+                    backgroundColor: isDark ? '#141519' : '#F8FAFC',
+                    borderWidth: 1,
+                    borderColor: isDark ? '#2A2D35' : '#E2E8F0',
+                    borderRadius: 12,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    marginTop: 6,
+                  },
+                ]}
+                placeholder="e.g. Summer Squad 2027 (auto-named if left blank)"
+                placeholderTextColor={themeColors.textMuted || '#94A3B8'}
+                value={tripTitle}
+                onChangeText={setTripTitle}
+                maxLength={80}
+              />
             </View>
 
             {/* Collapsed Accordion Pills for Next Steps */}

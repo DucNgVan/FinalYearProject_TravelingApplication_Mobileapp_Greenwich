@@ -4,6 +4,7 @@ const { calculateHaversineDistance } = require('../utils/geo.util');
 const gamificationService = require('./gamification.service');
 const itineraryService = require('./itinerary.service');
 const socialRepository = require('../repositories/social.repository');
+const itineraryRepository = require('../repositories/itinerary.repository');
 const userRepository = require('../repositories/user.repository');
 const cloudinaryProvider = require('../providers/cloudinary.provider');
 const cloudflareR2Provider = require('../providers/cloudflareR2.provider');
@@ -984,6 +985,9 @@ class SocialService {
       createdAt: new Date().toISOString(),
     };
     const saved = await socialRepository.createReport(report);
+    try {
+      chatSocket.emitAdminReportUpdate({ ...saved, source: 'SOCIAL' }, 'REPORT_CREATED');
+    } catch (_) {}
 
     let blockedUser = false;
     const blockTarget = payload.alsoBlockUserId || null;
@@ -1037,8 +1041,78 @@ class SocialService {
     };
   }
 
+  async _enrichReport(report) {
+    if (!report) return report;
+    let reporterRec = null;
+    let targetUserRec = null;
+    let targetPreview = null;
+
+    if (report.reporterId) {
+      try {
+        reporterRec = await userRepository.findById(report.reporterId);
+      } catch (_) {}
+    }
+
+    let resolvedTargetUserId = report.targetUserId || (report.targetType === 'USER' ? report.targetId : null);
+
+    if (report.targetType === 'BLUEPRINT' && report.targetId) {
+      try {
+        const trip = await itineraryRepository.findById(report.targetId);
+        if (trip) {
+          if (!resolvedTargetUserId && trip.ownerId) resolvedTargetUserId = String(trip.ownerId);
+          targetPreview = {
+            type: 'BLUEPRINT',
+            title: trip.title || 'Shared Itinerary',
+            destination: trip.destination || '',
+            privacyLevel: trip.privacyLevel || 'PRIVATE',
+            daysCount: Array.isArray(trip.days) ? trip.days.length : 0,
+          };
+        }
+      } catch (_) {}
+    } else if (report.targetType === 'POST' && report.targetId) {
+      try {
+        const post = await socialRepository.findPostById(report.targetId);
+        if (post) {
+          if (!resolvedTargetUserId && post.authorId) resolvedTargetUserId = String(post.authorId);
+          targetPreview = {
+            type: 'POST',
+            caption: post.caption || '',
+            authorName: post.authorName || '',
+            locationName: post.locationName || '',
+            mediaUrls: Array.isArray(post.mediaUrls) ? post.mediaUrls.slice(0, 3) : [],
+          };
+        }
+      } catch (_) {}
+    }
+
+    if (resolvedTargetUserId) {
+      try {
+        targetUserRec = await userRepository.findById(resolvedTargetUserId);
+      } catch (_) {}
+    }
+
+    if (!targetPreview && report.targetType === 'USER') {
+      targetPreview = {
+        type: 'USER',
+        fullName: targetUserRec?.full_name || targetUserRec?.fullName || 'Traveler Account',
+        email: targetUserRec?.email || '',
+      };
+    }
+
+    return {
+      ...report,
+      targetUserId: resolvedTargetUserId || report.targetUserId || null,
+      reporterName: reporterRec?.full_name || reporterRec?.fullName || 'Nomadix Traveler',
+      reporterEmail: reporterRec?.email || '',
+      targetUserName: targetUserRec?.full_name || targetUserRec?.fullName || null,
+      targetUserEmail: targetUserRec?.email || null,
+      targetPreview,
+    };
+  }
+
   async listReports({ status = null } = {}) {
-    const items = await socialRepository.listReports(status);
+    const rawItems = await socialRepository.listReports(status);
+    const items = await Promise.all((rawItems || []).map((r) => this._enrichReport(r)));
     return { items };
   }
 
@@ -1061,10 +1135,22 @@ class SocialService {
     if (!targetUserId && report.targetType === 'POST') {
       const post = await socialRepository.findPostById(report.targetId);
       if (post?.authorId) targetUserId = post.authorId;
+    } else if (!targetUserId && report.targetType === 'BLUEPRINT') {
+      const trip = await itineraryRepository.findById(report.targetId);
+      if (trip?.ownerId) targetUserId = String(trip.ownerId);
     }
 
-    if (action === 'REMOVE_CONTENT' && report.targetType === 'POST') {
-      await socialRepository.deletePost(report.targetId);
+    if (action === 'REMOVE_CONTENT') {
+      if (report.targetType === 'POST') {
+        await socialRepository.deletePost(report.targetId);
+      } else if (report.targetType === 'BLUEPRINT') {
+        await itineraryRepository.update(report.targetId, {
+          privacyLevel: 'PRIVATE',
+          publishedPhotoIds: [],
+          includeAnonymizedExpenses: false,
+          allowAnonymousPoiGrounding: false,
+        });
+      }
     } else if (action === 'SOCIAL_BAN' && targetUserId) {
       // Tier 2: Restrict Social features ONLY — Tickets, Bookings, Plans & Login stay accessible
       await socialRepository.upsertUserSanction(targetUserId, {
@@ -1093,6 +1179,80 @@ class SocialService {
       resolvedBy: adminId,
       resolvedAt: new Date().toISOString(),
     });
+
+    try {
+      chatSocket.emitAdminReportUpdate({ ...updated, source: 'SOCIAL' }, 'REPORT_RESOLVED');
+    } catch (_) {}
+
+    return updated;
+  }
+
+  async listSanctionedUsers() {
+    const rawList = await socialRepository.listActiveSanctions();
+    const enriched = await Promise.all(
+      (rawList || []).map(async (item) => {
+        let userRec = null;
+        try {
+          userRec = await userRepository.findById(item.userId);
+        } catch (_) {}
+        return {
+          userId: item.userId,
+          fullName: userRec?.full_name || userRec?.fullName || 'Traveler Account',
+          email: userRec?.email || '',
+          socialBanned: Boolean(item.socialBanned),
+          accountSuspended: Boolean(item.accountSuspended),
+          reason: item.reason || '',
+          updatedBy: item.updatedBy || null,
+          updatedAt: item.updatedAt || null,
+        };
+      })
+    );
+    return enriched;
+  }
+
+  async liftUserSanction(adminId, targetUserId, { scope = 'LIFT_ALL', note = '' } = {}) {
+    if (!targetUserId) {
+      throw createHttpError(400, 'USER_ID_REQUIRED', 'Target user ID is required');
+    }
+    const cleanScope = String(scope || 'LIFT_ALL').trim().toUpperCase();
+    const existing = await socialRepository.getUserSanction(targetUserId);
+
+    const patch =
+      cleanScope === 'LIFT_SOCIAL_BAN'
+        ? {
+            socialBanned: false,
+            accountSuspended: Boolean(existing?.accountSuspended),
+            reason: note || 'Social restriction lifted by Admin',
+            updatedBy: adminId,
+          }
+        : {
+            socialBanned: false,
+            accountSuspended: false,
+            reason: note || 'Account restored & sanction lifted by Admin',
+            updatedBy: adminId,
+          };
+
+    const updated = await socialRepository.upsertUserSanction(targetUserId, patch);
+
+    try {
+      await notificationService.createAndEmitNotification({
+        userId: targetUserId,
+        type: 'SYSTEM',
+        title: 'Account Access Restored',
+        message:
+          cleanScope === 'LIFT_SOCIAL_BAN'
+            ? 'Your Nomadix Social access has been restored after review.'
+            : 'Your Nomadix account restriction has been lifted by Trust & Safety.',
+        metadata: { scope: cleanScope },
+      });
+    } catch (_) {}
+
+    try {
+      chatSocket.emitAdminReportUpdate(
+        { id: targetUserId, targetUserId, status: 'RESTORED', source: 'SANCTIONS' },
+        'SANCTION_LIFTED'
+      );
+    } catch (_) {}
 
     return updated;
   }

@@ -22,11 +22,19 @@ export interface SupportMessage {
 
 export interface SupportTicket {
   id: string;
+  ticketNumber?: string;
   subject: string;
   category: string;
+  priority?: string;
   status: string;
+  bookingRef?: string | null;
+  bookingSummary?: string | null;
+  refundAmount?: number;
+  refundStatus?: string;
+  assignedAgent?: string | null;
   messages: SupportMessage[];
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface AiChatEntry {
@@ -91,6 +99,7 @@ interface SupportState {
   error: string | null;
   fetchKb: () => Promise<KbArticle[]>;
   fetchTickets: () => Promise<SupportTicket[]>;
+  syncTicketDetails: (ticketId: string) => Promise<SupportTicket | null>;
   askAiSupport: (question: string) => Promise<{ answer: string; guides?: { id: string; title: string }[] } | null>;
   markAiDeflected: (entryId: string, question?: string) => Promise<boolean>;
   createTicket: (payload: {
@@ -98,9 +107,17 @@ interface SupportState {
     category: string;
     message: string;
     bookingRef?: string;
+    bookingSummary?: string;
+    refundAmount?: number;
+    priority?: string;
   }) => Promise<{ ok: boolean; error?: string; ticket?: SupportTicket }>;
   sendTicketReply: (ticketId: string, text: string) => Promise<boolean>;
-  appendRealtimeTicketReply: (ticketId: string, msg: SupportMessage) => void;
+  appendRealtimeTicketReply: (
+    ticketId: string,
+    msg: SupportMessage,
+    meta?: { ticketStatus?: string | null; assignedAgent?: string | null; refundStatus?: string | null }
+  ) => void;
+  upsertRealtimeTicket: (ticket: Partial<SupportTicket> & { id: string }) => void;
   resetSupport: () => void;
 }
 
@@ -148,6 +165,29 @@ export const useSupportStore = create<SupportState>((set, get) => ({
     } catch {
       set({ isLoading: false });
       return get().tickets;
+    }
+  },
+
+  syncTicketDetails: async (ticketId) => {
+    if (!ticketId) return null;
+    try {
+      const detail = (await apiClient.get(
+        `/support/tickets/${encodeURIComponent(ticketId)}`
+      )) as SupportTicket;
+      if (detail?.id) {
+        set((s) => {
+          const exists = s.tickets.some((t) => t.id === detail.id);
+          return {
+            tickets: exists
+              ? s.tickets.map((t) => (t.id === detail.id ? { ...t, ...detail } : t))
+              : [detail, ...s.tickets],
+          };
+        });
+        return detail;
+      }
+      return null;
+    } catch {
+      return get().tickets.find((t) => t.id === ticketId) || null;
     }
   },
 
@@ -245,19 +285,59 @@ export const useSupportStore = create<SupportState>((set, get) => ({
     }
   },
 
-  appendRealtimeTicketReply: (ticketId, msg) => {
+  appendRealtimeTicketReply: (ticketId, msg, meta) => {
     set((s) => ({
       tickets: s.tickets.map((t) =>
         t.id === ticketId
           ? {
               ...t,
-              messages: t.messages.some((m) => m.id === msg.id)
+              ...(meta?.ticketStatus ? { status: meta.ticketStatus } : {}),
+              ...(meta?.assignedAgent !== undefined && meta?.assignedAgent !== null
+                ? { assignedAgent: meta.assignedAgent }
+                : {}),
+              ...(meta?.refundStatus ? { refundStatus: meta.refundStatus } : {}),
+              messages: (t.messages || []).some((m) => m.id === msg.id)
                 ? t.messages
-                : [...t.messages, msg],
+                : [...(t.messages || []), msg],
             }
           : t
       ),
     }));
+  },
+
+  upsertRealtimeTicket: (ticket) => {
+    if (!ticket?.id) return;
+    set((s) => {
+      const exists = s.tickets.some((t) => t.id === ticket.id);
+      if (exists) {
+        return {
+          tickets: s.tickets.map((t) =>
+            t.id === ticket.id
+              ? {
+                  ...t,
+                  ...ticket,
+                  messages: Array.isArray(ticket.messages) && ticket.messages.length > 0
+                    ? ticket.messages
+                    : t.messages,
+                }
+              : t
+          ),
+        };
+      }
+      return {
+        tickets: [
+          {
+            subject: 'Support Ticket',
+            category: 'GENERAL',
+            status: 'OPEN',
+            messages: [],
+            createdAt: new Date().toISOString(),
+            ...ticket,
+          },
+          ...s.tickets,
+        ],
+      };
+    });
   },
 }));
 

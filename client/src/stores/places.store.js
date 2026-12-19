@@ -3,6 +3,8 @@ import apiClient from '../api/client';
 
 export const usePlacesStore = create((set, get) => ({
   places: [],
+  globalCities: [],
+  isSearchingCities: false,
   selectedPlaceIds: new Set(),
   searchQuery: '',
   activeCategory: 'all',
@@ -30,6 +32,25 @@ export const usePlacesStore = create((set, get) => ({
   setActiveCategory: (activeCategory) => set({ activeCategory }),
 
   setSearchQuery: (searchQuery) => set({ searchQuery }),
+
+  searchGlobalCities: async (query = '', limit = 12) => {
+    set({ isSearchingCities: true });
+    try {
+      const response = await apiClient.get('/places/cities', {
+        params: { q: String(query || '').trim(), limit },
+      });
+      const list = Array.isArray(response)
+        ? response
+        : Array.isArray(response?.data)
+        ? response.data
+        : [];
+      set({ globalCities: list, isSearchingCities: false });
+      return list;
+    } catch {
+      set({ isSearchingCities: false });
+      return [];
+    }
+  },
 
   fetchPlaces: async (city, category = 'all') => {
     set({ isLoading: true, error: null });
@@ -93,6 +114,7 @@ export const usePlacesStore = create((set, get) => ({
     selectedSpots = [],
     anchorPoints = [],
     stayInfo = null,
+    cityCoords = null,
     preferencesNote = '',
   } = {}) => {
     set({ isGeneratingMultiAgent: true, activePlanningCity: city, error: null });
@@ -111,6 +133,7 @@ export const usePlacesStore = create((set, get) => ({
           selectedSpots,
           anchorPoints,
           stayInfo,
+          ...(cityCoords ? { cityCoords } : {}),
           preferencesNote,
         },
         { timeout: 55000 }

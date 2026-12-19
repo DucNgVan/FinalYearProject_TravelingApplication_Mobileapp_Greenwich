@@ -14,6 +14,7 @@ function normalizeMobileTicket(raw = {}) {
   return {
     id: raw.id || `tkt-${Date.now()}`,
     pnr: raw.pnr || raw.bookingReference || 'NX0000',
+    duffelOrderId: raw.duffelOrderId || null,
     ticketNumber: raw.ticketNumber || `738-${String(Date.now()).slice(-10)}`,
     flightId: raw.flightId || flt.id || raw.id,
     airlineCode: raw.airlineCode || flt.airlineCode || 'VN',
@@ -34,6 +35,10 @@ function normalizeMobileTicket(raw = {}) {
     baggageSummary: raw.baggageSummary || flt.baggageSummary || '1 checked bag (20kg) • 1 carry-on (7kg)',
     totalPrice: Number(raw.totalPrice ?? raw.totalAmount ?? flt.price?.amount ?? 0),
     currency: raw.currency || flt.price?.currency || 'VND',
+    conditionsSnapshot: raw.conditionsSnapshot ?? flt.conditions ?? null,
+    availableActions: Array.isArray(raw.availableActions) ? raw.availableActions : [],
+    airlineInitiatedChanges: Array.isArray(raw.airlineInitiatedChanges) ? raw.airlineInitiatedChanges : [],
+    postBookingStatus: raw.postBookingStatus || 'BOOKED',
     seat: seatObj,
     ancillaries: Array.isArray(raw.ancillaries) ? raw.ancillaries : [],
     passenger: primaryPax,
@@ -385,6 +390,134 @@ export const useBookingStore = create((set, get) => ({
         (t) => t.id !== idOrPnr && t.pnr !== idOrPnr
       ),
     }));
+  },
+
+  fetchBookingLiveState: async (bookingId) => {
+    const res = await apiClient.get(`/bookings/${encodeURIComponent(bookingId)}/live-state`);
+    if (res && res.bookingId) {
+      set((state) => ({
+        bookedTickets: (state.bookedTickets || []).map((t) =>
+          t.id === bookingId
+            ? {
+                ...t,
+                postBookingStatus: res.postBookingStatus || t.postBookingStatus,
+                availableActions: Array.isArray(res.availableActions) ? res.availableActions : t.availableActions,
+                conditionsSnapshot: res.conditions ?? t.conditionsSnapshot,
+                airlineInitiatedChanges: Array.isArray(res.airlineInitiatedChanges)
+                  ? res.airlineInitiatedChanges
+                  : t.airlineInitiatedChanges,
+              }
+            : t
+        ),
+      }));
+    }
+    return res;
+  },
+
+  requestCancellationQuote: async (bookingId) => {
+    const res = await apiClient.post(`/bookings/${encodeURIComponent(bookingId)}/cancellations/quote`);
+    if (res && res.postBookingStatus) {
+      set((state) => ({
+        bookedTickets: (state.bookedTickets || []).map((t) =>
+          t.id === bookingId ? { ...t, postBookingStatus: res.postBookingStatus } : t
+        ),
+      }));
+    }
+    return res;
+  },
+
+  confirmCancellationQuote: async (bookingId, cancellationId, { acknowledgedPolicy = false, idempotencyKey = null } = {}) => {
+    const idem = idempotencyKey || `mob-cancel-${bookingId}-${cancellationId}`;
+    const res = await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/cancellations/${encodeURIComponent(cancellationId)}/confirm`,
+      { acknowledgedPolicy },
+      { headers: { 'Idempotency-Key': idem } }
+    );
+    if (res && res.postBookingStatus) {
+      set((state) => ({
+        bookedTickets: (state.bookedTickets || []).map((t) =>
+          t.id === bookingId
+            ? {
+                ...t,
+                postBookingStatus: res.postBookingStatus,
+                status:
+                  res.postBookingStatus === 'CANCELLED_REFUND_PENDING' ||
+                  res.postBookingStatus === 'VOUCHER_ISSUED'
+                    ? 'CANCELLED'
+                    : res.postBookingStatus === 'REFUNDED'
+                    ? 'REFUNDED'
+                    : t.status,
+              }
+            : t
+        ),
+      }));
+    }
+    return res;
+  },
+
+  submitManualPostBookingRequest: async (bookingId, { requestType = 'PARTIAL_SPLIT_CANCEL', details = '' } = {}) => {
+    return apiClient.post(`/bookings/${encodeURIComponent(bookingId)}/manual-request`, {
+      requestType,
+      details,
+    });
+  },
+
+  requestOrderChangeOffers: async (bookingId, payload) => {
+    const res = await apiClient.post(`/bookings/${encodeURIComponent(bookingId)}/changes/requests`, payload);
+    if (res && res.postBookingStatus) {
+      set((state) => ({
+        bookedTickets: (state.bookedTickets || []).map((t) =>
+          t.id === bookingId ? { ...t, postBookingStatus: res.postBookingStatus } : t
+        ),
+      }));
+    }
+    return res;
+  },
+
+  confirmOrderChangeOffer: async (bookingId, payload = {}) => {
+    const idem = payload.idempotencyKey || `mob-chg-${bookingId}-${payload.orderChangeOfferId}`;
+    const res = await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/changes/confirm`,
+      payload,
+      { headers: { 'Idempotency-Key': idem } }
+    );
+    if (res && res.postBookingStatus) {
+      set((state) => ({
+        bookedTickets: (state.bookedTickets || []).map((t) =>
+          t.id === bookingId
+            ? {
+                ...t,
+                postBookingStatus: res.postBookingStatus,
+                ...(res.updatedSchedule?.departureTime ? { departureTime: res.updatedSchedule.departureTime } : {}),
+                ...(res.updatedSchedule?.arrivalTime ? { arrivalTime: res.updatedSchedule.arrivalTime } : {}),
+                ...(res.updatedSchedule?.flightNumber ? { flightNumber: res.updatedSchedule.flightNumber } : {}),
+              }
+            : t
+        ),
+      }));
+    }
+    return res;
+  },
+
+  respondToAirlineChange: async (bookingId, changeId, choice = 'ACCEPT', alternativeDetails = '') => {
+    const res = await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/airline-changes/${encodeURIComponent(changeId)}/respond`,
+      { choice, alternativeDetails }
+    );
+    if (res && res.postBookingStatus) {
+      set((state) => ({
+        bookedTickets: (state.bookedTickets || []).map((t) =>
+          t.id === bookingId
+            ? {
+                ...t,
+                postBookingStatus: res.postBookingStatus,
+                status: res.postBookingStatus === 'CANCELLED_REFUND_PENDING' ? 'CANCELLED' : t.status,
+              }
+            : t
+        ),
+      }));
+    }
+    return res;
   },
 
   searchFlights: async (params) => {

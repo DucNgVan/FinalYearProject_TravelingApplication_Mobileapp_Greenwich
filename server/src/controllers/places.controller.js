@@ -4,6 +4,20 @@ const { runMultiAgentPlanner } = require('../agents/planner/orchestrator');
 const placesService = new PlacesService();
 
 class PlacesController {
+  async searchCities(req, res, next) {
+    try {
+      const q = req.query.q || req.query.query || '';
+      const limit = req.query.limit || 12;
+      const cities = await placesService.searchGlobalCities({ q, limit });
+      return res.status(200).json({
+        success: true,
+        data: cities,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async search(req, res, next) {
     try {
       const places = await placesService.searchPlaces(req.query);

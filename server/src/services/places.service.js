@@ -12,6 +12,31 @@ class PlacesService {
   }
 
   /**
+   * Global city autocomplete backed by Open-Meteo + Mapbox Geocoding with Redis cache-aside.
+   */
+  async searchGlobalCities({ q = '', limit = 12 } = {}) {
+    const cleanQ = String(q || '').trim();
+    const maxItems = Math.min(25, Math.max(1, Number(limit) || 12));
+    const cacheKey = `nomadix:cities:q:${cleanQ.toLowerCase()}:${maxItems}`;
+
+    const cached = await this.cache.get(cacheKey);
+    if (Array.isArray(cached) && cached.length > 0) {
+      return cached;
+    }
+
+    const cities = await this.provider.searchGlobalCities(cleanQ, maxItems);
+    if (Array.isArray(cities) && cities.length > 0) {
+      await this.cache.set(cacheKey, cities, this.defaultTtl);
+    }
+    return cities;
+  }
+
+  async geocodeCity(cityName) {
+    if (typeof this.provider.geocodeCity !== 'function') return null;
+    return this.provider.geocodeCity(cityName);
+  }
+
+  /**
    * Search places for a city with Cache-Aside pattern
    * @param {{ city: string, category?: string, query?: string }} params 
    * @returns {Promise<Array>} List of UnifiedPlace objects

@@ -1,9 +1,70 @@
 const OpenTripMapProvider = require('./opentripmap.provider');
 
+function isoCodeToFlag(countryCode = '') {
+  const code = String(countryCode || '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code)) return '🌍';
+  return String.fromCodePoint(...[...code].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+}
+
+function normalizeCitySearchKey(text = '') {
+  return String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+}
+
+const GLOBAL_CURATED_CITIES = [
+  // Vietnam
+  { id: 'city-danang-vn', name: 'Da Nang', country: 'Vietnam', countryCode: 'VN', lat: 16.0544, lng: 108.2022, spotsCount: 24 },
+  { id: 'city-hanoi-vn', name: 'Hanoi', country: 'Vietnam', countryCode: 'VN', lat: 21.0285, lng: 105.8542, spotsCount: 28 },
+  { id: 'city-hcmc-vn', name: 'Ho Chi Minh City', country: 'Vietnam', countryCode: 'VN', lat: 10.7769, lng: 106.7009, spotsCount: 30 },
+  { id: 'city-hoian-vn', name: 'Hoi An', country: 'Vietnam', countryCode: 'VN', lat: 15.8801, lng: 108.338, spotsCount: 18 },
+  { id: 'city-dalat-vn', name: 'Da Lat', country: 'Vietnam', countryCode: 'VN', lat: 11.9404, lng: 108.4583, spotsCount: 20 },
+  { id: 'city-phuquoc-vn', name: 'Phu Quoc', country: 'Vietnam', countryCode: 'VN', lat: 10.2899, lng: 103.984, spotsCount: 16 },
+  { id: 'city-nhatrang-vn', name: 'Nha Trang', country: 'Vietnam', countryCode: 'VN', lat: 12.2388, lng: 109.1967, spotsCount: 18 },
+  { id: 'city-hue-vn', name: 'Hue', country: 'Vietnam', countryCode: 'VN', lat: 16.4637, lng: 107.5909, spotsCount: 16 },
+  { id: 'city-sapa-vn', name: 'Sa Pa', country: 'Vietnam', countryCode: 'VN', lat: 22.3364, lng: 103.8438, spotsCount: 14 },
+  { id: 'city-halong-vn', name: 'Ha Long', country: 'Vietnam', countryCode: 'VN', lat: 20.9599, lng: 107.0425, spotsCount: 15 },
+  { id: 'city-ninhbinh-vn', name: 'Ninh Binh', country: 'Vietnam', countryCode: 'VN', lat: 20.2506, lng: 105.9745, spotsCount: 15 },
+  { id: 'city-quynhon-vn', name: 'Quy Nhon', country: 'Vietnam', countryCode: 'VN', lat: 13.7829, lng: 109.2197, spotsCount: 14 },
+  // Asia
+  { id: 'city-tokyo-jp', name: 'Tokyo', country: 'Japan', countryCode: 'JP', lat: 35.6762, lng: 139.6503, spotsCount: 40 },
+  { id: 'city-kyoto-jp', name: 'Kyoto', country: 'Japan', countryCode: 'JP', lat: 35.0116, lng: 135.7681, spotsCount: 30 },
+  { id: 'city-osaka-jp', name: 'Osaka', country: 'Japan', countryCode: 'JP', lat: 34.6937, lng: 135.5023, spotsCount: 25 },
+  { id: 'city-seoul-kr', name: 'Seoul', country: 'South Korea', countryCode: 'KR', lat: 37.5665, lng: 126.978, spotsCount: 34 },
+  { id: 'city-busan-kr', name: 'Busan', country: 'South Korea', countryCode: 'KR', lat: 35.1796, lng: 129.0756, spotsCount: 22 },
+  { id: 'city-bangkok-th', name: 'Bangkok', country: 'Thailand', countryCode: 'TH', lat: 13.7563, lng: 100.5018, spotsCount: 36 },
+  { id: 'city-singapore-sg', name: 'Singapore', country: 'Singapore', countryCode: 'SG', lat: 1.3521, lng: 103.8198, spotsCount: 28 },
+  { id: 'city-bali-id', name: 'Bali', country: 'Indonesia', countryCode: 'ID', lat: -8.4095, lng: 115.1889, spotsCount: 32 },
+  { id: 'city-taipei-tw', name: 'Taipei', country: 'Taiwan', countryCode: 'TW', lat: 25.033, lng: 121.5654, spotsCount: 24 },
+  // Europe
+  { id: 'city-paris-fr', name: 'Paris', country: 'France', countryCode: 'FR', lat: 48.8566, lng: 2.3522, spotsCount: 42 },
+  { id: 'city-london-gb', name: 'London', country: 'United Kingdom', countryCode: 'GB', lat: 51.5074, lng: -0.1278, spotsCount: 40 },
+  { id: 'city-rome-it', name: 'Rome', country: 'Italy', countryCode: 'IT', lat: 41.9028, lng: 12.4964, spotsCount: 36 },
+  { id: 'city-barcelona-es', name: 'Barcelona', country: 'Spain', countryCode: 'ES', lat: 41.3874, lng: 2.1686, spotsCount: 32 },
+  { id: 'city-amsterdam-nl', name: 'Amsterdam', country: 'Netherlands', countryCode: 'NL', lat: 52.3676, lng: 4.9041, spotsCount: 28 },
+  { id: 'city-lisbon-pt', name: 'Lisbon', country: 'Portugal', countryCode: 'PT', lat: 38.7223, lng: -9.1393, spotsCount: 26 },
+  { id: 'city-prague-cz', name: 'Prague', country: 'Czechia', countryCode: 'CZ', lat: 50.0755, lng: 14.4378, spotsCount: 24 },
+  { id: 'city-zurich-ch', name: 'Zurich', country: 'Switzerland', countryCode: 'CH', lat: 47.3769, lng: 8.5417, spotsCount: 20 },
+  { id: 'city-reykjavik-is', name: 'Reykjavik', country: 'Iceland', countryCode: 'IS', lat: 64.1466, lng: -21.9426, spotsCount: 18 },
+  { id: 'city-istanbul-tr', name: 'Istanbul', country: 'Turkey', countryCode: 'TR', lat: 41.0082, lng: 28.9784, spotsCount: 32 },
+  // Americas, Middle East, Africa & Oceania
+  { id: 'city-newyork-us', name: 'New York', country: 'United States', countryCode: 'US', lat: 40.7128, lng: -74.006, spotsCount: 45 },
+  { id: 'city-sanfrancisco-us', name: 'San Francisco', country: 'United States', countryCode: 'US', lat: 37.7749, lng: -122.4194, spotsCount: 28 },
+  { id: 'city-dubai-ae', name: 'Dubai', country: 'United Arab Emirates', countryCode: 'AE', lat: 25.2048, lng: 55.2708, spotsCount: 30 },
+  { id: 'city-cairo-eg', name: 'Cairo', country: 'Egypt', countryCode: 'EG', lat: 30.0444, lng: 31.2357, spotsCount: 24 },
+  { id: 'city-capetown-za', name: 'Cape Town', country: 'South Africa', countryCode: 'ZA', lat: -33.9249, lng: 18.4241, spotsCount: 24 },
+  { id: 'city-sydney-au', name: 'Sydney', country: 'Australia', countryCode: 'AU', lat: -33.8688, lng: 151.2093, spotsCount: 28 },
+  { id: 'city-rio-br', name: 'Rio de Janeiro', country: 'Brazil', countryCode: 'BR', lat: -22.9068, lng: -43.1729, spotsCount: 26 },
+].map((c) => ({ ...c, code: c.countryCode, flag: isoCodeToFlag(c.countryCode) }));
+
 /**
  * Places Provider
- * Integrates external Places APIs (OpenTripMap, Foursquare, Mapbox) with resilient fallback
- * to a high-fidelity curated global catalog (Da Nang, Hoi An, Hanoi, Tokyo, Paris, New York, etc.)
+ * Integrates external Places APIs (Foursquare, OpenTripMap, Wikipedia GeoSearch, Mapbox & Open-Meteo Geocoding)
+ * so travelers can search and plan trips for ANY destination worldwide with accurate GPS coordinates.
  */
 class PlacesProvider {
   constructor({ foursquareApiKey, mapboxToken, openTripMapApiKey } = {}) {
@@ -42,15 +103,227 @@ class PlacesProvider {
       try {
         const otmPlaces = await this.openTripMapProvider.searchPlacesByCity(city);
         if (otmPlaces && otmPlaces.length > 0) {
-          return otmPlaces;
+          // Verify OpenTripMap did not silently return generic Da Nang fallback for a non-Vietnam city
+          const normCity = normalizeCitySearchKey(city);
+          const isDaNangQuery = normCity.includes('da nang') || normCity.includes('danang');
+          const looksLikeForeignDefault =
+            !isDaNangQuery &&
+            otmPlaces.every(
+              (p) =>
+                Number(p.lat) > 15.8 &&
+                Number(p.lat) < 16.3 &&
+                Number(p.lng) > 107.9 &&
+                Number(p.lng) < 108.5
+            );
+          if (!looksLikeForeignDefault) {
+            return otmPlaces;
+          }
         }
       } catch {
-        // Fallback to catalog
+        // Fall through to Wikipedia GeoSearch
       }
     }
 
-    // Default: throw so we use the robust curated catalog
-    throw new Error('API key not configured or external service unavailable');
+    // 3. Worldwide Wikipedia GeoSearch around the city's real geocoded GPS coordinates (zero-key global coverage)
+    const cityGeo = await this.geocodeCity(city);
+    if (cityGeo && Number.isFinite(cityGeo.lat) && Number.isFinite(cityGeo.lng)) {
+      const wikiPlaces = await this._searchWikipediaGeoPlaces(cityGeo);
+      if (wikiPlaces.length > 0) {
+        return wikiPlaces;
+      }
+    }
+
+    // Default: throw so searchPlaces falls back using the real cityGeo coordinates
+    const err = new Error('External places service unavailable');
+    err.cityGeo = cityGeo || null;
+    throw err;
+  }
+
+  /**
+   * Search ANY city, town, island, or destination worldwide using Open-Meteo Global Geocoding + Mapbox Geocoding v5.
+   */
+  async searchGlobalCities(query = '', limit = 12) {
+    const cleanQ = String(query || '').trim();
+    const maxItems = Math.min(25, Math.max(1, Number(limit) || 12));
+
+    if (!cleanQ) {
+      return GLOBAL_CURATED_CITIES.slice(0, maxItems);
+    }
+
+    const normQ = normalizeCitySearchKey(cleanQ);
+    const results = [];
+    const seen = new Set();
+
+    const pushCity = (item) => {
+      if (!item || !item.name) return;
+      const cc = String(item.countryCode || item.code || '').toUpperCase().slice(0, 2);
+      const dedupKey = `${normalizeCitySearchKey(item.name)}::${cc || normalizeCitySearchKey(item.country || '')}`;
+      if (seen.has(dedupKey)) return;
+      seen.add(dedupKey);
+      results.push({
+        id:
+          item.id ||
+          `city-${normalizeCitySearchKey(item.name).replace(/[^a-z0-9]+/g, '-')}-${(cc || 'gl').toLowerCase()}`,
+        name: String(item.name).trim(),
+        country: String(item.country || 'International').trim(),
+        region: item.region ? String(item.region).trim() : '',
+        countryCode: cc || 'GL',
+        code: cc || 'GL',
+        flag: item.flag || isoCodeToFlag(cc),
+        lat: Number(item.lat),
+        lng: Number(item.lng),
+        population: Number(item.population || 0),
+        spotsCount: Number(item.spotsCount || 15),
+        source: item.source || 'GLOBAL_GEOCODER',
+      });
+    };
+
+    // 1. Open-Meteo Global Geocoding API (millions of cities worldwide, zero key)
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      try {
+        const omUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+          cleanQ
+        )}&count=${maxItems}&language=en&format=json`;
+        const res = await fetch(omUrl, { signal: controller.signal });
+        if (res && res.ok) {
+          const data = await res.json();
+          for (const r of data?.results || []) {
+            if (!Number.isFinite(Number(r.latitude)) || !Number.isFinite(Number(r.longitude))) continue;
+            pushCity({
+              id: `city-${normalizeCitySearchKey(r.name).replace(/[^a-z0-9]+/g, '-')}-${String(
+                r.country_code || 'gl'
+              ).toLowerCase()}`,
+              name: r.name,
+              country: r.country || r.admin1 || 'International',
+              region: r.admin1 || '',
+              countryCode: r.country_code || '',
+              lat: Number(r.latitude),
+              lng: Number(r.longitude),
+              population: Number(r.population || 0),
+              source: 'OPEN_METEO_GEOCODING',
+            });
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_) {}
+
+    // 2. Mapbox Geocoding v5 supplement when token is configured
+    const token = this.mapboxToken || process.env.MAPBOX_ACCESS_TOKEN;
+    if (token && results.length < maxItems) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4000);
+        try {
+          const mbUrl = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(
+            cleanQ
+          )}.json?types=place,locality,region&limit=${Math.min(8, maxItems)}&access_token=${encodeURIComponent(
+            token
+          )}`;
+          const res = await fetch(mbUrl, { signal: controller.signal });
+          if (res && res.ok) {
+            const data = await res.json();
+            for (const f of data?.features || []) {
+              if (!Array.isArray(f.center) || f.center.length < 2) continue;
+              const countryCtx = (f.context || []).find((c) => String(c.id || '').startsWith('country'));
+              const regionCtx = (f.context || []).find((c) => String(c.id || '').startsWith('region'));
+              const cc = String(countryCtx?.short_code || '').toUpperCase().slice(0, 2);
+              pushCity({
+                name: f.text || f.place_name?.split(',')[0],
+                country: countryCtx?.text || f.place_name?.split(',').slice(-1)[0]?.trim() || 'International',
+                region: regionCtx?.text || '',
+                countryCode: cc,
+                lat: Number(f.center[1]),
+                lng: Number(f.center[0]),
+                source: 'MAPBOX_GEOCODING',
+              });
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch (_) {}
+    }
+
+    // 3. Curated local worldwide matches as offline/fast supplement
+    for (const c of GLOBAL_CURATED_CITIES) {
+      if (
+        normalizeCitySearchKey(c.name).includes(normQ) ||
+        normalizeCitySearchKey(c.country).includes(normQ)
+      ) {
+        pushCity({ ...c, source: 'CURATED_GLOBAL' });
+      }
+    }
+
+    return results.slice(0, maxItems);
+  }
+
+  /**
+   * Resolve real-world GPS coordinates for ANY city globally.
+   */
+  async geocodeCity(cityName = '') {
+    const clean = String(cityName || '').trim();
+    if (!clean) return null;
+    const norm = normalizeCitySearchKey(clean);
+
+    // Try live global geocoder first when available so international cities resolve accurately
+    const hits = await this.searchGlobalCities(clean, 3);
+    if (hits.length > 0 && Number.isFinite(hits[0].lat) && Number.isFinite(hits[0].lng)) {
+      return hits[0];
+    }
+
+    const curated = GLOBAL_CURATED_CITIES.find(
+      (c) => normalizeCitySearchKey(c.name) === norm || norm.includes(normalizeCitySearchKey(c.name))
+    );
+    return curated || null;
+  }
+
+  async _searchWikipediaGeoPlaces(cityGeo) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=geosearch&gscoord=${encodeURIComponent(
+          `${cityGeo.lat}|${cityGeo.lng}`
+        )}&gsradius=10000&gslimit=20&format=json`;
+        const res = await fetch(wikiUrl, { signal: controller.signal });
+        if (!res || !res.ok) return [];
+        const data = await res.json();
+        const rawList = data?.query?.geosearch || [];
+        const noisePattern = /^(list of|embassy of|consulate|municipality|district of|history of|economy of)/i;
+        return rawList
+          .filter((item) => item?.title && !noisePattern.test(item.title) && Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon)))
+          .slice(0, 14)
+          .map((item, idx) => {
+            const lower = item.title.toLowerCase();
+            let category = 'landmark';
+            if (/beach|bay|coast|island|harbor|harbour/.test(lower)) category = 'beach';
+            else if (/park|garden|hill|mountain|lake|river|forest|botanical/.test(lower)) category = 'nature';
+            else if (/museum|cathedral|church|temple|palace|castle|opera|theatre|theater|gallery|basilica|mosque/.test(lower)) category = 'culture';
+            else if (/market|food|cafe|bazaar|square|plaza|restaurant|factory/.test(lower)) category = 'food';
+
+            return {
+              id: `wiki-${item.pageid || idx + 1}`,
+              name: item.title,
+              city: cityGeo.name,
+              lat: Number(item.lat),
+              lng: Number(item.lon),
+              category,
+              categoryName: category.charAt(0).toUpperCase() + category.slice(1),
+              rating: Number((4.4 + ((idx % 5) * 0.1)).toFixed(1)),
+              address: `${cityGeo.name}${cityGeo.country ? `, ${cityGeo.country}` : ''}`,
+              suggestedDuration: category === 'culture' ? '2 hours' : '1.5 hours',
+            };
+          });
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_) {
+      return [];
+    }
   }
 
   /**
@@ -148,6 +421,7 @@ class PlacesProvider {
    */
   async searchPlaces({ city = 'Da Nang', category = 'all', query = '' } = {}) {
     let places = [];
+    let resolvedCityGeo = null;
 
     try {
       const rawResults = await this.fetchClient(city, category, query);
@@ -155,12 +429,23 @@ class PlacesProvider {
         places = rawResults.map((item) => this.normalizePlace(item, city));
       }
     } catch (err) {
-      // Fallback to curated catalog
-      places = this._getCuratedCatalog(city);
+      resolvedCityGeo = err?.cityGeo || null;
+      if (!resolvedCityGeo) {
+        try {
+          resolvedCityGeo = await this.geocodeCity(city);
+        } catch (_) {}
+      }
+      // Fallback to curated catalog anchored to the city's REAL geocoded GPS center
+      places = this._getCuratedCatalog(city, resolvedCityGeo);
     }
 
     if (!places || places.length === 0) {
-      places = this._getCuratedCatalog(city);
+      if (!resolvedCityGeo) {
+        try {
+          resolvedCityGeo = await this.geocodeCity(city);
+        } catch (_) {}
+      }
+      places = this._getCuratedCatalog(city, resolvedCityGeo);
     }
 
     // Filter by category if specified
@@ -186,7 +471,7 @@ class PlacesProvider {
   /**
    * Curated high-fidelity global catalog for 100% resilient fallback
    */
-  _getCuratedCatalog(city = '') {
+  _getCuratedCatalog(city = '', cityGeo = null) {
     const c = (city || '').toLowerCase().trim();
 
     if (c.includes('da nang') || c.includes('đà nẵng')) {
@@ -469,15 +754,23 @@ class PlacesProvider {
       ];
     }
 
-    // Dynamic fallback for any other global city
+    // Dynamic fallback for any other global city — ALWAYS anchored to its real geocoded GPS center
     const displayCity = city ? city.charAt(0).toUpperCase() + city.slice(1) : 'Global City';
+    const knownCurated =
+      cityGeo ||
+      GLOBAL_CURATED_CITIES.find(
+        (item) => normalizeCitySearchKey(item.name) === normalizeCitySearchKey(city)
+      );
+    const baseLat = Number.isFinite(Number(knownCurated?.lat)) ? Number(knownCurated.lat) : 21.0285;
+    const baseLng = Number.isFinite(Number(knownCurated?.lng)) ? Number(knownCurated.lng) : 105.8542;
+
     return [
       {
-        id: `poi-${Math.random().toString(36).substr(2, 6)}`,
-        name: `${displayCity} Center Plaza`,
+        id: `poi-${normalizeCitySearchKey(displayCity).replace(/[^a-z0-9]+/g, '-')}-center`,
+        name: `${displayCity} Historic Center`,
         city: displayCity,
-        lat: 21.0285,
-        lng: 105.8542,
+        lat: Number(baseLat.toFixed(4)),
+        lng: Number(baseLng.toFixed(4)),
         category: 'landmark',
         categoryName: 'City Center Landmark',
         rating: 4.7,
@@ -486,30 +779,43 @@ class PlacesProvider {
         suggestedDuration: '2 hours',
       },
       {
-        id: `poi-${Math.random().toString(36).substr(2, 6)}`,
-        name: `${displayCity} Grand Museum`,
+        id: `poi-${normalizeCitySearchKey(displayCity).replace(/[^a-z0-9]+/g, '-')}-museum`,
+        name: `${displayCity} Cultural Museum`,
         city: displayCity,
-        lat: 21.033,
-        lng: 105.845,
+        lat: Number((baseLat + 0.008).toFixed(4)),
+        lng: Number((baseLng - 0.009).toFixed(4)),
         category: 'culture',
         categoryName: 'Museum & Art Gallery',
         rating: 4.8,
-        address: `Museum Boulevard, ${displayCity}`,
+        address: `Museum Quarter, ${displayCity}`,
         image: 'https://images.unsplash.com/photo-1565099824688-e93eb20fe622?w=600&q=80',
-        suggestedDuration: '3 hours',
+        suggestedDuration: '2.5 hours',
       },
       {
-        id: `poi-${Math.random().toString(36).substr(2, 6)}`,
-        name: `${displayCity} Waterfront Promenade`,
+        id: `poi-${normalizeCitySearchKey(displayCity).replace(/[^a-z0-9]+/g, '-')}-promenade`,
+        name: `${displayCity} Scenic Promenade`,
         city: displayCity,
-        lat: 21.038,
-        lng: 105.86,
+        lat: Number((baseLat + 0.014).toFixed(4)),
+        lng: Number((baseLng + 0.011).toFixed(4)),
         category: 'nature',
         categoryName: 'Waterfront & Park',
         rating: 4.6,
-        address: `Riverfront Walk, ${displayCity}`,
+        address: `Scenic Walk, ${displayCity}`,
         image: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=600&q=80',
         suggestedDuration: '2 hours',
+      },
+      {
+        id: `poi-${normalizeCitySearchKey(displayCity).replace(/[^a-z0-9]+/g, '-')}-market`,
+        name: `${displayCity} Local Food Market`,
+        city: displayCity,
+        lat: Number((baseLat - 0.007).toFixed(4)),
+        lng: Number((baseLng + 0.008).toFixed(4)),
+        category: 'food',
+        categoryName: 'Local Dining',
+        rating: 4.7,
+        address: `Old Quarter, ${displayCity}`,
+        image: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=600&q=80',
+        suggestedDuration: '1.5 hours',
       },
     ];
   }

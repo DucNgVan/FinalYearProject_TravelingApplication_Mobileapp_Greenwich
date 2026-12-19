@@ -16,20 +16,58 @@ const AnchorPointSchema = z.object({
   lng: z.coerce.number().optional(),
 });
 
-const SelectedSpotInputSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  category: z.string().optional(),
-  lat: z.coerce.number().optional(),
-  lng: z.coerce.number().optional(),
-  address: z.string().optional(),
-  duration: z.union([z.string(), z.number()]).optional(),
-  rating: z.coerce.number().optional(),
-  estimatedCost: z.coerce.number().nonnegative().optional(),
-  image: z.string().nullable().optional(),
-});
+function parseAnchorEntry(entry) {
+  if (entry && typeof entry === 'object') return entry;
+  const raw = String(entry || '').trim();
+  if (!raw) return null;
+  const dayMatch = raw.match(/day\s*(\d+)/i);
+  const dayNumber = dayMatch ? Math.max(1, Number(dayMatch[1])) : 1;
+  const timeMatch = raw.match(/(\d{1,2}:\d{2})/);
+  if (!timeMatch) return null;
+  const [hh, mm] = timeMatch[1].split(':');
+  const normalizedTime = `${String(Number(hh)).padStart(2, '0')}:${mm}`;
+  const cleanedTitle = raw
+    .replace(/day\s*\d+/i, '')
+    .replace(timeMatch[0], '')
+    .replace(/[-:@]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return {
+    title: cleanedTitle || 'Fixed Anchor',
+    dayNumber,
+    time: normalizedTime,
+    durationMinutes: 60,
+  };
+}
 
-const PlannerInputSchema = z.object({
+function normalizeSelectedSpotInput(spot) {
+  if (!spot || typeof spot !== 'object') return spot;
+  const nestedLat = spot.coordinates?.lat ?? spot.location?.coordinates?.lat;
+  const nestedLng = spot.coordinates?.lng ?? spot.location?.coordinates?.lng;
+  return {
+    ...spot,
+    lat: spot.lat !== undefined ? spot.lat : nestedLat,
+    lng: spot.lng !== undefined ? spot.lng : nestedLng,
+  };
+}
+
+const SelectedSpotInputSchema = z.preprocess(
+  normalizeSelectedSpotInput,
+  z.object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    category: z.string().optional(),
+    lat: z.coerce.number().optional(),
+    lng: z.coerce.number().optional(),
+    address: z.string().optional(),
+    duration: z.union([z.string(), z.number()]).optional(),
+    rating: z.coerce.number().optional(),
+    estimatedCost: z.coerce.number().nonnegative().optional(),
+    image: z.string().nullable().optional(),
+  })
+);
+
+const PlannerInputBaseSchema = z.object({
   city: z.string().trim().min(1, 'Destination city is required').max(120),
   daysCount: z.coerce.number().int().min(1, 'daysCount must be at least 1').max(14, 'daysCount cannot exceed 14'),
   budgetPerPerson: z.coerce.number().nonnegative().default(3000000),
@@ -42,7 +80,26 @@ const PlannerInputSchema = z.object({
   selectedSpots: z.array(SelectedSpotInputSchema).max(25).optional().default([]),
   anchorPoints: z.array(AnchorPointSchema).max(15).optional().default([]),
   stayInfo: z.any().optional().nullable(),
+  cityCoords: z
+    .object({
+      lat: z.coerce.number(),
+      lng: z.coerce.number(),
+    })
+    .optional()
+    .nullable(),
 });
+
+const PlannerInputSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== 'object') return raw;
+  const copy = { ...raw };
+  if (copy.daysCount === undefined && copy.days !== undefined) {
+    copy.daysCount = copy.days;
+  }
+  if (Array.isArray(copy.anchorPoints)) {
+    copy.anchorPoints = copy.anchorPoints.map(parseAnchorEntry).filter(Boolean);
+  }
+  return copy;
+}, PlannerInputBaseSchema);
 
 const StopSchema = z.object({
   placeId: z.string().min(1),

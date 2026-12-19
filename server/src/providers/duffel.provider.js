@@ -1,3 +1,5 @@
+const crypto = require('crypto');
+
 /**
  * Duffel Travel API Provider (Flights & Stays)
  * Next-Gen Travel Tech API Integration
@@ -222,6 +224,24 @@ class DuffelProvider {
         ? `${checkedBags.length} checked bag${checkedBags.length > 1 ? 's' : ''} (${checkedBags.length * 20}kg) • ${carryOnBags.length || 1} carry-on (7kg)`
         : '1 carry-on (7kg)';
 
+      const rawConditions = offer.conditions && typeof offer.conditions === 'object' ? offer.conditions : null;
+      const conditions = {
+        refund_before_departure:
+          rawConditions && rawConditions.refund_before_departure !== undefined
+            ? rawConditions.refund_before_departure
+            : null,
+        change_before_departure:
+          rawConditions && rawConditions.change_before_departure !== undefined
+            ? rawConditions.change_before_departure
+            : null,
+      };
+      const sliceIds = Array.isArray(offer.slices)
+        ? offer.slices.map((s) => s && s.id).filter(Boolean)
+        : [];
+      const passengerIds = Array.isArray(offer.passengers)
+        ? offer.passengers.map((p) => p && p.id).filter(Boolean)
+        : [];
+
       return {
         id: offer.id,
         provider: 'DUFFEL',
@@ -231,6 +251,9 @@ class DuffelProvider {
         airlineLogoSvg: owner.logo_symbol_url || `https://assets.duffel.com/img/airlines/for-light-background/full-color-logo/${owner.iata_code}.svg`,
         airlineLogoLockup: owner.logo_lockup_url || null,
         conditionsUrl: owner.conditions_of_carriage_url || null,
+        conditions,
+        sliceIds,
+        passengerIds,
         aircraft: firstSegment.aircraft?.name || 'Airbus A321',
         originAirportName: slice.origin?.name || origin.toUpperCase(),
         destinationAirportName: slice.destination?.name || destination.toUpperCase(),
@@ -256,6 +279,11 @@ class DuffelProvider {
         baggages,
         baggageSummary,
         emissionsKg: offer.total_emissions_kg || null,
+        providerPrice: {
+          amount: rawAmount,
+          currency,
+        },
+        fxRateApplied: rate,
         price: {
           currency: 'VND',
           amount,
@@ -273,6 +301,240 @@ class DuffelProvider {
     const hours = hoursMatch ? parseInt(hoursMatch[1], 10) : 0;
     const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
     return days * 1440 + hours * 60 + mins;
+  }
+
+  _getToken() {
+    return this.apiToken || process.env.DUFFEL_API_TOKEN || '';
+  }
+
+  async _duffelRequest(endpoint, { method = 'GET', body = null, idempotencyKey = null, timeoutMs = 20000 } = {}) {
+    const token = this._getToken();
+    if (!token) {
+      throw new Error('DUFFEL_API_TOKEN is not configured');
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'Duffel-Version': 'v2',
+      Accept: 'application/json',
+      Connection: 'close',
+    };
+    if (body !== null) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (idempotencyKey) {
+      headers['Idempotency-Key'] = String(idempotencyKey);
+    }
+
+    try {
+      const response = await fetch(`${this.baseUrl}${endpoint}`, {
+        method,
+        headers,
+        ...(body !== null ? { body: JSON.stringify(body) } : {}),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      if (!response.ok) {
+        const errorBody = await response.text();
+        const err = new Error(`Duffel API ${response.status} on ${method} ${endpoint}: ${errorBody}`);
+        err.statusCode = response.status;
+        err.providerBody = errorBody;
+        throw err;
+      }
+
+      const json = await response.json();
+      return json?.data ?? json;
+    } catch (err) {
+      clearTimeout(timeout);
+      throw err;
+    }
+  }
+
+  /**
+   * Create a real Duffel Air Order funded via Merchant Balance (Merchant-of-Record model).
+   */
+  async createOrder({ offerId, amount, currency = 'USD', passengers = [], metadata = {} }) {
+    if (!offerId) {
+      throw new Error('offerId is required to create a Duffel order');
+    }
+    return this._duffelRequest('/air/orders', {
+      method: 'POST',
+      body: {
+        data: {
+          type: 'instant',
+          selected_offers: [offerId],
+          payments: [
+            {
+              type: 'balance',
+              amount: String(amount),
+              currency: String(currency || 'USD').toUpperCase(),
+            },
+          ],
+          passengers,
+          ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+        },
+      },
+    });
+  }
+
+  /**
+   * Fetch live Duffel Order (available_actions, conditions, airline_initiated_changes).
+   */
+  async getOrder(orderId) {
+    if (!orderId) {
+      throw new Error('orderId is required');
+    }
+    return this._duffelRequest(`/air/orders/${encodeURIComponent(orderId)}`, {
+      method: 'GET',
+      timeoutMs: 12000,
+    });
+  }
+
+  /**
+   * Flow A Step 1: Create temporary cancellation quote with expires_at, refund_amount & refund_to.
+   */
+  async createOrderCancellation(orderId) {
+    if (!orderId) {
+      throw new Error('orderId is required to quote cancellation');
+    }
+    return this._duffelRequest('/air/order_cancellations', {
+      method: 'POST',
+      body: {
+        data: {
+          order_id: orderId,
+        },
+      },
+    });
+  }
+
+  /**
+   * Flow A Step 2: Confirm cancellation quote idempotently.
+   */
+  async confirmOrderCancellation(cancellationId, idempotencyKey = null) {
+    if (!cancellationId) {
+      throw new Error('cancellationId is required to confirm cancellation');
+    }
+    return this._duffelRequest(
+      `/air/order_cancellations/${encodeURIComponent(cancellationId)}/actions/confirm`,
+      {
+        method: 'POST',
+        body: {},
+        idempotencyKey,
+      }
+    );
+  }
+
+  /**
+   * Flow B Step 1: Request flight schedule / date change offers for existing Duffel Order.
+   */
+  async createOrderChangeRequest({ orderId, slicesToRemove = [], slicesToAdd = [] }) {
+    if (!orderId) {
+      throw new Error('orderId is required to create an order change request');
+    }
+    return this._duffelRequest('/air/order_change_requests', {
+      method: 'POST',
+      body: {
+        data: {
+          order_id: orderId,
+          slices: {
+            remove: slicesToRemove,
+            add: slicesToAdd,
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Flow B Step 2: Lock selected order change offer before confirming payment.
+   */
+  async createOrderChange({ selectedOrderChangeOfferId }) {
+    if (!selectedOrderChangeOfferId) {
+      throw new Error('selectedOrderChangeOfferId is required');
+    }
+    return this._duffelRequest('/air/order_changes', {
+      method: 'POST',
+      body: {
+        data: {
+          selected_order_change_offer: selectedOrderChangeOfferId,
+        },
+      },
+    });
+  }
+
+  /**
+   * Flow B Step 3: Confirm an order change (funded via Duffel Merchant Balance when change_total > 0).
+   */
+  async confirmOrderChange(orderChangeId, { payment = null, idempotencyKey = null } = {}) {
+    if (!orderChangeId) {
+      throw new Error('orderChangeId is required to confirm order change');
+    }
+    return this._duffelRequest(
+      `/air/order_changes/${encodeURIComponent(orderChangeId)}/actions/confirm`,
+      {
+        method: 'POST',
+        body: {
+          ...(payment
+            ? {
+                data: {
+                  payment,
+                },
+              }
+            : {}),
+        },
+        idempotencyKey,
+      }
+    );
+  }
+
+  /**
+   * Flow C: Accept an airline-initiated schedule change on behalf of traveler.
+   */
+  async acceptAirlineInitiatedChange(changeId) {
+    if (!changeId) {
+      throw new Error('changeId is required to accept airline-initiated change');
+    }
+    return this._duffelRequest(
+      `/air/airline_initiated_changes/${encodeURIComponent(changeId)}/actions/accept`,
+      {
+        method: 'POST',
+        body: {},
+      }
+    );
+  }
+
+  /**
+   * Flow C Webhook Signature Verification (`X-Duffel-Signature: t=<unix>,v1=<hmac-sha256>`).
+   */
+  verifyWebhookSignature(rawBody = '', signatureHeader = '', secret = process.env.DUFFEL_WEBHOOK_SECRET || '') {
+    const cleanSecret = String(secret || '').trim();
+    if (!cleanSecret) return false;
+    const header = String(signatureHeader || '').trim();
+    if (!header) return false;
+
+    const parts = {};
+    header.split(',').forEach((segment) => {
+      const [k, v] = segment.split('=');
+      if (k && v) parts[k.trim()] = v.trim();
+    });
+
+    const timestamp = parts.t;
+    const v1 = parts.v1;
+    if (!timestamp || !v1) return false;
+
+    const bodyText = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
+    const expected = crypto
+      .createHmac('sha256', cleanSecret)
+      .update(`${timestamp}.${bodyText}`)
+      .digest('hex');
+
+    const a = Buffer.from(v1, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
   }
 
   /**

@@ -415,6 +415,18 @@ export default function PlanDetailPage() {
                             </span>
                           </div>
                         )}
+
+                        {stop.transitToNext && Number(stop.transitToNext.distanceKm) > 0 && (
+                          <div className="pt-2 border-t border-dashed border-[#E3E6E0] dark:border-[#2A2D35] flex items-center justify-between text-[11px] font-bold text-slate-500">
+                            <span>
+                              Next leg · {Number(stop.transitToNext.distanceKm).toFixed(1)} km (
+                              {stop.transitToNext.mode === 'WALKING' ? 'Walk' : 'Drive'})
+                            </span>
+                            <span className="font-mono text-[#0B7A75]">
+                              ~{stop.transitToNext.durationMinutes || 10} min
+                            </span>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
